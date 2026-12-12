@@ -5,9 +5,12 @@
   "description": "Agentic Team Knowledge Assistant — shared knowledge and decision memory for a software team",
   "scripts": {
     "docs:lint": "markdownlint-cli2",
-    "verify": "bun run docs:lint"
+    "test:opencode": "node --test spikes/opencode/runtime.test.mjs",
+    "verify": "bun run docs:lint && bun run test:opencode"
   },
   "devDependencies": {
-    "markdownlint-cli2": "^0.18.1"
+    "@opencode-ai/sdk": "1.18.15",
+    "markdownlint-cli2": "^0.18.1",
+    "opencode-ai": "1.18.15"
   }
 }

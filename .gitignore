@@ -1,5 +1,6 @@
 # Node / Bun dependency tree
 node_modules/
+.env.discord.local
 
 # Python bytecode (the OpenCode bundle's post-processing scripts are Python)
 __pycache__/

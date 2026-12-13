@@ -6,11 +6,14 @@
   "scripts": {
     "docs:lint": "markdownlint-cli2",
     "test:opencode": "node --test spikes/opencode/runtime.test.mjs spikes/opencode/authorization.test.mjs",
-    "verify": "bun run docs:lint && bun run test:opencode"
+    "test:discord": "node --test spikes/discord/sandbox.test.mjs",
+    "discord:sandbox": "node --env-file-if-exists=.env.discord.local spikes/discord/live.mjs",
+    "verify": "bun run docs:lint && bun run test:opencode && bun run test:discord"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "1.29.0",
     "@opencode-ai/sdk": "1.18.15",
+    "discord.js": "14.28.1",
     "markdownlint-cli2": "^0.18.1",
     "opencode-ai": "1.18.15",
     "zod": "4.3.6"

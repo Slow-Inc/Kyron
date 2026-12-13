@@ -1,4 +1,4 @@
-# Phase 0 ทดสอบ OpenCode และ MCP
+# Phase 0 ทดสอบ OpenCode, MCP และ Discord
 
 ## P0-01 ทดสอบ OpenCode server และ SDK
 
@@ -71,3 +71,31 @@ bun run test:opencode
 ขอบเขตสิทธิ์ในชุดนี้กำหนดล่วงหน้า การทดสอบยังไม่ครอบคลุมการคำนวณ ACL จากฐานข้อมูลจริง
 การใช้ process ร่วมกันข้ามผู้ใช้ หรือการแยกด้วย container การจำกัด 8 ครั้งนับเฉพาะคำขอ
 ที่เข้า handler ของ gateway ยังต้องทดสอบ Discord ใน P0-03 และตรวจเกณฑ์ G0 ที่เหลือ
+
+## P0-03 Discord sandbox
+
+วันที่ 14 ธันวาคม 2026 ใช้ Node.js 26.1.0, Bun 1.4.5 และ `discord.js` 14.28.1 บน Windows x64
+รัน `bun run test:discord` สำหรับ [ชุดทดสอบจำลอง](../spikes/discord/sandbox.test.mjs)
+หรือ `bun run verify` สำหรับทุกชุด ทั้งสองคำสั่งทำงานได้โดยไม่เชื่อมต่อ Discord
+
+ทดสอบในเครื่องผ่าน 6 กรณี ครอบคลุมการตรวจค่าตั้งต้น การตรวจสิทธิ์ การลงทะเบียนคำสั่งใน guild
+การกรอง mention การผูกปุ่มกับผู้ใช้และคำขอ และการปฏิเสธปุ่มเก่าหรือหมดอายุ
+ยังต้องยืนยันการรับ event และการส่งข้อความจริงก่อนปิด P0-03
+
+### วิธีทดสอบใน Discord ที่ได้รับอนุญาต
+
+1. ใช้แอปทดสอบเฉพาะที่รับ interaction ผ่าน Gateway ติดตั้งใน guild ทดสอบด้วย scopes
+   `bot` และ `applications.commands` ให้บอตมี View Channel และ Send Messages ในห้องข้อความที่กำหนด
+   ตรวจว่าไม่มี Administrator และผู้ทดสอบใช้คำสั่งแอปได้ ดู[สิทธิ์ Discord](https://docs.discord.com/developers/topics/permissions)
+2. ใช้ [Gateway intents](https://docs.discord.com/developers/events/gateway) เฉพาะ Guilds และ GuildMessages
+   คง Message Content Intent ไว้ในสถานะปิดเพื่อทดสอบการ mention โดยตรง
+3. คัดลอก [ตัวอย่างการตั้งค่า](../spikes/discord/env.example) ไปยัง `.env.discord.local` ที่รากโปรเจกต์
+   ระบุ token และ ID ในเครื่องเท่านั้น ไฟล์นี้อยู่ใน .gitignore
+4. รัน `bun run discord:sandbox` เมื่ออนุญาตให้บอตลงทะเบียน
+   [คำสั่งเฉพาะ guild](https://docs.discord.com/developers/interactions/application-commands)
+   และตอบข้อความแล้ว คำสั่ง /kyron-check จะคงอยู่หลังปิดบอต โปรแกรมไม่ลบคำสั่งอื่น
+5. ใช้บัญชีทดสอบในห้องที่กำหนด ส่งข้อความทั่วไปแล้วตรวจว่าบอตเงียบ จากนั้น mention บอตโดยตรง
+   ตรวจว่าได้คำตอบหนึ่งครั้งในห้องและไม่มีการ ping กลับ ใช้ /kyron-check แล้วกดยืนยันภายใน 60 วินาที
+   ตรวจว่าข้อความเฉพาะผู้ใช้เปลี่ยนเป็นผลสำเร็จและปุ่มหายไป
+6. เว้น 5 วินาทีก่อนเรียกคำสั่งใหม่ ปล่อยปุ่มไว้เกิน 60 วินาทีแล้วตรวจว่ากดไม่ได้
+   กด Ctrl+C เพื่อหยุด บันทึกวันเวลา สิทธิ์จริง และผลแต่ละขั้นโดยไม่บันทึก token หรือข้อมูลส่วนตัว

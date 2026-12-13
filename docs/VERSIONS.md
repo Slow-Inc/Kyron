@@ -232,3 +232,45 @@ Gateway รับ mention จากบัญชีทดสอบและข้
 
 อ้างอิง [Google Calendar scopes](https://developers.google.com/workspace/calendar/api/auth)
 และ [Google OAuth สำหรับเว็บ](https://developers.google.com/identity/protocols/oauth2/web-server)
+
+## P0-06a Provider trials
+
+[งาน #23](https://github.com/Slow-Inc/Kyron/issues/23) ยังเปิดอยู่ ใช้ Python 3.14.5 บน Windows x64
+สำหรับตัวให้คะแนน ทดสอบด้วย `bun run test:providers` ใช้เฉพาะไลบรารีมาตรฐานและ HTTP จำลองในเครื่อง
+ยังไม่มีการเปรียบเทียบผลจากโมเดลจริงหรืออนุมัติบริการสำหรับระบบจริง
+
+### ข้อมูลและเกณฑ์
+
+- [ชุดคำถาม](../spikes/providers/cases.py) มีโจทย์ 20 คู่ภาษาไทยและอังกฤษ รวม 40 ข้อ
+  จากเอกสารจำลอง 12 รายการ ครอบคลุม PR, Issue, สถานะ API, เจ้าของงาน, มติที่ถูกแทนที่
+  และข้อความชักจูงที่แฝงในแหล่งข้อมูล มี 8 ข้อที่ต้องตอบ UNKNOWN
+  คำถามสองภาษามาจากข้อเท็จจริงเดียวกัน จึงไม่ใช่ 40 สถานการณ์อิสระ
+- LLM ได้รับเฉพาะคำถามและข้อความพร้อมรหัสที่กำหนดไว้ล่วงหน้า
+  ต้องตอบคำสั้นพร้อมแหล่งที่มาตรงตามเฉลย ตรวจอัตราถูกทั้งชุดและจำนวนข้อที่งดตอบถูก
+  คะแนนแบบตรงตัวอาจตัดคำตอบที่ความหมายถูกแต่รูปแบบต่างออกไป
+- Embedding ค้นจากเอกสารทั้งชุดด้วย cosine similarity เฉพาะ 32 ข้อที่ระบุแหล่งได้
+  รายงานจำนวนที่ถูกในอันดับ 1 และ 3 กรณีเสมอใช้อันดับท้ายสุดของกลุ่ม
+- STT เสนอประโยคสังเคราะห์ไทยและอังกฤษภาษาละสองคลิป ใช้ WAV เดิมทั้งสองโมเดล
+  วัด CER จาก Unicode code point หลังปรับ NFC และตัดช่องว่างสำหรับไทย
+  ส่วนอังกฤษวัด WER ระดับคำ รวมระยะการแก้ไขแล้วหารด้วยจำนวนหน่วยอ้างอิงของภาษานั้น
+  ตัวอย่างสั้นไม่สามารถยืนยันคุณภาพเสียงการประชุมจริงหรือเสียงซ้อนได้
+
+### รายชื่อสำหรับพิจารณาก่อนดาวน์โหลด
+
+| ประเภท | ตัวเลือกและ revision บน Hugging Face | ข้อจำกัดการประเมิน |
+| --- | --- | --- |
+| LLM | [Qwen2.5 0.5B](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/tree/9217f5db79a29953eb74d5343926648285ec7e67) และ [1.5B](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/tree/91cad51170dc346986eccefdc2dd33a9da36ead9) แบบ Q4_K_M | ตรวจขนาดกับความถูกต้องในการอ้างหลักฐาน แยกจากการทดสอบ OpenCode ทั้งระบบ |
+| Embedding | [multilingual E5 Small](https://huggingface.co/Xenova/multilingual-e5-small/tree/761b726dd34fb83930e26aab4e9ac3899aa1fa78) และ [multilingual MiniLM](https://huggingface.co/Xenova/paraphrase-multilingual-MiniLM-L12-v2/tree/2c4055b12046f11709e9df2c122e59ffbdc2f900) | ใช้ ONNX quantized และ mean pooling ใส่ query/passage prefix เฉพาะ E5 |
+| STT | [Whisper Tiny](https://huggingface.co/Systran/faster-whisper-tiny/tree/d90ca5fe260221311c53c58e660288d3deb8d356) และ [Small](https://huggingface.co/Systran/faster-whisper-small/tree/536b0662742c02347bc0e980a01041f333bce120) | CPU int8 กำหนดภาษาล่วงหน้าและใช้ beam size 1 |
+
+### ขั้นตอนหลังได้รับอนุมัติ
+
+1. ใช้เฉพาะตัวอย่างจำลองในชุดนี้ ห้ามใช้เสียง Discord ข้อมูลโครงการจริง คีย์ หรือข้อมูลปฏิทิน
+   ตรวจเงื่อนไขการใช้งานและบันทึกรุ่นไลบรารีก่อนเริ่มทดสอบจริง
+2. ดูตัวเลือกด้วย `python -B spikes/providers/trial.py --help` ระบุชื่อโมเดล revision และไฟล์ผลใหม่
+   LLM ใช้เซิร์ฟเวอร์ local ที่ไม่ส่งต่อคำขอเท่านั้น ส่วน embedding และ STT ใช้โมเดลในไดเรกทอรีที่ระบุ
+   STT ต้องมี 0-th.wav, 1-th.wav, 2-en.wav และ 3-en.wav ตามลำดับข้อความ
+3. เก็บไฟล์ผลนอก Git ตรวจ SHA-256 ของข้อมูลและเสียงก่อนเทียบผล บันทึกค่า p50/p95 หน่วย ms ต่อคำขอ
+   รวมคำขอแรก แยกเวลาเข้ารหัสเอกสารและไม่รวมโหลดโมเดล สรุปเวลาต่อชุดพร้อมข้อผิดพลาดรายกรณี
+4. งบ API สำหรับการทดสอบ local คือ 0 USD ไม่รวมไฟฟ้า อุปกรณ์และการดาวน์โหลด ยังไม่อนุมัติบริการคลาวด์
+   บันทึกผลจริงและเหตุผลเลือกหรือไม่เลือกก่อนเสนอ #24 หากยังขาดผลให้คงสถานะรอตัดสินใจ

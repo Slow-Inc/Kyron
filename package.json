@@ -14,7 +14,8 @@
     "test:github": "node --test spikes/github/webhook.test.mjs spikes/github/installation.test.mjs spikes/github/live.test.mjs",
     "calendar:sandbox": "node --env-file=.env.calendar.local spikes/calendar/live.mjs",
     "test:calendar": "node --test spikes/calendar/calendar.test.mjs spikes/calendar/oauth.test.mjs spikes/calendar/live.test.mjs",
-    "verify": "bun run docs:lint && bun run test:opencode && bun run test:discord && bun run test:voice && bun run test:github && bun run test:calendar"
+    "test:providers": "python -B -m unittest discover -s spikes/providers",
+    "verify": "bun run docs:lint && bun run test:opencode && bun run test:discord && bun run test:voice && bun run test:github && bun run test:calendar && bun run test:providers"
   },
   "devDependencies": {
     "@discordjs/voice": "0.19.2",

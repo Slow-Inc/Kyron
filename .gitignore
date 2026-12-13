@@ -2,6 +2,9 @@
 node_modules/
 .env.discord.local
 .env.github.local
+.env.calendar.local
+.kyron-calendar-attempt.json
+client_secret_*.json
 *.private-key.pem
 
 # Python bytecode (the OpenCode bundle's post-processing scripts are Python)

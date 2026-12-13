@@ -1,7 +1,10 @@
-export async function runPrompt(client, text, signal = AbortSignal.timeout(45000)) {
+export async function runPrompt(client, text, signal = AbortSignal.timeout(45000), allowProgress = false) {
   signal.throwIfAborted()
   const { data: session } = await client.session.create({
-    title: 'P0-01', permission: [{ permission: '*', pattern: '*', action: 'deny' }],
+    title: 'OpenCode spike', permission: [
+      { permission: '*', pattern: '*', action: 'deny' },
+      ...(allowProgress ? [{ permission: 'kyron_project_get_progress', pattern: '*', action: 'allow' }] : []),
+    ],
   }, { signal })
   const sessionID = session.id
   try {

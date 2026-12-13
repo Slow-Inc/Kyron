@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { createOpencodeClient } from '@opencode-ai/sdk/v2/client'
 
 // A deterministic streaming model. Only synthetic test prompts belong here.
-export async function startFixture(t) {
+export async function startFixture(t, { gateway, calls = [] } = {}) {
   const home = await mkdtemp(join(tmpdir(), 'tk-opencode-'))
   const requests = []
   const stream = new EventEmitter()
@@ -25,6 +25,14 @@ export async function startFixture(t) {
       id: 'test', object: 'chat.completion.chunk', model: 'fixture', created: 1,
       choices: [{ index: 0, delta, finish_reason }],
     }) + '\n\n'
+    const call = calls[requests.length - 1]
+    if (call) {
+      const fn = { name: call.name, arguments: JSON.stringify(call.args) }
+      res.write(event({ role: 'assistant', tool_calls: [
+        { index: 0, id: 'call_' + requests.length, type: 'function', function: fn },
+      ] }, null))
+      return res.end(event({}, 'tool_calls') + 'data: [DONE]\\n\\n')
+    }
     res.write(event({ role: 'assistant', content: 'fixture reply' }, null))
     if (body.includes('test-hang')) {
       res.once('close', () => stream.emit('stopped'))
@@ -57,7 +65,8 @@ export async function startFixture(t) {
       },
     },
     model: 'localtest/fixture',
-    permission: { '*': 'deny' },
+    permission: { '*': 'deny', ...(gateway && { kyron_project_get_progress: 'allow' }) },
+    ...(gateway && { mcp: { kyron: gateway } }),
     share: 'disabled', autoupdate: false, snapshot: false,
   }
   const windows = process.platform === 'win32'
@@ -103,5 +112,5 @@ export async function startFixture(t) {
     baseUrl, throwOnError: true,
     headers: { Authorization: 'Basic ' + Buffer.from('opencode:' + password).toString('base64') },
   })
-  return { client, requests, stream, baseUrl }
+  return { client, requests, stream, baseUrl, home }
 }

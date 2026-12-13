@@ -75,26 +75,16 @@ class Metrics(unittest.TestCase):
         self.assertEqual(len(result["rows"]), 40)
         self.assertEqual(result["by_language"]["th"]["correct"], 4)
 
-    def test_local_chat_reads_utf8_without_sending_labels(self):
-        import json
-        from http.server import BaseHTTPRequestHandler, HTTPServer
-        from threading import Thread
-        from trial import chat
-        seen = []
+    def test_go_requires_explicit_consent_and_never_falls_back_to_local_models(self):
+        from trial import go_model
+        with self.assertRaises(ValueError):
+            go_model("opencode-go/example", False)
+        for model in ("local/example", "opencode/example", "opencode-go/", "opencode-go/a/b"):
+            with self.assertRaises(ValueError):
+                go_model(model, True)
+        self.assertEqual(go_model("opencode-go/example", True), "example")
 
-        class Handler(BaseHTTPRequestHandler):
-            def do_POST(self):
-                seen.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
-                self.send_response(200)
-                self.end_headers()
-                self.wfile.write(b'{"choices":[{"message":{"content":"UNKNOWN"}}]}')
-
-            def log_message(self, *args):
-                pass
-
-        with HTTPServer(("127.0.0.1", 0), Handler) as server:
-            thread = Thread(target=server.handle_request, daemon=True)
-            thread.start()
-            self.assertEqual(chat(server.server_port, "stub", "ทดสอบ"), "UNKNOWN")
-            thread.join(timeout=2)
-        self.assertEqual(seen[0]["messages"], [{"role": "user", "content": "ทดสอบ"}])
+    def test_hosted_cost_is_unknown_until_usage_is_verified(self):
+        from evaluate import report
+        result = report("llm", "opencode-go/example", "fixture", lambda _: "UNKNOWN")
+        self.assertIsNone(result["api_usd"])

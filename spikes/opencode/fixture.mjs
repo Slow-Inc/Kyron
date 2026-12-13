@@ -9,7 +9,6 @@ import { createOpencodeClient } from '@opencode-ai/sdk/v2/client'
 
 // A deterministic streaming model. Only synthetic test prompts belong here.
 export async function startFixture(t, { gateway, calls = [] } = {}) {
-  const home = await mkdtemp(join(tmpdir(), 'tk-opencode-'))
   const requests = []
   const stream = new EventEmitter()
   const model = createServer(async (req, res) => {
@@ -41,20 +40,12 @@ export async function startFixture(t, { gateway, calls = [] } = {}) {
     }
     res.end(event({}, 'stop') + 'data: [DONE]\n\n')
   })
-  let child
-  t.after(async () => {
-    if (child?.pid && child.exitCode === null && !child.signalCode) {
-      const exit = once(child, 'exit')
-      child.kill()
-      await exit
-    }
+  t.after(() => {
     model.close()
     model.closeAllConnections()
-    await rm(home, { recursive: true, force: true, maxRetries: 5 })
   })
   model.listen(0, '127.0.0.1')
   await once(model, 'listening')
-  const password = randomUUID()
   const config = {
     enabled_providers: ['localtest'],
     provider: {
@@ -69,6 +60,22 @@ export async function startFixture(t, { gateway, calls = [] } = {}) {
     ...(gateway && { mcp: { kyron: gateway } }),
     share: 'disabled', autoupdate: false, snapshot: false,
   }
+  const runtime = await startRuntime(config, cleanup => t.after(cleanup))
+  return { ...runtime, requests, stream }
+}
+
+export async function startRuntime(config, onCleanup) {
+  const home = await mkdtemp(join(tmpdir(), 'tk-opencode-'))
+  const password = randomUUID()
+  let child
+  onCleanup(async () => {
+    if (child?.pid && child.exitCode === null && !child.signalCode) {
+      const exit = once(child, 'exit')
+      child.kill()
+      await exit
+    }
+    await rm(home, { recursive: true, force: true, maxRetries: 5 })
+  })
   const windows = process.platform === 'win32'
   const platform = windows ? 'windows' : process.platform
   const executable = join('node_modules', 'opencode-' + platform + '-' + process.arch,
@@ -112,5 +119,5 @@ export async function startFixture(t, { gateway, calls = [] } = {}) {
     baseUrl, throwOnError: true,
     headers: { Authorization: 'Basic ' + Buffer.from('opencode:' + password).toString('base64') },
   })
-  return { client, requests, stream, baseUrl, home }
+  return { client, baseUrl, home }
 }

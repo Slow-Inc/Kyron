@@ -1,7 +1,8 @@
-"""Run one approved, local model. No cloud API or automatic model downloads."""
+"""Use OpenCode Go for LLMs. Embedding and speech trials are separate."""
 import argparse
 from hashlib import sha256
-import http.client
+import re
+import subprocess
 import json
 import os
 from pathlib import Path
@@ -10,19 +11,27 @@ from cases import speech
 from evaluate import report
 
 
-def chat(port, model, prompt):
-    # Fixed loopback address. Do not follow redirects or use system proxies.
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=45)
-    try:
-        body = json.dumps({"model": model, "messages": [{"role": "user", "content": prompt}],
-                           "temperature": 0, "max_tokens": 48, "seed": 42})
-        conn.request("POST", "/v1/chat/completions", body, {"Content-Type": "application/json"})
-        response = conn.getresponse()
-        if response.status != 200:
-            raise RuntimeError(f"Local model HTTP {response.status}")
-        return json.load(response)["choices"][0]["message"]["content"]
-    finally:
-        conn.close()
+def go_model(model, approved):
+    match = re.fullmatch(r"opencode-go/([A-Za-z0-9][A-Za-z0-9._-]*)", model)
+    if not match or not approved:
+        raise ValueError("LLM trials require --allow-go and --model opencode-go/<model-id>")
+    return match[1]
+
+
+def go_report(model, revision, approved):
+    model_id = go_model(model, approved)
+    adapter = Path(__file__).with_name("go.mjs")
+    with subprocess.Popen(["node", str(adapter), model_id], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, text=True, encoding="utf-8") as child:
+        def generate(prompt):
+            child.stdin.write(json.dumps(prompt) + "\n")
+            child.stdin.flush()
+            line = child.stdout.readline()
+            if not line:
+                raise RuntimeError("OpenCode Go trial stopped before completion")
+            return json.loads(line)
+
+        return report("llm", model, revision, generate)
 
 
 def embedding(directory, e5):
@@ -71,15 +80,14 @@ def main():
     parser.add_argument("--revision", required=True)
     parser.add_argument("--directory", type=Path)
     parser.add_argument("--audio", type=Path)
-    parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--allow-go", action="store_true", help="Send the synthetic prompts to OpenCode Go")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.output.exists():
         parser.error("Choose a new result path")
     hashes = []
     if args.kind == "llm":
-        def run(prompt):
-            return chat(args.port, args.model, prompt)
+        result = go_report(args.model, args.revision, args.allow_go)
     else:
         if not args.directory or not args.directory.is_dir():
             parser.error("Expected a local model directory")
@@ -89,7 +97,7 @@ def main():
             if not args.audio:
                 parser.error("Expected a directory with four approved synthetic WAV files")
             run, hashes = speech_model(args.directory, args.audio)
-    result = report(args.kind, args.model, args.revision, run)
+        result = report(args.kind, args.model, args.revision, run)
     if hashes:
         result["audio_sha256"] = hashes
     with args.output.open("x", encoding="utf8") as file:

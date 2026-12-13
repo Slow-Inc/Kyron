@@ -236,8 +236,10 @@ Gateway รับ mention จากบัญชีทดสอบและข้
 ## P0-06a Provider trials
 
 [งาน #23](https://github.com/Slow-Inc/Kyron/issues/23) ยังเปิดอยู่ ใช้ Python 3.14.5 บน Windows x64
-สำหรับตัวให้คะแนน ทดสอบด้วย `bun run test:providers` ใช้เฉพาะไลบรารีมาตรฐานและ HTTP จำลองในเครื่อง
-ยังไม่มีการเปรียบเทียบผลจากโมเดลจริงหรืออนุมัติบริการสำหรับระบบจริง
+สำหรับตัวให้คะแนน ทดสอบด้วย `bun run test:providers` โดยไม่ใช้คีย์จริงหรือโควตาบริการ
+เลือก [OpenCode Go](https://opencode.ai/docs/go/) สำหรับ LLM ของ KYRON แล้ว
+OpenCode 1.18.15 เป็น runtime ที่เรียกผ่าน SDK การประมวลผล LLM อยู่ที่ Go
+ยังต้องวัดผลโมเดลใน Go และแยกประเมิน STT กับ embedding
 
 ### ข้อมูลและเกณฑ์
 
@@ -255,11 +257,11 @@ Gateway รับ mention จากบัญชีทดสอบและข้
   ส่วนอังกฤษวัด WER ระดับคำ รวมระยะการแก้ไขแล้วหารด้วยจำนวนหน่วยอ้างอิงของภาษานั้น
   ตัวอย่างสั้นไม่สามารถยืนยันคุณภาพเสียงการประชุมจริงหรือเสียงซ้อนได้
 
-### รายชื่อสำหรับพิจารณาก่อนดาวน์โหลด
+### ตัวเลือกสำหรับการทดลอง
 
 | ประเภท | ตัวเลือกและ revision บน Hugging Face | ข้อจำกัดการประเมิน |
 | --- | --- | --- |
-| LLM | [Qwen2.5 0.5B](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/tree/9217f5db79a29953eb74d5343926648285ec7e67) และ [1.5B](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/tree/91cad51170dc346986eccefdc2dd33a9da36ead9) แบบ Q4_K_M | ตรวจขนาดกับความถูกต้องในการอ้างหลักฐาน แยกจากการทดสอบ OpenCode ทั้งระบบ |
+| LLM | OpenCode Go ผ่าน `opencode-go/<model-id>` | เทียบโมเดลที่มีใน workspace เดียวกัน ไม่ใช้ LLM ในเครื่อง |
 | Embedding | [multilingual E5 Small](https://huggingface.co/Xenova/multilingual-e5-small/tree/761b726dd34fb83930e26aab4e9ac3899aa1fa78) และ [multilingual MiniLM](https://huggingface.co/Xenova/paraphrase-multilingual-MiniLM-L12-v2/tree/2c4055b12046f11709e9df2c122e59ffbdc2f900) | ใช้ ONNX quantized และ mean pooling ใส่ query/passage prefix เฉพาะ E5 |
 | STT | [Whisper Tiny](https://huggingface.co/Systran/faster-whisper-tiny/tree/d90ca5fe260221311c53c58e660288d3deb8d356) และ [Small](https://huggingface.co/Systran/faster-whisper-small/tree/536b0662742c02347bc0e980a01041f333bce120) | CPU int8 กำหนดภาษาล่วงหน้าและใช้ beam size 1 |
 
@@ -268,9 +270,19 @@ Gateway รับ mention จากบัญชีทดสอบและข้
 1. ใช้เฉพาะตัวอย่างจำลองในชุดนี้ ห้ามใช้เสียง Discord ข้อมูลโครงการจริง คีย์ หรือข้อมูลปฏิทิน
    ตรวจเงื่อนไขการใช้งานและบันทึกรุ่นไลบรารีก่อนเริ่มทดสอบจริง
 2. ดูตัวเลือกด้วย `python -B spikes/providers/trial.py --help` ระบุชื่อโมเดล revision และไฟล์ผลใหม่
-   LLM ใช้เซิร์ฟเวอร์ local ที่ไม่ส่งต่อคำขอเท่านั้น ส่วน embedding และ STT ใช้โมเดลในไดเรกทอรีที่ระบุ
+   การทดสอบ LLM ใช้ `OPENCODE_GO_API_KEY` ของ workspace สำหรับ KYRON และต้องระบุ `--allow-go`
+   ตัวอย่างหลังอนุมัติข้อมูลและโควตาเท่านั้น
+
+   ```sh
+   python -B spikes/providers/trial.py llm --allow-go --model opencode-go/<model-id> --revision <revision> --output <result.json>
+   ```
+
+   แทนค่าภายในวงเล็บมุมก่อนรัน หนึ่งรอบมี 40 คำถาม แยก session ปิดเครื่องมือและจำกัด provider เป็น Go
+   แยกคีย์จาก CI ห้ามใส่คีย์ในคำสั่งหรือไฟล์ที่ติดตามด้วย Git
+   ส่วน embedding และ STT ใช้โมเดลในไดเรกทอรีที่ระบุสำหรับตัวเลือกทดลองในเครื่อง
    STT ต้องมี 0-th.wav, 1-th.wav, 2-en.wav และ 3-en.wav ตามลำดับข้อความ
 3. เก็บไฟล์ผลนอก Git ตรวจ SHA-256 ของข้อมูลและเสียงก่อนเทียบผล บันทึกค่า p50/p95 หน่วย ms ต่อคำขอ
    รวมคำขอแรก แยกเวลาเข้ารหัสเอกสารและไม่รวมโหลดโมเดล สรุปเวลาต่อชุดพร้อมข้อผิดพลาดรายกรณี
-4. งบ API สำหรับการทดสอบ local คือ 0 USD ไม่รวมไฟฟ้า อุปกรณ์และการดาวน์โหลด ยังไม่อนุมัติบริการคลาวด์
+4. ตรวจโควตา การใช้เครดิตเกินแพ็กเกจ และนโยบายข้อมูลของ workspace ก่อนทดลอง Go
+   ผล LLM ระบุ `api_usd: null` จนกว่าจะตรวจยอดจริงจาก Console ส่วนงานในเครื่องไม่รวมค่าไฟและอุปกรณ์
    บันทึกผลจริงและเหตุผลเลือกหรือไม่เลือกก่อนเสนอ #24 หากยังขาดผลให้คงสถานะรอตัดสินใจ

@@ -72,7 +72,7 @@ def evaluate_speech(transcribe):
 
 
 def report(kind, model, version, run):
-    """Local trials only. API charge excludes local energy and hardware costs."""
+    """Hosted usage must be reconciled with the Go workspace separately."""
     score = {"llm": evaluate_llm, "embedding": evaluate_embedding, "stt": evaluate_speech}[kind]
     summary, rows = score(run)
     latencies = sorted(r["ms"] for r in rows)
@@ -84,7 +84,8 @@ def report(kind, model, version, run):
             by_language[lang] = dict(correct=hits, count=len(group))
         summary.update(by_language=by_language,
                        errors=len(rows) - sum(g["correct"] for g in by_language.values()))
-    return dict(kind=kind, model=model, version=version, api_usd=0, rows=rows,
+    hosted = kind == "llm" and model.startswith("opencode-go/")
+    return dict(kind=kind, model=model, version=version, api_usd=None if hosted else 0, rows=rows,
                 completed_utc=datetime.now(timezone.utc).isoformat(),
                 fixture_sha256=sha256(Path(__file__).with_name("cases.py").read_text(encoding="utf8").encode()).hexdigest(),
                 p50_ms=latencies[ceil(len(rows) * .5) - 1],

@@ -10,7 +10,8 @@
     "discord:sandbox": "node --env-file-if-exists=.env.discord.local spikes/discord/live.mjs",
     "test:voice": "node --test spikes/voice/round.test.mjs spikes/voice/live.test.mjs",
     "discord:voice": "node --env-file=.env.discord.local spikes/voice/live.mjs",
-    "test:github": "node --test spikes/github/webhook.test.mjs",
+    "github:sandbox": "node --env-file=.env.github.local spikes/github/live.mjs",
+    "test:github": "node --test spikes/github/webhook.test.mjs spikes/github/installation.test.mjs spikes/github/live.test.mjs",
     "verify": "bun run docs:lint && bun run test:opencode && bun run test:discord && bun run test:voice && bun run test:github"
   },
   "devDependencies": {

@@ -152,3 +152,38 @@ Gateway รับ mention จากบัญชีทดสอบและข้
 สถานะ PR และรหัสส่งอยู่ในหน่วยความจำเฉพาะรอบนี้ ยังไม่ครอบคลุมการเริ่มระบบใหม่
 การเปลี่ยนรหัสส่ง การเรียงเหตุการณ์หรือการจัดเก็บแบบถาวร ตรวจการติดตั้งจริงใน P0-05b
 และตรวจการกู้คืนกับการซิงก์ใน P2-03
+
+## P0-05b GitHub App sandbox
+
+สถานะ [#21](https://github.com/Slow-Inc/Team-Knowledge/issues/21) ยังรอทดสอบจริง
+ใช้ Node.js 26.1.0 และ Bun 1.4.5 บน Windows x64 เหมือน P0-05a
+รัน `bun run test:github` เพื่อทดสอบด้วยกุญแจ RSA ชั่วคราว API จำลอง และ HTTP บน loopback
+ชุดทดสอบนี้ไม่ต้องใช้ App จริง
+
+### ตั้งค่ารอบทดสอบจริง
+
+1. เตรียม repo ทดสอบที่อนุญาต มี PR และ Issue คนละหมายเลข
+   สำหรับกรณีปฏิเสธให้เตรียม repo ควบคุมที่ผู้ดูแลยืนยันว่ามีอยู่จริงและอนุญาตให้ตรวจสถานะการติดตั้ง
+   แต่ไม่ได้ติดตั้ง App นี้
+2. คัดลอก [ตัวอย่าง](../spikes/github/env.example) ไปยัง `.env.github.local` หากยังไม่มีไฟล์
+   ใช้ webhook secret สุ่มที่ไม่ซ้ำในเครื่องและในหน้าตั้งค่า App เก็บ PEM นอก repo
+   ตั้ง `GITHUB_APP_PRIVATE_KEY_PATH` เป็นพาธไปยังไฟล์กุญแจ ไม่ใส่เนื้อหากุญแจลง Git
+3. สร้าง [GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app)
+   แบบจำกัดสิทธิ์ ติดตั้งเฉพาะ repo ทดสอบ เลือก Metadata, Issues และ Pull requests แบบอ่านอย่างเดียว
+   สมัครเฉพาะเหตุการณ์ Pull request ใช้ JSON ไม่ขอสิทธิ์เขียนหรืออ่าน Contents ในรอบนี้
+4. ระบุ App ID, installation ID, repository ID, ชื่อ owner/repo และเลข PR กับ Issue
+   ระบุ `GITHUB_CONTROL_REPO` เป็น owner/repo ควบคุม หากเว้นว่างจะข้ามการตรวจนี้และยังปิด #21 ไม่ได้
+5. รัน `bun run github:sandbox` ระบบฟังที่ `http://127.0.0.1:8787/github` เท่านั้น
+   เมื่อได้รับอนุญาตให้ใช้ HTTPS endpoint สำหรับ sandbox ให้ส่งต่อเฉพาะ POST เส้นทางนี้
+   พร้อมไบต์และ header ต้นฉบับ จำกัด payload ที่ 1 MiB ปิดการเก็บข้อมูลคำขอและหยุดตัวส่งต่อหลังทดสอบ
+6. ส่งซ้ำเหตุการณ์ pull_request ที่ตรงกับ PR จากประวัติการส่งของ App ตรวจผล
+   `matched: true` และ `controlStatus: 404` คู่กับหลักฐานว่า repo ควบคุมมีอยู่จริง
+   404 เพียงอย่างเดียวยืนยันขอบเขตไม่ได้ ทดสอบซ้ำด้วย repo ที่ไม่ได้รับอนุญาตใน fixture ด้วย
+   หากยังไม่มีเหตุการณ์ให้ขออนุญาตผู้ดูแลก่อนเปลี่ยน PR เพื่อสร้างเหตุการณ์
+7. บันทึกเฉพาะผลตรวจและเวลา หยุดด้วย Ctrl+C หลังจบรอบ คำขอแรกอาจใช้เวลานาน
+   เพราะรอผลจาก GitHub วิธีนี้ใช้เฉพาะ sandbox ก่อนทำคิวถาวรใน P2-03
+
+ตัวรับตรวจลายเซ็นและขอบเขตก่อนขอ [installation token](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app)
+สำหรับ repo เดียว เทียบหมายเลข PR ชื่อ สถานะ และ repo ปลายทาง ตรวจว่าหมายเลข Issue ไม่ใช่ PR
+และเรียกเพิกถอน token ในขั้นตอนจบงานแม้อ่านไม่สำเร็จ ถ้าข้อมูลเปลี่ยนหลังเหตุการณ์
+ให้ตรวจความแตกต่างและใช้เหตุการณ์ล่าสุด ห้ามถือว่า HTTP 200 เพียงอย่างเดียวผ่านเกณฑ์

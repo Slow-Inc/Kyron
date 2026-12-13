@@ -14,7 +14,7 @@ function authenticated(raw, signature, secret) {
   return timingSafeEqual(digest, Buffer.from(signature.slice(7), 'hex'))
 }
 
-// Offline only. Each sandbox owns one repository and a process-local delivery history.
+// Each sandbox owns one repository and a process-local delivery history.
 export function createSandbox(config) {
   const { secret, installationId, repositoryId } = z.object({
     secret: z.string().min(1), installationId: positiveId, repositoryId: positiveId,
@@ -26,6 +26,7 @@ export function createSandbox(config) {
       const signature = request.headers.get('x-hub-signature-256')
       const raw = Buffer.from(await request.arrayBuffer())
       if (!authenticated(raw, signature, secret)) return new Response(null, { status: 401 })
+      if (request.headers.get('x-github-event') === 'ping') return new Response(null, { status: 204 })
       const id = request.headers.get('x-github-delivery')
       if (!id || request.headers.get('x-github-event') !== 'pull_request') {
         return new Response(null, { status: 400 })

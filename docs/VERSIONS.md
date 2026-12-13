@@ -155,7 +155,18 @@ Gateway รับ mention จากบัญชีทดสอบและข้
 
 ## P0-05b GitHub App sandbox
 
-สถานะ [#21](https://github.com/Slow-Inc/Team-Knowledge/issues/21) ยังรอทดสอบจริง
+ผล [#21](https://github.com/Slow-Inc/Team-Knowledge/issues/21) ผ่านเกณฑ์ sandbox เมื่อ 14 ธันวาคม 2026 เวลา 05:46 น. ตามเวลาไทย
+
+- GitHub App ได้สิทธิ์อ่าน Metadata, Issues และ Pull requests เฉพาะ repo ทดสอบหนึ่งแห่ง
+  ยืนยันว่า repo ควบคุมมีอยู่จริงจากบัญชีผู้ดูแล การอ่านด้วย installation token ได้ HTTP 404
+- ทดสอบผ่าน cloudflared 2026.12.0 บน Windows x64 คำขอที่ไม่ได้ลงลายเซ็นได้ 401
+  และ GitHub ส่ง ping ได้ 204
+- แก้คำอธิบาย Draft PR แล้ว GitHub ส่ง `pull_request.edited` ได้ 200 ตัวรับตรวจลายเซ็น
+  อ่าน PR และ Issue คนละรายการ และยืนยันว่าหมายเลข PR ชื่อ สถานะและ repo ตรงกัน
+  ผลตรวจการติดตั้งใน repo ควบคุมได้ 404 ตัวรับและ Tunnel หยุดหลังตรวจสำเร็จ
+- เหตุการณ์ `installation.new_permissions_accepted` ได้ 400 เพราะตัวรับทดสอบจำกัดเฉพาะ
+  ping และ pull_request ยังไม่ครอบคลุมการเปลี่ยนสิทธิ์ติดตั้งหรือการซิงก์ระยะยาว
+
 ใช้ Node.js 26.1.0 และ Bun 1.4.5 บน Windows x64 เหมือน P0-05a
 รัน `bun run test:github` เพื่อทดสอบด้วยกุญแจ RSA ชั่วคราว API จำลอง และ HTTP บน loopback
 ชุดทดสอบนี้ไม่ต้องใช้ App จริง

@@ -18,10 +18,17 @@ def go_model(model, approved):
     return match[1]
 
 
-def go_report(model, revision, approved):
-    model_id = go_model(model, approved)
+def go_command(model_id, variant=None):
     adapter = Path(__file__).with_name("go.mjs")
-    with subprocess.Popen(["node", str(adapter), model_id], stdin=subprocess.PIPE,
+    cmd = ["node", "--env-file-if-exists=.env.opencode.local", str(adapter), model_id]
+    if variant:
+        cmd.append(variant)
+    return cmd
+
+
+def go_report(model, revision, approved, limit=None, variant=None):
+    model_id = go_model(model, approved)
+    with subprocess.Popen(go_command(model_id, variant), stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, text=True, encoding="utf-8") as child:
         def generate(prompt):
             child.stdin.write(json.dumps(prompt) + "\n")
@@ -31,7 +38,7 @@ def go_report(model, revision, approved):
                 raise RuntimeError("OpenCode Go trial stopped before completion")
             return json.loads(line)
 
-        return report("llm", model, revision, generate)
+        return report("llm", model, revision, generate, limit=limit)
 
 
 def embedding(directory, e5):
@@ -81,13 +88,19 @@ def main():
     parser.add_argument("--directory", type=Path)
     parser.add_argument("--audio", type=Path)
     parser.add_argument("--allow-go", action="store_true", help="Send the synthetic prompts to OpenCode Go")
+    parser.add_argument("--limit", type=int, help="Limit LLM trial to the first N synthetic questions")
+    parser.add_argument("--variant", help="Optional model variant such as low for reasoning effort")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.output.exists():
         parser.error("Choose a new result path")
+    if args.limit is not None and (args.kind != "llm" or args.limit < 1):
+        parser.error("--limit must be at least 1 and is only supported for llm trials")
+    if args.variant and args.kind != "llm":
+        parser.error("--variant is only supported for llm trials")
     hashes = []
     if args.kind == "llm":
-        result = go_report(args.model, args.revision, args.allow_go)
+        result = go_report(args.model, args.revision, args.allow_go, limit=args.limit, variant=args.variant)
     else:
         if not args.directory or not args.directory.is_dir():
             parser.error("Expected a local model directory")

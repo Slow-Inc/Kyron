@@ -88,3 +88,31 @@ class Metrics(unittest.TestCase):
         from evaluate import report
         result = report("llm", "opencode-go/example", "fixture", lambda _: "UNKNOWN")
         self.assertIsNone(result["api_usd"])
+
+    def test_llm_limit_restricts_sent_prompts_and_rejects_invalid_values(self):
+        from evaluate import evaluate_llm, report
+        prompts = []
+        def capture(prompt):
+            prompts.append(prompt)
+            return "MERGED [P1]"
+        summary, rows = evaluate_llm(capture, limit=1)
+        self.assertEqual(len(prompts), 1)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(summary["count"], 1)
+        self.assertEqual(summary["correct"], 1)
+        result = report("llm", "opencode-go/example", "fixture", lambda _: "MERGED [P1]", limit=1)
+        self.assertEqual(result["count"], 1)
+        self.assertEqual(result["by_language"]["th"], dict(correct=1, count=1))
+        self.assertEqual(result["by_language"]["en"], dict(correct=0, count=0))
+        self.assertTrue(result["partial"])
+        for bad in (0, -1):
+            with self.assertRaises(ValueError):
+                evaluate_llm(capture, limit=bad)
+
+    def test_go_command_loads_optional_local_env_file(self):
+        from trial import go_command
+        cmd = go_command("deepseek-v4-flash")
+        self.assertEqual(cmd[0], "node")
+        self.assertIn("--env-file-if-exists=.env.opencode.local", cmd)
+        self.assertEqual(cmd[-1], "deepseek-v4-flash")
+        self.assertEqual(go_command("deepseek-v4.1-flash", "low")[-2:], ["deepseek-v4.1-flash", "low"])

@@ -1,4 +1,4 @@
-export async function runPrompt(client, text, signal = AbortSignal.timeout(45000), allowProgress = false, model) {
+export async function runPrompt(client, text, signal = AbortSignal.timeout(45000), allowProgress = false, model, variant) {
   signal.throwIfAborted()
   const { data: session } = await client.session.create({
     title: 'OpenCode spike', permission: [
@@ -9,7 +9,7 @@ export async function runPrompt(client, text, signal = AbortSignal.timeout(45000
   const sessionID = session.id
   try {
     const { data } = await client.session.prompt({
-      sessionID, model, parts: [{ type: 'text', text }],
+      sessionID, model, ...(variant && { variant }), parts: [{ type: 'text', text }],
     }, { signal })
     signal.throwIfAborted()
     if (data.info.error) throw new Error(data.info.error.name, { cause: data.info.error })

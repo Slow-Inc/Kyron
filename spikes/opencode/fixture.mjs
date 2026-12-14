@@ -64,7 +64,22 @@ export async function startFixture(t, { gateway, calls = [] } = {}) {
   return { ...runtime, requests, stream }
 }
 
-export async function startRuntime(config, onCleanup) {
+export function runtimeEnv(home, config, password, { allowModelsFetch = false } = {}) {
+  return {
+    PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
+    HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home,
+    TMP: home, TEMP: home, TMPDIR: home,
+    XDG_CONFIG_HOME: join(home, 'config'), XDG_DATA_HOME: join(home, 'data'),
+    XDG_CACHE_HOME: join(home, 'cache'), XDG_STATE_HOME: join(home, 'state'),
+    OPENCODE_CONFIG_CONTENT: JSON.stringify(config), OPENCODE_SERVER_PASSWORD: password,
+    ...(allowModelsFetch ? {} : { OPENCODE_DISABLE_MODELS_FETCH: '1' }),
+    OPENCODE_DISABLE_AUTOUPDATE: '1',
+    OPENCODE_DISABLE_DEFAULT_PLUGINS: '1', OPENCODE_DISABLE_CLAUDE_CODE: '1',
+    OPENCODE_DISABLE_EXTERNAL_SKILLS: '1', OPENCODE_DISABLE_PROJECT_CONFIG: '1',
+  }
+}
+
+export async function startRuntime(config, onCleanup, options = {}) {
   const home = await mkdtemp(join(tmpdir(), 'tk-opencode-'))
   const password = randomUUID()
   let child
@@ -82,17 +97,7 @@ export async function startRuntime(config, onCleanup) {
     'bin', windows ? 'opencode.exe' : 'opencode')
   child = spawn(join(process.cwd(), executable), ['serve', '--pure', '--hostname=127.0.0.1', '--port=0'], {
     cwd: home, windowsHide: true,
-    env: {
-      PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
-      HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home,
-      TMP: home, TEMP: home, TMPDIR: home,
-      XDG_CONFIG_HOME: join(home, 'config'), XDG_DATA_HOME: join(home, 'data'),
-      XDG_CACHE_HOME: join(home, 'cache'), XDG_STATE_HOME: join(home, 'state'),
-      OPENCODE_CONFIG_CONTENT: JSON.stringify(config), OPENCODE_SERVER_PASSWORD: password,
-      OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1',
-      OPENCODE_DISABLE_DEFAULT_PLUGINS: '1', OPENCODE_DISABLE_CLAUDE_CODE: '1',
-      OPENCODE_DISABLE_EXTERNAL_SKILLS: '1', OPENCODE_DISABLE_PROJECT_CONFIG: '1',
-    },
+    env: runtimeEnv(home, config, password, options),
   })
   const baseUrl = await new Promise((resolve, reject) => {
     let log = ''

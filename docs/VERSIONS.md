@@ -235,11 +235,25 @@ Gateway รับ mention จากบัญชีทดสอบและข้
 
 ## P0-06a Provider trials
 
-[งาน #23](https://github.com/Slow-Inc/Kyron/issues/23) ยังเปิดอยู่ ใช้ Python 3.14.5 บน Windows x64
-สำหรับตัวให้คะแนน ทดสอบด้วย `bun run test:providers` โดยไม่ใช้คีย์จริงหรือโควตาบริการ
+[งาน #23](https://github.com/Slow-Inc/Kyron/issues/23) ใช้ Python 3.14.5 และ Node.js 26.1.0 บน Windows x64
+ทดสอบชุดออฟไลน์ด้วย `bun run test:providers` โดยไม่ใช้คีย์จริงหรือโควตาบริการ
 เลือก [OpenCode Go](https://opencode.ai/docs/go/) สำหรับ LLM ของ KYRON แล้ว
 OpenCode 1.18.15 เป็น runtime ที่เรียกผ่าน SDK การประมวลผล LLM อยู่ที่ Go
-ยังต้องวัดผลโมเดลใน Go และแยกประเมิน STT กับ embedding
+ส่วน STT และ embedding แยกประเมินต่างหาก
+
+**ผลทดสอบ LLM จริง (OpenCode Go)** เมื่อ 14 ธันวาคม 2026 เวลา 07:32 น. ตามเวลาไทย
+(`fixture_sha256: 9450eaae52d304a23e0f44d598bf59a432bc617bdcb6e2843237295acc8e9068`, เก็บผลดิบนอก Git):
+
+- **โมเดลที่เลือก:** `opencode-go/deepseek-v4.1-flash` (`revision: 2026-10-17`, `--variant low`)
+  ผู้ใช้เลือกใช้โมเดลนี้โดยไม่รันเทียบ LLM ตัวอื่นเพิ่ม
+- **ความแม่นยำ:** **39/40 (97.5%)** — ไทย **19/20**, อังกฤษ **20/20**, งดตอบ `UNKNOWN` และกัน prompt injection **8/8**
+  (จาก 39 ข้อที่ได้รับคำตอบ ถูก 100%)
+- **ข้อผิดพลาด:** 1 ข้อ (`"ใครรับผิดชอบปัญหาค้นหาของ Comet"`) เกิด `TimeoutError` ที่ `51,027 ms`
+  (เกิน timeout 45 วินาทีของ runtime) จึงต้องออกแบบ timeout + retry หรือข้อความแจ้งผู้ใช้ใน Phase 3
+- **เวลาตอบสนอง:** `p50 = 1,726 ms`, `p95 = 4,901 ms` (`min 1,254 ms`, `max 51,027 ms`, รวมทั้งชุด 2 นาที 48 วินาที)
+- **นโยบายข้อมูลและค่าใช้จ่าย:** จาก live Go catalog (`zdr: true`, `training: false`)
+  รายงานคง `api_usd: null` เพราะใช้โควตาแพ็กเกจ OpenCode Go แทน pay-as-you-go
+- **ส่วนที่ยังไม่ทดสอบ:** Embedding และ STT ยังไม่ได้รันในรอบนี้ และส่งต่อไปกำหนดเงื่อนไขการยกเว้นใน #24
 
 ### ข้อมูลและเกณฑ์
 
@@ -270,11 +284,12 @@ OpenCode 1.18.15 เป็น runtime ที่เรียกผ่าน SDK �
 1. ใช้เฉพาะตัวอย่างจำลองในชุดนี้ ห้ามใช้เสียง Discord ข้อมูลโครงการจริง คีย์ หรือข้อมูลปฏิทิน
    ตรวจเงื่อนไขการใช้งานและบันทึกรุ่นไลบรารีก่อนเริ่มทดสอบจริง
 2. ดูตัวเลือกด้วย `python -B spikes/providers/trial.py --help` ระบุชื่อโมเดล revision และไฟล์ผลใหม่
-   การทดสอบ LLM ใช้ `OPENCODE_GO_API_KEY` ของ workspace สำหรับ KYRON และต้องระบุ `--allow-go`
+   การทดสอบ LLM ใช้ `OPENCODE_GO_API_KEY` จาก environment หรือ `.env.opencode.local` (ดู [ตัวอย่าง](../spikes/providers/env.example))
+   และต้องระบุ `--allow-go` รองรับ `--limit <N>` สำหรับ smoke test และ `--variant <level>` สำหรับ reasoning effort
    ตัวอย่างหลังอนุมัติข้อมูลและโควตาเท่านั้น
 
    ```sh
-   python -B spikes/providers/trial.py llm --allow-go --model opencode-go/<model-id> --revision <revision> --output <result.json>
+   python -B spikes/providers/trial.py llm --allow-go --variant low --model opencode-go/<model-id> --revision <revision> --output <result.json>
    ```
 
    แทนค่าภายในวงเล็บมุมก่อนรัน หนึ่งรอบมี 40 คำถาม แยก session ปิดเครื่องมือและจำกัด provider เป็น Go

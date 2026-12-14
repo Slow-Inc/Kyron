@@ -3,6 +3,7 @@ node_modules/
 .env.discord.local
 .env.github.local
 .env.calendar.local
+.env.opencode.local
 .kyron-calendar-attempt.json
 client_secret_*.json
 *.private-key.pem

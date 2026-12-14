@@ -3,8 +3,18 @@
   "version": "0.0.0",
   "private": true,
   "description": "Agentic Team Knowledge Assistant — shared knowledge and decision memory for a software team",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
   "scripts": {
     "docs:lint": "markdownlint-cli2",
+    "lint": "biome check apps packages",
+    "typecheck": "tsc -p packages/config/tsconfig.json --noEmit && tsc -p packages/contracts/tsconfig.json --noEmit && tsc -p apps/api/tsconfig.json --noEmit && tsc -p apps/web/tsconfig.json --noEmit",
+    "test": "vitest run",
+    "build": "bun --filter @kyron/api build && bun --filter @kyron/web build",
+    "dev:api": "bun --filter @kyron/api dev",
+    "dev:web": "bun --filter @kyron/web dev",
     "test:opencode": "node --test spikes/opencode/runtime.test.mjs spikes/opencode/authorization.test.mjs",
     "test:discord": "node --test spikes/discord/sandbox.test.mjs",
     "discord:sandbox": "node --env-file-if-exists=.env.discord.local spikes/discord/live.mjs",
@@ -15,16 +25,20 @@
     "calendar:sandbox": "node --env-file=.env.calendar.local spikes/calendar/live.mjs",
     "test:calendar": "node --test spikes/calendar/calendar.test.mjs spikes/calendar/oauth.test.mjs spikes/calendar/live.test.mjs",
     "test:providers": "python -B -m unittest discover -s spikes/providers && node --test spikes/providers/go.test.mjs",
-    "verify": "bun run docs:lint && bun run test:opencode && bun run test:discord && bun run test:voice && bun run test:github && bun run test:calendar && bun run test:providers"
+    "verify": "bun run docs:lint && bun run lint && bun run typecheck && bun run test"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.0.0",
     "@discordjs/voice": "0.19.2",
     "@modelcontextprotocol/sdk": "1.29.0",
     "@opencode-ai/sdk": "1.18.15",
     "@snazzah/davey": "0.1.12",
+    "@types/node": "^22.15.0",
     "discord.js": "14.28.1",
     "markdownlint-cli2": "^0.18.1",
     "opencode-ai": "1.18.15",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.4",
     "zod": "4.3.6"
   }
 }

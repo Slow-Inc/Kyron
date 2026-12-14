@@ -1,5 +1,11 @@
 # Node / Bun dependency tree
 node_modules/
+.next/
+next-env.d.ts
+dist/
+coverage/
+.env
+.env.local
 .env.discord.local
 .env.github.local
 .env.calendar.local

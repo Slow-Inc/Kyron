@@ -3,6 +3,7 @@
 import type {
   AccessibleProject,
   IntegrationCapability,
+  ProgressScope,
   ProviderCatalogEntry,
   ProviderId,
   ReadinessState,
@@ -18,9 +19,9 @@ import {
   failProjectSwitch,
   type ProjectSwitcherState,
   resolveRetainedProjectId,
+  type WorkspaceTab,
 } from "../lib/project-switcher";
-
-type ActiveTab = "overview" | "integrations" | "onboarding";
+import { loadProjectDashboardViews, type ProjectDashboardViews } from "../lib/project-views";
 
 const CAPABILITY_LABELS: Record<IntegrationCapability, string> = {
   chat_qa: "ถาม-ตอบผ่านแชต (Chat Q&A)",
@@ -54,8 +55,16 @@ export interface WorkspaceShellProps {
   initialSeed:
     | { ok: true; workspace: SeededWorkspace }
     | { ok: false; kind: string; message: string };
-  initialTab?: ActiveTab;
+  initialTab?: WorkspaceTab;
   initialProjectId?: string | null;
+}
+
+interface KyronWebReply {
+  status: string;
+  answer?: string;
+  formattedReply?: string;
+  safeMessage?: string;
+  observedAt?: string;
 }
 
 export function WorkspaceShell({
@@ -65,7 +74,7 @@ export function WorkspaceShell({
   initialTab = "overview",
   initialProjectId = null,
 }: WorkspaceShellProps) {
-  const [tab, setTab] = useState<ActiveTab>(initialTab);
+  const [tab, setTab] = useState<WorkspaceTab>(initialTab);
   const [email, setEmail] = useState("lead@example.com");
   const [token, setToken] = useState<string | null>(null);
   const [userLabel, setUserLabel] = useState<string | null>(null);
@@ -74,23 +83,32 @@ export function WorkspaceShell({
   const [switcher, setSwitcher] = useState<ProjectSwitcherState>(() =>
     createInitialSwitcherState(initialProjectId),
   );
+  const [views, setViews] = useState<ProjectDashboardViews | null>(null);
+  const [viewsError, setViewsError] = useState<string | null>(null);
+  const [scope, setScope] = useState<ProgressScope>("all_tasks");
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [linkProvider, setLinkProvider] = useState<ProviderId>("discord");
   const [linkExternalId, setLinkExternalId] = useState("");
+  const [kyronQuestion, setKyronQuestion] = useState("สถานะ PR 101 เป็นอย่างไร");
+  const [kyronReply, setKyronReply] = useState<KyronWebReply | null>(null);
+  const [kyronBusy, setKyronBusy] = useState(false);
 
-  const syncUrl = useCallback((nextTab: ActiveTab, projectId: string | null) => {
+  const syncUrl = useCallback((nextTab: WorkspaceTab, projectId: string | null) => {
     if (typeof window === "undefined") return;
     window.history.replaceState(null, "", buildProjectTabHref(nextTab, projectId));
   }, []);
 
   const loadSingleProject = useCallback(
-    async (authToken: string, projectId: string) => {
+    async (authToken: string, projectId: string, nextScope: ProgressScope = scope) => {
       let currentRequestId = 0;
       setSwitcher((prev) => {
         const next = beginProjectSwitch(prev, projectId);
         currentRequestId = next.requestId;
         return next;
       });
+      setViews(null);
+      setViewsError(null);
+      setKyronReply(null);
       syncUrl(tab, projectId);
 
       try {
@@ -108,11 +126,20 @@ export function WorkspaceShell({
         }
         const data = (await res.json()) as { project: AccessibleProject };
         setSwitcher((prev) => completeProjectSwitch(prev, currentRequestId, data.project));
+
+        const viewsResult = await loadProjectDashboardViews(apiBaseUrl, authToken, projectId, {
+          scope: nextScope,
+        });
+        if (viewsResult.ok) {
+          setViews(viewsResult.views);
+        } else {
+          setViewsError(viewsResult.message);
+        }
       } catch {
         setSwitcher((prev) => failProjectSwitch(prev, currentRequestId));
       }
     },
-    [apiBaseUrl, syncUrl, tab],
+    [apiBaseUrl, scope, syncUrl, tab],
   );
 
   const handleLogin = async (event: React.FormEvent) => {
@@ -157,7 +184,7 @@ export function WorkspaceShell({
     }
   };
 
-  const handleTabChange = (nextTab: ActiveTab) => {
+  const handleTabChange = (nextTab: WorkspaceTab) => {
     setTab(nextTab);
     setActionMessage(null);
     syncUrl(nextTab, switcher.selectedProjectId);
@@ -226,6 +253,32 @@ export function WorkspaceShell({
     }
   };
 
+  const handleAskKyron = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!token || !switcher.activeProject || !kyronQuestion.trim()) return;
+    setKyronBusy(true);
+    setKyronReply(null);
+    try {
+      const res = await fetch(
+        new URL(`/api/v1/projects/${switcher.activeProject.id}/kyron/ask`, apiBaseUrl),
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ question: kyronQuestion.trim() }),
+        },
+      );
+      const body = (await res.json()) as KyronWebReply;
+      setKyronReply(body);
+    } catch {
+      setKyronReply({ status: "rejected", safeMessage: "ไม่สามารถติดต่อ KYRON API ได้" });
+    } finally {
+      setKyronBusy(false);
+    }
+  };
+
   useEffect(() => {
     syncUrl(tab, switcher.selectedProjectId);
   }, [syncUrl, tab, switcher.selectedProjectId]);
@@ -275,7 +328,10 @@ export function WorkspaceShell({
         <nav aria-label="Workspace navigation" className="mt-6 space-y-1">
           {(
             [
-              ["overview", "ภาพรวมโครงการ (Overview)"],
+              ["overview", "ภาพรวมและงาน (Overview)"],
+              ["api", "ความพร้อม API (Readiness)"],
+              ["github", "ความเคลื่อนไหว GitHub"],
+              ["kyron", "ถาม KYRON (Web Q&A)"],
               ["integrations", "เชื่อมต่อแอป (Integrations)"],
               ["onboarding", "เริ่มต้นใช้งาน (Onboarding)"],
             ] as const
@@ -305,6 +361,7 @@ export function WorkspaceShell({
                   setToken(null);
                   setUserLabel(null);
                   setProjects([]);
+                  setViews(null);
                   setSwitcher(createInitialSwitcherState(null));
                 }}
                 className="text-rose-600 hover:underline dark:text-rose-400"
@@ -353,6 +410,16 @@ export function WorkspaceShell({
           </div>
         )}
 
+        {views?.githubActivity.freshness.isStale && (
+          <div
+            role="status"
+            className="mb-5 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-100"
+          >
+            <strong>ข้อมูลซิงก์ล้าสมัย (Stale):</strong> การซิงก์ GitHub ล่าสุดยังไม่สมบูรณ์ (อัปเดตล่าสุด:{" "}
+            {views.githubActivity.freshness.lastSyncedAt ?? "ไม่ทราบเวลา"})
+          </div>
+        )}
+
         {token && switcher.status === "loading" && (
           <section
             aria-busy="true"
@@ -374,40 +441,93 @@ export function WorkspaceShell({
           </section>
         )}
 
+        {viewsError && (
+          <section
+            role="alert"
+            className="mb-5 rounded-xl border border-rose-300 bg-rose-50 p-4 text-sm text-rose-900 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-100"
+          >
+            {viewsError}
+          </section>
+        )}
+
         {tab === "overview" && (!token || switcher.status === "ready") && (
           <section className="space-y-6">
-            <header>
-              <h1 className="text-2xl font-semibold tracking-tight">
-                {activeProject ? activeProject.name : "Team Knowledge · พื้นที่ทำงานตัวอย่าง"}
-              </h1>
-              <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-                {activeProject
-                  ? activeProject.summary
-                  : "รู้ว่าเกิดอะไรขึ้น เข้าใจว่าทำไม — แยกความคืบหน้าของงานออกจากความพร้อมส่งมอบเสมอ"}
-              </p>
+            <header className="flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <h1 className="text-2xl font-semibold tracking-tight">
+                  {activeProject ? activeProject.name : "Team Knowledge · พื้นที่ทำงานตัวอย่าง"}
+                </h1>
+                <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+                  {activeProject
+                    ? activeProject.summary
+                    : "รู้ว่าเกิดอะไรขึ้น เข้าใจว่าทำไม — แยกความคืบหน้าของงานออกจากความพร้อมส่งมอบเสมอ"}
+                </p>
+              </div>
+              {token && activeProject && (
+                <select
+                  aria-label="ขอบเขตการคำนวณความคืบหน้า"
+                  value={scope}
+                  onChange={(event) => {
+                    const nextScope = event.target.value as ProgressScope;
+                    setScope(nextScope);
+                    void loadSingleProject(token, activeProject.id, nextScope);
+                  }}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                >
+                  <option value="all_tasks">นับทุกงานรวม Subtasks</option>
+                  <option value="top_level_only">นับเฉพาะงานหลัก</option>
+                </select>
+              )}
             </header>
 
-            {activeProject && (
-              <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs text-slate-500 dark:text-slate-400">
-                    บทบาทของคุณในโครงการนี้:{" "}
-                    <strong className="font-mono text-slate-800 dark:text-slate-200">
-                      {activeProject.role}
-                    </strong>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => handleTabChange("integrations")}
-                    className="text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400"
-                  >
-                    จัดการแอปที่เชื่อมต่อ ({activeProject.integrations.length}) →
-                  </button>
+            {token && views ? (
+              views.viewState.work === "empty" ? (
+                <div className="rounded-xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                  ยังไม่มีฟีเจอร์หรือรายการงานในโครงการนี้ (Empty state)
                 </div>
-              </div>
-            )}
-
-            {!initialSeed.ok ? (
+              ) : (
+                <div className="space-y-4">
+                  <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+                    <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+                      <span>
+                        ความคืบหน้ารวม:{" "}
+                        <strong className="font-mono tabular-nums">
+                          {views.progress.progressPercent === null
+                            ? "ยังไม่ระบุ (0 งาน)"
+                            : `${views.progress.progressPercent}% (${views.progress.completedTasks}/${views.progress.totalTasks})`}
+                        </strong>
+                      </span>
+                      <span className="font-mono text-xs text-slate-500">
+                        scope={views.progress.scope}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="grid gap-4 md:grid-cols-2">
+                    {views.progress.features.map((feature) => (
+                      <article
+                        key={feature.featureId}
+                        className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <h2 className="text-base font-semibold">{feature.title}</h2>
+                          <span className="font-mono text-xs text-slate-500">{feature.status}</span>
+                        </div>
+                        <p className="mt-2 font-mono text-sm font-semibold tabular-nums">
+                          {feature.progressPercent === null
+                            ? "ยังไม่ระบุ (ตัวหารเป็น 0)"
+                            : `${feature.progressPercent}% (${feature.completedTasks}/${feature.totalTasks})`}
+                        </p>
+                        {feature.uncertainties.length > 0 && (
+                          <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">
+                            ข้อจำกัด: {feature.uncertainties.join(", ")}
+                          </p>
+                        )}
+                      </article>
+                    ))}
+                  </div>
+                </div>
+              )
+            ) : !initialSeed.ok ? (
               <div
                 role="alert"
                 className="rounded-lg border border-rose-300 bg-rose-50 p-5 text-sm text-rose-900 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-100"
@@ -437,37 +557,135 @@ export function WorkspaceShell({
                           {badge.label}
                         </span>
                       </div>
-
-                      <dl className="mt-4 grid grid-cols-2 gap-3 border-t border-slate-100 pt-4 text-xs dark:border-slate-800">
-                        <div>
-                          <dt className="text-slate-500 dark:text-slate-400">ความคืบหน้างาน</dt>
-                          <dd className="mt-0.5 font-mono text-sm font-semibold tabular-nums">
-                            {project.progressPercent}% ({project.completedTasks}/
-                            {project.totalTasks})
-                          </dd>
-                        </div>
-                        <div>
-                          <dt className="text-slate-500 dark:text-slate-400">ผู้รับผิดชอบ</dt>
-                          <dd className="mt-0.5 text-sm font-medium">{project.owner}</dd>
-                        </div>
-                      </dl>
-
-                      {project.pendingChecks.length > 0 && (
-                        <div className="mt-4 border-t border-slate-100 pt-3 dark:border-slate-800">
-                          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                            รายการรอตรวจก่อนปล่อยระบบ
-                          </p>
-                          <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs text-slate-700 dark:text-slate-300">
-                            {project.pendingChecks.map((check) => (
-                              <li key={check}>{check}</li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
+                      <p className="mt-4 font-mono text-sm font-semibold tabular-nums">
+                        {project.progressPercent}% ({project.completedTasks}/{project.totalTasks})
+                      </p>
                     </article>
                   );
                 })}
               </div>
+            )}
+          </section>
+        )}
+
+        {tab === "api" && (!token || switcher.status === "ready") && (
+          <section className="space-y-5">
+            <header>
+              <h1 className="text-2xl font-semibold tracking-tight">ความพร้อมของ API (Readiness)</h1>
+              <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+                แยกตามสภาพแวดล้อม — การ merge อย่างเดียวไม่ทำให้ Ready จนกว่าจะมีหลักฐาน verified และ
+                deployed
+              </p>
+            </header>
+            {!token ? (
+              <p className="text-sm text-slate-500">เข้าสู่ระบบเพื่อดูแผน API ของโครงการ</p>
+            ) : !views || views.viewState.api === "empty" ? (
+              <div className="rounded-xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500 dark:border-slate-700">
+                ยังไม่มีรายการ API plan ในโครงการนี้ (Empty state)
+              </div>
+            ) : (
+              <div className="grid gap-4 md:grid-cols-2">
+                {views.apiPlans.map((plan) => {
+                  const badge = READINESS_META[plan.readiness];
+                  return (
+                    <article
+                      key={plan.id}
+                      className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-sm font-semibold">
+                          {plan.method} {plan.path}
+                        </span>
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${badge.tone}`}
+                        >
+                          {badge.label}
+                        </span>
+                      </div>
+                      <p className="mt-2 font-mono text-xs text-slate-500">
+                        env={plan.environment} · v{plan.version}
+                      </p>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+
+        {tab === "github" && (!token || switcher.status === "ready") && (
+          <section className="space-y-5">
+            <header>
+              <h1 className="text-2xl font-semibold tracking-tight">ความเคลื่อนไหวจาก GitHub</h1>
+              <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+                แสดง PR, Issue และ Commit ที่ซิงก์แบบอ่านอย่างเดียวพร้อมเวลาอัปเดต
+              </p>
+            </header>
+            {!token ? (
+              <p className="text-sm text-slate-500">เข้าสู่ระบบเพื่อดูความเคลื่อนไหว GitHub</p>
+            ) : !views || views.viewState.github === "empty" ? (
+              <div className="rounded-xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500 dark:border-slate-700">
+                ยังไม่มีกิจกรรม GitHub ที่ซิงก์ในโครงการนี้ (Empty state)
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {views.githubActivity.items.map((item) => (
+                  <article
+                    key={item.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900"
+                  >
+                    <div>
+                      <span className="mr-2 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs uppercase dark:bg-slate-800">
+                        {item.kind}
+                      </span>
+                      <a
+                        href={item.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-sm font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+                      >
+                        {item.title}
+                      </a>
+                      <p className="mt-1 font-mono text-xs text-slate-500">
+                        state={item.state} · by {item.author} · synced {item.syncedAt}
+                      </p>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        {tab === "kyron" && (!token || switcher.status === "ready") && (
+          <section className="max-w-2xl space-y-5">
+            <header>
+              <h1 className="text-2xl font-semibold tracking-tight">
+                ถาม KYRON (ใช้หลักฐานเดียวกับ Discord)
+              </h1>
+              <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+                ทุกคำตอบอ้างอิงหลักฐานที่มีสิทธิ์ในโครงการนี้เท่านั้น หากไม่ยืนยันจะตอบ UNKNOWN
+              </p>
+            </header>
+            <form onSubmit={handleAskKyron} className="space-y-3">
+              <textarea
+                rows={3}
+                value={kyronQuestion}
+                onChange={(event) => setKyronQuestion(event.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white p-3 text-sm dark:border-slate-700 dark:bg-slate-900"
+              />
+              <button
+                type="submit"
+                disabled={!token || !activeProject || kyronBusy}
+                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:bg-slate-300 dark:disabled:bg-slate-800"
+              >
+                {kyronBusy ? "กำลังค้นหาหลักฐาน..." : "ถาม KYRON"}
+              </button>
+            </form>
+            {kyronReply && (
+              <pre className="whitespace-pre-wrap rounded-xl border border-slate-200 bg-white p-4 font-sans text-sm dark:border-slate-800 dark:bg-slate-900">
+                {kyronReply.formattedReply ?? kyronReply.safeMessage ?? kyronReply.answer}
+              </pre>
             )}
           </section>
         )}
@@ -480,7 +698,6 @@ export function WorkspaceShell({
                 เลือกผู้ให้บริการที่ทีมใช้เพื่อเปิดฟังก์ชันของ KYRON ในขอบเขตของโครงการที่เลือก
               </p>
             </header>
-
             <div className="grid gap-4 md:grid-cols-2">
               {providers.map((entry) => {
                 const connected = activeProject?.integrations.find(
@@ -513,13 +730,12 @@ export function WorkspaceShell({
                         ))}
                       </ul>
                     </div>
-
                     <div className="mt-5">
                       <button
                         type="button"
                         disabled={isComingSoon || !token || !isManager}
                         onClick={() => void handleConnectIntegration(entry)}
-                        className="w-full rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500 dark:disabled:bg-slate-800 dark:disabled:text-slate-500"
+                        className="w-full rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500 dark:disabled:bg-slate-800"
                       >
                         {isComingSoon
                           ? "รองรับในระยะถัดไป"
@@ -548,7 +764,6 @@ export function WorkspaceShell({
                 <strong className="font-mono">{switcher.selectedProjectId ?? "ยังไม่ได้เลือก"}</strong>
               </p>
             </header>
-
             <form
               onSubmit={handleLinkIdentity}
               className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"

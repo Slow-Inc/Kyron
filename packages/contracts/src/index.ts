@@ -427,6 +427,34 @@ export const SupersedeDecisionRequestSchema = z.object({
   effectiveAt: z.string().datetime().optional(),
 });
 
+export const DocumentPassageHitSchema = z.object({
+  passageId: z.string().min(1),
+  documentId: z.string().min(1),
+  revisionId: z.string().min(1),
+  projectId: z.string().min(1),
+  title: z.string().min(1),
+  revisionNumber: z.number().int().min(1),
+  passageIndex: z.number().int().min(0),
+  sourceLocator: z.string().min(1),
+  passageLocator: z.string().min(1),
+  snippet: z.string().min(1),
+  charStart: z.number().int().min(0),
+  charEnd: z.number().int().min(1),
+  embeddingVersion: z.string().min(1),
+  lexicalScore: z.number().min(0).max(1),
+  vectorScore: z.number().min(0).max(1),
+  hybridScore: z.number().min(0).max(1),
+  createdAt: z.string().min(1),
+});
+
+export const DocumentSearchResponseSchema = z.object({
+  projectId: z.string().min(1),
+  query: z.string().min(1),
+  embeddingVersion: z.string().min(1),
+  searchMode: z.literal("hybrid"),
+  hits: z.array(DocumentPassageHitSchema),
+});
+
 export const SeededProjectSchema = z.object({
   id: z.string().min(1),
   slug: z.string().min(1),
@@ -510,6 +538,8 @@ export type DecisionRecord = z.infer<typeof DecisionRecordSchema>;
 export type CreateDecisionDraftRequest = z.infer<typeof CreateDecisionDraftRequestSchema>;
 export type ConfirmDecisionRequest = z.infer<typeof ConfirmDecisionRequestSchema>;
 export type SupersedeDecisionRequest = z.infer<typeof SupersedeDecisionRequestSchema>;
+export type DocumentPassageHit = z.infer<typeof DocumentPassageHitSchema>;
+export type DocumentSearchResponse = z.infer<typeof DocumentSearchResponseSchema>;
 export type SeededProject = z.infer<typeof SeededProjectSchema>;
 export type SeededWorkspace = z.infer<typeof SeededWorkspaceSchema>;
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;

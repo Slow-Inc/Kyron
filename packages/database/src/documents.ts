@@ -6,6 +6,7 @@ import {
   type UploadDocumentRevisionRequest,
 } from "@kyron/contracts";
 import { AccessDeniedError, ValidationError } from "./access.ts";
+import { type EmbeddingProvider, indexRevisionPassages } from "./document-search.ts";
 import { type SqlExecutor, withUserContext } from "./migrate.ts";
 
 const MAX_DOCUMENT_BYTES = 512 * 1024;
@@ -92,6 +93,7 @@ export async function uploadDocumentRevision(
   userId: string,
   projectId: string,
   input: UploadDocumentRevisionRequest,
+  embedder?: EmbeddingProvider,
 ): Promise<DocumentRevision> {
   const checked = validateSafeDocumentUpload(input);
 
@@ -157,6 +159,15 @@ export async function uploadDocumentRevision(
 
       const row = inserted.rows[0];
       if (!row) throw new AccessDeniedError("Unable to store document revision");
+      await indexRevisionPassages(tx, {
+        workspaceId: project.workspace_id,
+        projectId,
+        documentId,
+        revisionId,
+        sourceLocator,
+        content: input.content,
+        embedder,
+      });
       return mapRevision({ ...row, title });
     });
   } catch (error: unknown) {

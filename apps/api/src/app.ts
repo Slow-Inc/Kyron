@@ -57,6 +57,7 @@ import {
   revokeGitHubRepository,
   revokeProjectMembership,
   type SqlExecutor,
+  searchDocumentPassages,
   supersedeDecision,
   syncGitHubRepository,
   unlinkUserIdentity,
@@ -892,6 +893,33 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       return reply.code(429).send(result);
     }
     return result;
+  });
+
+  app.get("/api/v1/projects/:projectId/documents/search", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+    const query = request.query as { q?: string; documentId?: string; limit?: string };
+    const q = typeof query.q === "string" ? query.q.trim() : "";
+    if (!q) return reply.code(400).send({ error: "Search query parameter 'q' is required" });
+    const parsedLimit = query.limit ? Number.parseInt(query.limit, 10) : undefined;
+    if (parsedLimit !== undefined && (!Number.isFinite(parsedLimit) || parsedLimit < 1)) {
+      return reply.code(400).send({ error: "Invalid limit parameter" });
+    }
+    try {
+      const results = await searchDocumentPassages(db, actor.userId, projectId, {
+        query: q,
+        documentId: query.documentId,
+        limit: parsedLimit,
+      });
+      return results;
+    } catch (error) {
+      if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
   });
 
   app.post("/api/v1/projects/:projectId/documents/revisions", async (request, reply) => {

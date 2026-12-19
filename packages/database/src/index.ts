@@ -30,6 +30,16 @@ export {
   supersedeDecision,
 } from "./decisions.ts";
 export {
+  chunkDocumentContent,
+  createFixtureLexicalEmbedder,
+  type EmbeddingProvider,
+  FIXTURE_LEXICAL_EMBEDDER,
+  indexRevisionPassages,
+  type SearchDocumentPassagesOptions,
+  searchDocumentPassages,
+  type TextPassageChunk,
+} from "./document-search.ts";
+export {
   getDocumentRevision,
   listDocumentRevisions,
   revokeDocumentRevision,

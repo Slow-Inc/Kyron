@@ -54,6 +54,7 @@ import {
   getApiPlanReadiness,
   getCalendarConnectionStatus,
   getDocumentRevision,
+  getMyWorkProjection,
   getProjectApiPlan,
   getProjectProgressProjection,
   linkUserIdentity,
@@ -1396,6 +1397,22 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       }
     },
   );
+
+  app.get("/api/v1/my-work", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const query = request.query as { projectId?: string };
+    try {
+      const myWork = await getMyWorkProjection(db, actor.userId, {
+        projectId: query.projectId,
+      });
+      return myWork;
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
 
   return app;
 }

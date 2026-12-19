@@ -135,6 +135,7 @@ export const TaskSchema = z.object({
   title: z.string().min(1),
   ownerId: z.string().min(1).nullable(),
   status: TaskStatusSchema,
+  weight: z.number().int().min(1).max(100).default(1),
   version: z.number().int().min(1),
 });
 
@@ -159,6 +160,7 @@ export const CreateTaskRequestSchema = z.object({
   title: z.string().trim().min(1),
   ownerId: z.string().trim().min(1).nullable().optional(),
   status: TaskStatusSchema.default("todo"),
+  weight: z.number().int().min(1).max(100).default(1),
 });
 
 export const UpdateTaskRequestSchema = z.object({
@@ -166,6 +168,7 @@ export const UpdateTaskRequestSchema = z.object({
   title: z.string().trim().min(1).optional(),
   ownerId: z.string().trim().min(1).nullable().optional(),
   status: TaskStatusSchema.optional(),
+  weight: z.number().int().min(1).max(100).optional(),
 });
 
 export const ApiEnvironmentSchema = z.enum(["development", "staging", "production"]);
@@ -614,6 +617,32 @@ export const SchedulingInboxItemSchema = z.object({
   deliveries: z.array(SchedulingDeliveryRecordSchema),
 });
 
+export const MyWorkTaskItemSchema = z.object({
+  taskId: z.string().min(1),
+  projectId: z.string().min(1),
+  featureId: z.string().min(1),
+  parentTaskId: z.string().min(1).nullable(),
+  title: z.string().min(1),
+  status: TaskStatusSchema,
+  weight: z.number().int().min(1).max(100),
+  countedInTotal: z.boolean(),
+  excludedReason: z.enum(["subtasks_counted"]).nullable(),
+});
+
+export const MyWorkProjectionSchema = z.object({
+  userId: z.string().min(1),
+  projectId: z.string().min(1).nullable(),
+  assignedTaskCount: z.number().int().min(0),
+  countedTaskCount: z.number().int().min(0),
+  excludedParentCount: z.number().int().min(0),
+  totalWeight: z.number().int().min(0),
+  completedWeight: z.number().int().min(0),
+  progressPercent: z.number().int().min(0).max(100).nullable(),
+  tasks: z.array(MyWorkTaskItemSchema),
+  ownedFeatures: z.array(FeatureSchema),
+  ownedApiPlans: z.array(ApiEndpointPlanSchema),
+});
+
 export const SeededProjectSchema = z.object({
   id: z.string().min(1),
   slug: z.string().min(1),
@@ -717,6 +746,8 @@ export type SchedulingDeliveryChannel = z.infer<typeof SchedulingDeliveryChannel
 export type SchedulingDeliveryStatus = z.infer<typeof SchedulingDeliveryStatusSchema>;
 export type SchedulingDeliveryRecord = z.infer<typeof SchedulingDeliveryRecordSchema>;
 export type SchedulingInboxItem = z.infer<typeof SchedulingInboxItemSchema>;
+export type MyWorkTaskItem = z.infer<typeof MyWorkTaskItemSchema>;
+export type MyWorkProjection = z.infer<typeof MyWorkProjectionSchema>;
 export type SeededProject = z.infer<typeof SeededProjectSchema>;
 export type SeededWorkspace = z.infer<typeof SeededWorkspaceSchema>;
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;

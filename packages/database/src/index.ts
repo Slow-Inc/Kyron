@@ -92,6 +92,7 @@ export {
   type SqlExecutor,
   withUserContext,
 } from "./migrate.ts";
+export { getMyWorkProjection } from "./my-work.ts";
 export {
   calculateFeatureProgress,
   getProjectProgressProjection,

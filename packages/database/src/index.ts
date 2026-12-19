@@ -24,6 +24,13 @@ export {
   recordAuditAndOutbox,
 } from "./audit-outbox.ts";
 export {
+  assertApprovedGitHubRepoAccess,
+  bindGitHubRepository,
+  type GitHubInstallationVerifier,
+  listApprovedGitHubRepositories,
+  revokeGitHubRepository,
+} from "./github-bindings.ts";
+export {
   applyMigrations,
   rollbackMigrations,
   type SqlExecutor,

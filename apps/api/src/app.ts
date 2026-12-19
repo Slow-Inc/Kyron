@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { ApiConfig } from "@kyron/config";
 import {
+  BindGitHubRepoRequestSchema,
   CreateApiPlanRequestSchema,
   CreateFeatureRequestSchema,
   CreateTaskRequestSchema,
@@ -15,6 +16,8 @@ import {
 } from "@kyron/contracts";
 import {
   AccessDeniedError,
+  assertApprovedGitHubRepoAccess,
+  bindGitHubRepository,
   ConflictError,
   createApiPlan,
   createFeature,
@@ -23,13 +26,16 @@ import {
   deleteFeature,
   deleteTask,
   findUserByEmail,
+  type GitHubInstallationVerifier,
   getProjectApiPlan,
   linkUserIdentity,
   listAccessibleProjects,
+  listApprovedGitHubRepositories,
   listProjectApiPlans,
   listProjectAuditEvents,
   listProjectFeatures,
   listProjectTasks,
+  revokeGitHubRepository,
   revokeProjectMembership,
   type SqlExecutor,
   unlinkUserIdentity,
@@ -46,12 +52,14 @@ import { getSeededWorkspace } from "./seed.ts";
 export interface BuildAppOptions {
   db?: SqlExecutor;
   sessionSecret?: string;
+  verifyGitHubInstallation?: GitHubInstallationVerifier;
 }
 
 export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): FastifyInstance {
   const app = Fastify({ logger: false });
   const db = options.db;
   const sessionSecret = options.sessionSecret ?? randomBytes(32).toString("hex");
+  const verifyGitHubInstallation = options.verifyGitHubInstallation;
 
   app.addHook("onSend", async (_request, reply, payload) => {
     reply.header("access-control-allow-origin", config.WEB_ORIGIN);
@@ -451,6 +459,97 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       throw error;
     }
   });
+
+  app.get("/api/v1/projects/:projectId/github/repositories", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+    try {
+      const repositories = await listApprovedGitHubRepositories(db, actor.userId, projectId);
+      return { repositories };
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.post("/api/v1/projects/:projectId/github/repositories", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+    const parsed = BindGitHubRepoRequestSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid GitHub binding payload" });
+    try {
+      const repository = await bindGitHubRepository(
+        db,
+        actor.userId,
+        projectId,
+        parsed.data,
+        verifyGitHubInstallation,
+      );
+      return reply.code(201).send({ repository });
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.post(
+    "/api/v1/projects/:projectId/github/repositories/:bindingId/revoke",
+    async (request, reply) => {
+      if (!db) return reply.code(503).send({ error: "Database not configured" });
+      const actor = await resolveRequestActor(request, db, sessionSecret);
+      if (!actor) return reply.code(401).send({ error: "Authentication required" });
+      const { projectId, bindingId } = request.params as {
+        projectId?: string;
+        bindingId?: string;
+      };
+      if (!projectId || !bindingId)
+        return reply.code(400).send({ error: "Missing route parameters" });
+      try {
+        const revoked = await revokeGitHubRepository(db, actor.userId, projectId, bindingId);
+        if (!revoked) return reply.code(404).send({ error: "Repository binding not found" });
+        return { revoked: true };
+      } catch (error) {
+        if (error instanceof AccessDeniedError)
+          return reply.code(403).send({ error: error.message });
+        throw error;
+      }
+    },
+  );
+
+  app.get(
+    "/api/v1/projects/:projectId/github/repositories/:repositoryId/access",
+    async (request, reply) => {
+      if (!db) return reply.code(503).send({ error: "Database not configured" });
+      const actor = await resolveRequestActor(request, db, sessionSecret);
+      if (!actor) return reply.code(401).send({ error: "Authentication required" });
+      const { projectId, repositoryId } = request.params as {
+        projectId?: string;
+        repositoryId?: string;
+      };
+      if (!projectId || !repositoryId) {
+        return reply.code(400).send({ error: "Missing route parameters" });
+      }
+      try {
+        const repository = await assertApprovedGitHubRepoAccess(
+          db,
+          actor.userId,
+          projectId,
+          repositoryId,
+        );
+        return { repository };
+      } catch (error) {
+        if (error instanceof AccessDeniedError)
+          return reply.code(403).send({ error: error.message });
+        throw error;
+      }
+    },
+  );
 
   return app;
 }

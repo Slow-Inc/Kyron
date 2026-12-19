@@ -168,6 +168,40 @@ export const UpdateTaskRequestSchema = z.object({
   status: TaskStatusSchema.optional(),
 });
 
+export const ApiEnvironmentSchema = z.enum(["development", "staging", "production"]);
+export const HttpMethodSchema = z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]);
+
+export const ApiEndpointPlanSchema = z.object({
+  id: z.string().min(1),
+  projectId: z.string().min(1),
+  featureId: z.string().min(1).nullable(),
+  method: HttpMethodSchema,
+  path: z.string().startsWith("/"),
+  environment: ApiEnvironmentSchema,
+  ownerId: z.string().min(1).nullable(),
+  readiness: ReadinessStateSchema,
+  version: z.number().int().min(1),
+});
+
+export const CreateApiPlanRequestSchema = z.object({
+  featureId: z.string().trim().min(1).nullable().optional(),
+  method: HttpMethodSchema,
+  path: z.string().trim().startsWith("/"),
+  environment: ApiEnvironmentSchema,
+  ownerId: z.string().trim().min(1).nullable().optional(),
+  readiness: ReadinessStateSchema.default("unknown"),
+});
+
+export const UpdateApiPlanRequestSchema = z.object({
+  version: z.number().int().min(1),
+  featureId: z.string().trim().min(1).nullable().optional(),
+  method: HttpMethodSchema.optional(),
+  path: z.string().trim().startsWith("/").optional(),
+  environment: ApiEnvironmentSchema.optional(),
+  ownerId: z.string().trim().min(1).nullable().optional(),
+  readiness: ReadinessStateSchema.optional(),
+});
+
 export const SeededProjectSchema = z.object({
   id: z.string().min(1),
   slug: z.string().min(1),
@@ -217,6 +251,11 @@ export type CreateFeatureRequest = z.infer<typeof CreateFeatureRequestSchema>;
 export type UpdateFeatureRequest = z.infer<typeof UpdateFeatureRequestSchema>;
 export type CreateTaskRequest = z.infer<typeof CreateTaskRequestSchema>;
 export type UpdateTaskRequest = z.infer<typeof UpdateTaskRequestSchema>;
+export type ApiEnvironment = z.infer<typeof ApiEnvironmentSchema>;
+export type HttpMethod = z.infer<typeof HttpMethodSchema>;
+export type ApiEndpointPlan = z.infer<typeof ApiEndpointPlanSchema>;
+export type CreateApiPlanRequest = z.infer<typeof CreateApiPlanRequestSchema>;
+export type UpdateApiPlanRequest = z.infer<typeof UpdateApiPlanRequestSchema>;
 export type SeededProject = z.infer<typeof SeededProjectSchema>;
 export type SeededWorkspace = z.infer<typeof SeededWorkspaceSchema>;
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;

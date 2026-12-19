@@ -11,6 +11,13 @@ export {
   ValidationError,
 } from "./access.ts";
 export {
+  createApiPlan,
+  deleteApiPlan,
+  getProjectApiPlan,
+  listProjectApiPlans,
+  updateApiPlan,
+} from "./api-plans.ts";
+export {
   applyMigrations,
   rollbackMigrations,
   type SqlExecutor,

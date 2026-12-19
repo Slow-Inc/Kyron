@@ -1,12 +1,14 @@
 import { randomBytes } from "node:crypto";
 import type { ApiConfig } from "@kyron/config";
 import {
+  CreateApiPlanRequestSchema,
   CreateFeatureRequestSchema,
   CreateTaskRequestSchema,
   HealthResponseSchema,
   LinkIdentityRequestSchema,
   PROVIDER_CATALOG,
   ProviderIdSchema,
+  UpdateApiPlanRequestSchema,
   UpdateFeatureRequestSchema,
   UpdateTaskRequestSchema,
   UpsertIntegrationRequestSchema,
@@ -14,18 +16,23 @@ import {
 import {
   AccessDeniedError,
   ConflictError,
+  createApiPlan,
   createFeature,
   createTask,
+  deleteApiPlan,
   deleteFeature,
   deleteTask,
   findUserByEmail,
+  getProjectApiPlan,
   linkUserIdentity,
   listAccessibleProjects,
+  listProjectApiPlans,
   listProjectFeatures,
   listProjectTasks,
   revokeProjectMembership,
   type SqlExecutor,
   unlinkUserIdentity,
+  updateApiPlan,
   updateFeature,
   updateTask,
   upsertProjectIntegration,
@@ -337,6 +344,91 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     try {
       const deleted = await deleteTask(db, actor.userId, projectId, taskId);
       if (!deleted) return reply.code(404).send({ error: "Task not found" });
+      return { deleted: true };
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.get("/api/v1/projects/:projectId/api-plans", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+    try {
+      const plans = await listProjectApiPlans(db, actor.userId, projectId);
+      return { plans };
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.get("/api/v1/projects/:projectId/api-plans/:planId", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId, planId } = request.params as { projectId?: string; planId?: string };
+    if (!projectId || !planId) return reply.code(400).send({ error: "Missing route parameters" });
+    try {
+      const plan = await getProjectApiPlan(db, actor.userId, projectId, planId);
+      if (!plan) return reply.code(404).send({ error: "API plan not found" });
+      return { plan };
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.post("/api/v1/projects/:projectId/api-plans", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+    const parsed = CreateApiPlanRequestSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid API plan payload" });
+    try {
+      const plan = await createApiPlan(db, actor.userId, projectId, parsed.data);
+      return reply.code(201).send({ plan });
+    } catch (error) {
+      if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+      if (error instanceof ConflictError) return reply.code(409).send({ error: error.message });
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.patch("/api/v1/projects/:projectId/api-plans/:planId", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId, planId } = request.params as { projectId?: string; planId?: string };
+    if (!projectId || !planId) return reply.code(400).send({ error: "Missing route parameters" });
+    const parsed = UpdateApiPlanRequestSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid API plan update payload" });
+    try {
+      const plan = await updateApiPlan(db, actor.userId, projectId, planId, parsed.data);
+      return { plan };
+    } catch (error) {
+      if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+      if (error instanceof ConflictError) return reply.code(409).send({ error: error.message });
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.delete("/api/v1/projects/:projectId/api-plans/:planId", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId, planId } = request.params as { projectId?: string; planId?: string };
+    if (!projectId || !planId) return reply.code(400).send({ error: "Missing route parameters" });
+    try {
+      const deleted = await deleteApiPlan(db, actor.userId, projectId, planId);
+      if (!deleted) return reply.code(404).send({ error: "API plan not found" });
       return { deleted: true };
     } catch (error) {
       if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });

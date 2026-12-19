@@ -30,6 +30,8 @@ import {
   assertActiveCalendarCredentials,
   assertApprovedGitHubRepoAccess,
   bindGitHubRepository,
+  bookApprovedSchedulingRequest,
+  type CalendarBookingProvider,
   ConflictError,
   confirmDecisionDraft,
   connectGoogleCalendar,
@@ -73,6 +75,7 @@ import {
   searchDocumentPassages,
   supersedeDecision,
   syncGitHubRepository,
+  UncertainBookingError,
   unlinkUserIdentity,
   updateApiPlan,
   updateFeature,
@@ -96,6 +99,7 @@ export interface BuildAppOptions {
   githubWebhookSecret?: string;
   calendarEncryptionSecret?: string;
   freeBusyProvider?: FreeBusyProvider;
+  calendarBookingProvider?: CalendarBookingProvider;
   assistantTransport?: OpenCodeSessionTransport;
   assistantQuota?: UsageQuotaTracker;
 }
@@ -106,6 +110,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
   const sessionSecret = options.sessionSecret ?? randomBytes(32).toString("hex");
   const calendarEncryptionSecret = options.calendarEncryptionSecret ?? sessionSecret;
   const freeBusyProvider = options.freeBusyProvider;
+  const calendarBookingProvider = options.calendarBookingProvider;
   const verifyGitHubInstallation = options.verifyGitHubInstallation;
   const githubSyncSource = options.githubSyncSource;
   const githubWebhookSecret = options.githubWebhookSecret;
@@ -1289,6 +1294,48 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
         if (error instanceof ConflictError) return reply.code(409).send({ error: error.message });
         if (error instanceof AccessDeniedError) {
           return reply.code(403).send({ error: error.message });
+        }
+        throw error;
+      }
+    },
+  );
+
+  app.post(
+    "/api/v1/projects/:projectId/scheduling/requests/:requestId/book",
+    async (request, reply) => {
+      if (!db) return reply.code(503).send({ error: "Database not configured" });
+      if (!freeBusyProvider || !calendarBookingProvider) {
+        return reply.code(503).send({ error: "Calendar booking providers not configured" });
+      }
+      const actor = await resolveRequestActor(request, db, sessionSecret);
+      if (!actor) return reply.code(401).send({ error: "Authentication required" });
+      const { projectId, requestId } = request.params as {
+        projectId?: string;
+        requestId?: string;
+      };
+      if (!projectId || !requestId) {
+        return reply.code(400).send({ error: "Missing route parameters" });
+      }
+      try {
+        const result = await bookApprovedSchedulingRequest(db, actor.userId, projectId, requestId, {
+          encryptionSecret: calendarEncryptionSecret,
+          freeBusyProvider,
+          bookingProvider: calendarBookingProvider,
+        });
+        if (result.outcome === "conflict") {
+          return reply.code(409).send(result);
+        }
+        if (result.outcome === "booked") {
+          return reply.code(201).send(result);
+        }
+        return reply.code(200).send(result);
+      } catch (error) {
+        if (error instanceof ConflictError) return reply.code(409).send({ error: error.message });
+        if (error instanceof AccessDeniedError) {
+          return reply.code(403).send({ error: error.message });
+        }
+        if (error instanceof UncertainBookingError) {
+          return reply.code(502).send({ error: error.message });
         }
         throw error;
       }

@@ -106,9 +106,13 @@ export {
   recordReadinessEvidence,
 } from "./readiness.ts";
 export {
+  type BookSchedulingOutcome,
+  bookApprovedSchedulingRequest,
+  type CalendarBookingProvider,
   createSchedulingRequest,
   listSchedulingRequests,
   respondToSchedulingCard,
+  UncertainBookingError,
 } from "./scheduling.ts";
 export * from "./schema.ts";
 export {

@@ -13,6 +13,16 @@ import type {
 import { useCallback, useEffect, useState } from "react";
 import { buildEvidenceTraceChains } from "../lib/evidence-graph";
 import {
+  applyRefreshRevoked,
+  applyRefreshSuccess,
+  applyRefreshTransientError,
+  beginReconnectRefresh,
+  createInitialLiveState,
+  type LiveRefreshState,
+  markConnectionLost,
+  selectSourceDrilldown,
+} from "../lib/live-refresh";
+import {
   beginProjectSwitch,
   buildProjectTabHref,
   completeProjectSwitch,
@@ -121,7 +131,8 @@ export function WorkspaceShell({
   const [searchQuery, setSearchQuery] = useState("signed webhook");
   const [searchResult, setSearchResult] = useState<DocumentSearchResponse | null>(null);
   const [searchBusy, setSearchBusy] = useState(false);
-  const [highlightedLocator, setHighlightedLocator] = useState<string | null>(null);
+  const [liveState, setLiveState] = useState<LiveRefreshState>(() => createInitialLiveState());
+  const highlightedLocator = liveState.selectedSourceLocator;
 
   const syncUrl = useCallback((nextTab: WorkspaceTab, projectId: string | null) => {
     if (typeof window === "undefined") return;
@@ -140,7 +151,7 @@ export function WorkspaceShell({
       setViewsError(null);
       setKyronReply(null);
       setSearchResult(null);
-      setHighlightedLocator(null);
+      setLiveState(createInitialLiveState());
       syncUrl(tab, projectId);
 
       try {
@@ -164,6 +175,14 @@ export function WorkspaceShell({
         });
         if (viewsResult.ok) {
           setViews(viewsResult.views);
+          setLiveState((prev) => {
+            const next = beginReconnectRefresh(prev);
+            return applyRefreshSuccess(next, next.refreshSequence, {
+              refreshedAt: new Date().toISOString(),
+              availableLocators: viewsResult.views.documents.map((doc) => doc.sourceLocator),
+              isDataStale: viewsResult.views.githubActivity.freshness.isStale,
+            });
+          });
         } else {
           setViewsError(viewsResult.message);
         }
@@ -173,6 +192,61 @@ export function WorkspaceShell({
     },
     [apiBaseUrl, scope, syncUrl, tab],
   );
+
+  const handleLiveRefresh = useCallback(async () => {
+    if (!token || !switcher.selectedProjectId) return;
+    const targetProjectId = switcher.selectedProjectId;
+    let seq = 0;
+    setLiveState((prev) => {
+      const next = beginReconnectRefresh(prev);
+      seq = next.refreshSequence;
+      return next;
+    });
+
+    const viewsResult = await loadProjectDashboardViews(apiBaseUrl, token, targetProjectId, {
+      scope,
+    });
+    if (viewsResult.ok) {
+      setViews(viewsResult.views);
+      setViewsError(null);
+      setLiveState((prev) =>
+        applyRefreshSuccess(prev, seq, {
+          refreshedAt: new Date().toISOString(),
+          availableLocators: viewsResult.views.documents.map((doc) => doc.sourceLocator),
+          isDataStale: viewsResult.views.githubActivity.freshness.isStale,
+        }),
+      );
+      return;
+    }
+
+    if (viewsResult.kind === "denied") {
+      // Clear all revoked content immediately so no previously loaded data remains visible.
+      setViews(null);
+      setSearchResult(null);
+      setKyronReply(null);
+      setSwitcher((prev) => denyProjectSwitch(prev, prev.requestId, viewsResult.message));
+      setLiveState((prev) => applyRefreshRevoked(prev, seq, viewsResult.message));
+      return;
+    }
+
+    setLiveState((prev) => applyRefreshTransientError(prev, seq, viewsResult.message));
+  }, [apiBaseUrl, scope, switcher.selectedProjectId, token]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onOffline = () => {
+      setLiveState((prev) => markConnectionLost(prev));
+    };
+    const onOnline = () => {
+      void handleLiveRefresh();
+    };
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("online", onOnline);
+    return () => {
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("online", onOnline);
+    };
+  }, [handleLiveRefresh]);
 
   const handleLogin = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -376,8 +450,7 @@ export function WorkspaceShell({
   };
 
   const handleInspectLocator = (locator: string) => {
-    const base = locator.split("#")[0] ?? locator;
-    setHighlightedLocator(base);
+    setLiveState((prev) => selectSourceDrilldown(prev, locator));
     setTab("knowledge");
     syncUrl("knowledge", switcher.selectedProjectId);
   };
@@ -505,6 +578,57 @@ export function WorkspaceShell({
       </aside>
 
       <main className="flex-1 px-5 py-8 sm:px-8">
+        {token && switcher.selectedProjectId && (
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`rounded-full px-2.5 py-0.5 font-mono font-medium ${
+                  liveState.connectionState === "live"
+                    ? "bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200"
+                    : liveState.connectionState === "reconnecting"
+                      ? "bg-indigo-100 text-indigo-900 dark:bg-indigo-950 dark:text-indigo-200"
+                      : liveState.connectionState === "revoked"
+                        ? "bg-rose-100 text-rose-900 dark:bg-rose-950 dark:text-rose-200"
+                        : "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200"
+                }`}
+              >
+                {liveState.connectionState === "live"
+                  ? "Live"
+                  : liveState.connectionState === "reconnecting"
+                    ? "Reconnecting..."
+                    : liveState.connectionState === "revoked"
+                      ? "Revoked"
+                      : "Stale"}
+              </span>
+              {liveState.lastRefreshedAt && (
+                <span className="font-mono text-slate-500">
+                  refreshed {liveState.lastRefreshedAt}
+                </span>
+              )}
+              {liveState.staleReason && (
+                <span className="text-amber-800 dark:text-amber-200">{liveState.staleReason}</span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleLiveRefresh()}
+              disabled={liveState.connectionState === "reconnecting"}
+              className="rounded-md border border-slate-300 bg-slate-50 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
+            >
+              รีเฟรชข้อมูลสด (Refresh)
+            </button>
+          </div>
+        )}
+
+        {liveState.revokedNotice && (
+          <div
+            role="alert"
+            className="mb-5 rounded-lg border border-rose-300 bg-rose-50 px-4 py-3 text-sm text-rose-900 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-100"
+          >
+            {liveState.revokedNotice}
+          </div>
+        )}
+
         {actionMessage && (
           <div
             role="status"

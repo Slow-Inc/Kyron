@@ -276,6 +276,43 @@ export const GitHubSyncCursorSchema = z.object({
   lastError: z.string().nullable(),
 });
 
+export const ReadinessStageSchema = z.enum([
+  "draft",
+  "open",
+  "merged",
+  "implemented",
+  "verified",
+  "deployed",
+]);
+
+export const ReadinessSourceTypeSchema = z.enum([
+  "github_pr",
+  "ci_check",
+  "deployment",
+  "manual_verification",
+]);
+
+export const ReadinessEvidenceSchema = z.object({
+  id: z.string().min(1),
+  projectId: z.string().min(1),
+  apiPlanId: z.string().min(1),
+  environment: ApiEnvironmentSchema,
+  stage: ReadinessStageSchema,
+  sourceType: ReadinessSourceTypeSchema,
+  sourceRef: z.string().min(1),
+  notes: z.string(),
+  observedAt: z.string().min(1),
+});
+
+export const RecordReadinessEvidenceRequestSchema = z.object({
+  environment: ApiEnvironmentSchema,
+  stage: ReadinessStageSchema,
+  sourceType: ReadinessSourceTypeSchema,
+  sourceRef: z.string().trim().min(1),
+  notes: z.string().default(""),
+  observedAt: z.string().datetime().optional(),
+});
+
 export const SeededProjectSchema = z.object({
   id: z.string().min(1),
   slug: z.string().min(1),
@@ -342,6 +379,10 @@ export type GitHubActivityKind = z.infer<typeof GitHubActivityKindSchema>;
 export type GitHubSyncStatus = z.infer<typeof GitHubSyncStatusSchema>;
 export type GitHubActivityItem = z.infer<typeof GitHubActivityItemSchema>;
 export type GitHubSyncCursor = z.infer<typeof GitHubSyncCursorSchema>;
+export type ReadinessStage = z.infer<typeof ReadinessStageSchema>;
+export type ReadinessSourceType = z.infer<typeof ReadinessSourceTypeSchema>;
+export type ReadinessEvidence = z.infer<typeof ReadinessEvidenceSchema>;
+export type RecordReadinessEvidenceRequest = z.infer<typeof RecordReadinessEvidenceRequestSchema>;
 export type SeededProject = z.infer<typeof SeededProjectSchema>;
 export type SeededWorkspace = z.infer<typeof SeededWorkspaceSchema>;
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;

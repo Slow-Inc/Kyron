@@ -10,6 +10,7 @@ import {
   LinkIdentityRequestSchema,
   PROVIDER_CATALOG,
   ProviderIdSchema,
+  RecordReadinessEvidenceRequestSchema,
   UpdateApiPlanRequestSchema,
   UpdateFeatureRequestSchema,
   UpdateTaskRequestSchema,
@@ -29,6 +30,7 @@ import {
   findUserByEmail,
   type GitHubInstallationVerifier,
   type GitHubSyncSource,
+  getApiPlanReadiness,
   getProjectApiPlan,
   linkUserIdentity,
   listAccessibleProjects,
@@ -39,6 +41,7 @@ import {
   listProjectFeatures,
   listProjectTasks,
   reconcileGitHubWebhook,
+  recordReadinessEvidence,
   revokeGitHubRepository,
   revokeProjectMembership,
   type SqlExecutor,
@@ -762,6 +765,44 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     }
 
     return reply.code(400).send({ error: `Unsupported GitHub event: ${eventName}` });
+  });
+
+  app.post("/api/v1/projects/:projectId/api-plans/:planId/evidence", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId, planId } = request.params as { projectId?: string; planId?: string };
+    if (!projectId || !planId) return reply.code(400).send({ error: "Missing route parameters" });
+    const parsed = RecordReadinessEvidenceRequestSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid evidence payload" });
+    try {
+      const evidence = await recordReadinessEvidence(
+        db,
+        actor.userId,
+        projectId,
+        planId,
+        parsed.data,
+      );
+      return reply.code(201).send({ evidence });
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.get("/api/v1/projects/:projectId/api-plans/:planId/readiness", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId, planId } = request.params as { projectId?: string; planId?: string };
+    if (!projectId || !planId) return reply.code(400).send({ error: "Missing route parameters" });
+    try {
+      const report = await getApiPlanReadiness(db, actor.userId, projectId, planId);
+      return report;
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
   });
 
   return app;

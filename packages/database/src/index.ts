@@ -50,6 +50,13 @@ export {
   type SqlExecutor,
   withUserContext,
 } from "./migrate.ts";
+export {
+  type ApiPlanReadinessReport,
+  computeEnvironmentReadiness,
+  type EnvironmentReadinessReport,
+  getApiPlanReadiness,
+  recordReadinessEvidence,
+} from "./readiness.ts";
 export * from "./schema.ts";
 export {
   createFeature,

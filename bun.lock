@@ -27,6 +27,8 @@
         "@kyron/config": "workspace:*",
         "@kyron/contracts": "workspace:*",
         "@kyron/database": "workspace:*",
+        "@kyron/mcp-tools": "workspace:*",
+        "@kyron/opencode-client": "workspace:*",
         "fastify": "^5.3.2",
       },
     },

@@ -56,8 +56,10 @@ import {
   ValidationError,
   verifyGitHubWebhookSignature,
 } from "@kyron/database";
+import type { OpenCodeSessionTransport, UsageQuotaTracker } from "@kyron/opencode-client";
 import Fastify, { type FastifyInstance } from "fastify";
 import { issueSessionToken, resolveRequestActor } from "./auth.ts";
+import { askKyron } from "./kyron-qa.ts";
 import { getSeededWorkspace } from "./seed.ts";
 
 export interface BuildAppOptions {
@@ -66,6 +68,8 @@ export interface BuildAppOptions {
   verifyGitHubInstallation?: GitHubInstallationVerifier;
   githubSyncSource?: GitHubSyncSource;
   githubWebhookSecret?: string;
+  assistantTransport?: OpenCodeSessionTransport;
+  assistantQuota?: UsageQuotaTracker;
 }
 
 export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): FastifyInstance {
@@ -75,6 +79,8 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
   const verifyGitHubInstallation = options.verifyGitHubInstallation;
   const githubSyncSource = options.githubSyncSource;
   const githubWebhookSecret = options.githubWebhookSecret;
+  const assistantTransport = options.assistantTransport;
+  const assistantQuota = options.assistantQuota;
 
   // Preserve raw bytes on webhook route so HMAC-SHA256 is verified against exact wire payload.
   app.addContentTypeParser(
@@ -829,6 +835,51 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
       throw error;
     }
+  });
+
+  app.post("/api/v1/projects/:projectId/kyron/ask", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    if (!assistantTransport) {
+      return reply.code(503).send({ error: "KYRON assistant transport not configured" });
+    }
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+
+    const body = request.body as {
+      question?: unknown;
+      conversationId?: unknown;
+      audienceUserIds?: unknown;
+    } | null;
+    const question = typeof body?.question === "string" ? body.question.trim() : "";
+    if (!question) return reply.code(400).send({ error: "Question is required" });
+    const conversationId =
+      typeof body?.conversationId === "string" && body.conversationId.trim()
+        ? body.conversationId.trim()
+        : `${actor.channel}:${actor.userId}`;
+    const audienceUserIds = Array.isArray(body?.audienceUserIds)
+      ? body.audienceUserIds.filter((item): item is string => typeof item === "string")
+      : undefined;
+
+    const result = await askKyron({
+      db,
+      transport: assistantTransport,
+      quota: assistantQuota,
+      actorUserId: actor.userId,
+      projectId,
+      conversationId,
+      question,
+      audienceUserIds,
+    });
+
+    if (result.status === "withheld_private") {
+      return reply.code(403).send(result);
+    }
+    if (result.status === "rejected" && result.code === "quota_exceeded") {
+      return reply.code(429).send(result);
+    }
+    return result;
   });
 
   return app;

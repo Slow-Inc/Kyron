@@ -23,6 +23,90 @@ export const IntegrationStatusSchema = z.enum(["connected", "disconnected", "rev
 
 export const ProjectRoleSchema = z.enum(["owner", "maintainer", "member", "viewer"]);
 
+export const AdapterStatusSchema = z.enum(["available", "coming_soon"]);
+
+export const ProviderCatalogEntrySchema = z.object({
+  provider: ProviderIdSchema,
+  label: z.string().min(1),
+  supportedCapabilities: z.array(IntegrationCapabilitySchema).min(1),
+  adapterStatus: AdapterStatusSchema,
+});
+
+export const PROVIDER_CATALOG: readonly z.infer<typeof ProviderCatalogEntrySchema>[] = [
+  {
+    provider: "discord",
+    label: "Discord",
+    supportedCapabilities: ["chat_qa", "meeting_capture"],
+    adapterStatus: "available",
+  },
+  {
+    provider: "github",
+    label: "GitHub",
+    supportedCapabilities: ["repo_sync"],
+    adapterStatus: "available",
+  },
+  {
+    provider: "google_calendar",
+    label: "Google Calendar",
+    supportedCapabilities: ["calendar_scheduling"],
+    adapterStatus: "available",
+  },
+  {
+    provider: "teams",
+    label: "Microsoft Teams",
+    supportedCapabilities: ["chat_qa", "meeting_capture"],
+    adapterStatus: "coming_soon",
+  },
+  {
+    provider: "slack",
+    label: "Slack",
+    supportedCapabilities: ["chat_qa"],
+    adapterStatus: "coming_soon",
+  },
+  {
+    provider: "outlook",
+    label: "Microsoft Outlook",
+    supportedCapabilities: ["calendar_scheduling"],
+    adapterStatus: "coming_soon",
+  },
+  {
+    provider: "gitlab",
+    label: "GitLab",
+    supportedCapabilities: ["repo_sync"],
+    adapterStatus: "coming_soon",
+  },
+] as const;
+
+export const LinkIdentityRequestSchema = z.object({
+  provider: ProviderIdSchema,
+  externalId: z.string().trim().min(1),
+});
+
+export const UpsertIntegrationRequestSchema = z.object({
+  provider: ProviderIdSchema,
+  capabilities: z.array(IntegrationCapabilitySchema).min(1),
+  status: IntegrationStatusSchema.default("connected"),
+  config: z.record(z.string(), z.unknown()).default({}),
+});
+
+export const ProjectIntegrationSchema = z.object({
+  id: z.string().min(1),
+  provider: ProviderIdSchema,
+  capabilities: z.array(IntegrationCapabilitySchema).min(1),
+  status: IntegrationStatusSchema,
+  config: z.record(z.string(), z.unknown()),
+});
+
+export const AccessibleProjectSchema = z.object({
+  id: z.string().min(1),
+  workspaceId: z.string().min(1),
+  slug: z.string().min(1),
+  name: z.string().min(1),
+  summary: z.string(),
+  role: ProjectRoleSchema,
+  integrations: z.array(ProjectIntegrationSchema),
+});
+
 export const SeededProjectSchema = z.object({
   id: z.string().min(1),
   slug: z.string().min(1),
@@ -58,6 +142,12 @@ export type ProviderId = z.infer<typeof ProviderIdSchema>;
 export type IntegrationCapability = z.infer<typeof IntegrationCapabilitySchema>;
 export type IntegrationStatus = z.infer<typeof IntegrationStatusSchema>;
 export type ProjectRole = z.infer<typeof ProjectRoleSchema>;
+export type AdapterStatus = z.infer<typeof AdapterStatusSchema>;
+export type ProviderCatalogEntry = z.infer<typeof ProviderCatalogEntrySchema>;
+export type LinkIdentityRequest = z.infer<typeof LinkIdentityRequestSchema>;
+export type UpsertIntegrationRequest = z.infer<typeof UpsertIntegrationRequestSchema>;
+export type ProjectIntegration = z.infer<typeof ProjectIntegrationSchema>;
+export type AccessibleProject = z.infer<typeof AccessibleProjectSchema>;
 export type SeededProject = z.infer<typeof SeededProjectSchema>;
 export type SeededWorkspace = z.infer<typeof SeededWorkspaceSchema>;
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;

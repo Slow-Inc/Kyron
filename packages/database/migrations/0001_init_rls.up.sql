@@ -142,6 +142,11 @@ CREATE POLICY memberships_member_select ON project_memberships
   FOR SELECT TO kyron_app
   USING (user_id = kyron_current_user_id() OR kyron_is_project_member(project_id));
 
+CREATE POLICY memberships_manager_update ON project_memberships
+  FOR UPDATE TO kyron_app
+  USING (kyron_is_project_manager(project_id))
+  WITH CHECK (kyron_is_project_manager(project_id));
+
 CREATE POLICY integrations_member_select ON integrations
   FOR SELECT TO kyron_app
   USING (kyron_is_project_member(project_id));

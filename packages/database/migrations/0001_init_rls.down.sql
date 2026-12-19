@@ -3,6 +3,7 @@
 DROP POLICY IF EXISTS user_identities_owner_all ON user_identities;
 DROP POLICY IF EXISTS integrations_manager_write ON integrations;
 DROP POLICY IF EXISTS integrations_member_select ON integrations;
+DROP POLICY IF EXISTS memberships_manager_update ON project_memberships;
 DROP POLICY IF EXISTS memberships_member_select ON project_memberships;
 DROP POLICY IF EXISTS projects_manager_update ON projects;
 DROP POLICY IF EXISTS projects_member_select ON projects;

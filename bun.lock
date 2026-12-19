@@ -25,7 +25,11 @@
       "dependencies": {
         "@kyron/config": "workspace:*",
         "@kyron/contracts": "workspace:*",
+        "@kyron/database": "workspace:*",
         "fastify": "^5.3.2",
+      },
+      "devDependencies": {
+        "@electric-sql/pglite": "^0.3.3",
       },
     },
     "apps/web": {

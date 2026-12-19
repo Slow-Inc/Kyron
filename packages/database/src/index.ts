@@ -1,4 +1,16 @@
 export {
+  AccessDeniedError,
+  ConflictError,
+  findUserByEmail,
+  linkUserIdentity,
+  listAccessibleProjects,
+  resolveUserByIdentity,
+  revokeProjectMembership,
+  unlinkUserIdentity,
+  upsertProjectIntegration,
+  ValidationError,
+} from "./access.ts";
+export {
   applyMigrations,
   rollbackMigrations,
   type SqlExecutor,

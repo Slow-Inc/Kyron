@@ -39,6 +39,12 @@ export {
   syncGitHubRepository,
 } from "./github-sync.ts";
 export {
+  type ReconcileGitHubWebhookInput,
+  type ReconcileGitHubWebhookStatus,
+  reconcileGitHubWebhook,
+  verifyGitHubWebhookSignature,
+} from "./github-webhooks.ts";
+export {
   applyMigrations,
   rollbackMigrations,
   type SqlExecutor,

@@ -38,6 +38,7 @@ import {
   listProjectAuditEvents,
   listProjectFeatures,
   listProjectTasks,
+  reconcileGitHubWebhook,
   revokeGitHubRepository,
   revokeProjectMembership,
   type SqlExecutor,
@@ -48,6 +49,7 @@ import {
   updateTask,
   upsertProjectIntegration,
   ValidationError,
+  verifyGitHubWebhookSignature,
 } from "@kyron/database";
 import Fastify, { type FastifyInstance } from "fastify";
 import { issueSessionToken, resolveRequestActor } from "./auth.ts";
@@ -58,6 +60,7 @@ export interface BuildAppOptions {
   sessionSecret?: string;
   verifyGitHubInstallation?: GitHubInstallationVerifier;
   githubSyncSource?: GitHubSyncSource;
+  githubWebhookSecret?: string;
 }
 
 export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): FastifyInstance {
@@ -66,6 +69,24 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
   const sessionSecret = options.sessionSecret ?? randomBytes(32).toString("hex");
   const verifyGitHubInstallation = options.verifyGitHubInstallation;
   const githubSyncSource = options.githubSyncSource;
+  const githubWebhookSecret = options.githubWebhookSecret;
+
+  // Preserve raw bytes on webhook route so HMAC-SHA256 is verified against exact wire payload.
+  app.addContentTypeParser(
+    "application/json",
+    { parseAs: "buffer" },
+    (request, body: Buffer, done) => {
+      if (request.url.startsWith("/api/v1/webhooks/github")) {
+        done(null, body);
+        return;
+      }
+      try {
+        done(null, body.length > 0 ? JSON.parse(body.toString("utf8")) : {});
+      } catch (error) {
+        done(error as Error);
+      }
+    },
+  );
 
   app.addHook("onSend", async (_request, reply, payload) => {
     reply.header("access-control-allow-origin", config.WEB_ORIGIN);
@@ -622,6 +643,125 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
       throw error;
     }
+  });
+
+  app.post("/api/v1/webhooks/github", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    if (!githubWebhookSecret) {
+      return reply.code(503).send({ error: "GitHub webhook secret not configured" });
+    }
+
+    const rawBody = Buffer.isBuffer(request.body)
+      ? request.body
+      : Buffer.from(typeof request.body === "string" ? request.body : "", "utf8");
+    const signature = request.headers["x-hub-signature-256"];
+    const deliveryId = request.headers["x-github-delivery"];
+    const eventName = request.headers["x-github-event"];
+
+    if (
+      typeof signature !== "string" ||
+      !verifyGitHubWebhookSignature(rawBody, signature, githubWebhookSecret)
+    ) {
+      return reply.code(401).send({ error: "Invalid webhook signature" });
+    }
+    if (typeof deliveryId !== "string" || !deliveryId.trim() || typeof eventName !== "string") {
+      return reply.code(400).send({ error: "Missing GitHub delivery headers" });
+    }
+    if (eventName === "ping") {
+      return reply.code(204).send();
+    }
+
+    let payload: Record<string, unknown>;
+    try {
+      payload = JSON.parse(rawBody.toString("utf8")) as Record<string, unknown>;
+    } catch {
+      return reply.code(400).send({ error: "Invalid JSON payload" });
+    }
+
+    const installation = payload.installation as { id?: string | number } | undefined;
+    const repository = payload.repository as { id?: string | number } | undefined;
+    if (!installation?.id || !repository?.id) {
+      return reply.code(400).send({ error: "Missing installation or repository ID" });
+    }
+
+    if (eventName === "pull_request") {
+      const pr = payload.pull_request as
+        | {
+            id?: string | number;
+            number?: number;
+            title?: string;
+            state?: string;
+            merged?: boolean;
+            draft?: boolean;
+            html_url?: string;
+            updated_at?: string;
+            user?: { login?: string };
+          }
+        | undefined;
+      if (!pr?.id || typeof pr.number !== "number" || !pr.title || !pr.html_url || !pr.updated_at) {
+        return reply.code(400).send({ error: "Invalid pull_request payload" });
+      }
+      const state = pr.merged ? "merged" : pr.draft ? "draft" : (pr.state ?? "open");
+      const result = await reconcileGitHubWebhook(db, {
+        deliveryId: deliveryId.trim(),
+        eventName,
+        installationId: String(installation.id),
+        repositoryId: String(repository.id),
+        kind: "pr",
+        item: {
+          externalId: `pr-${pr.number}`,
+          number: pr.number,
+          title: pr.title,
+          state,
+          author: pr.user?.login ?? "unknown",
+          url: pr.html_url,
+          sourceUpdatedAt: pr.updated_at,
+        },
+      });
+      return result;
+    }
+
+    if (eventName === "issues") {
+      const issue = payload.issue as
+        | {
+            id?: string | number;
+            number?: number;
+            title?: string;
+            state?: string;
+            html_url?: string;
+            updated_at?: string;
+            user?: { login?: string };
+          }
+        | undefined;
+      if (
+        !issue?.id ||
+        typeof issue.number !== "number" ||
+        !issue.title ||
+        !issue.html_url ||
+        !issue.updated_at
+      ) {
+        return reply.code(400).send({ error: "Invalid issues payload" });
+      }
+      const result = await reconcileGitHubWebhook(db, {
+        deliveryId: deliveryId.trim(),
+        eventName,
+        installationId: String(installation.id),
+        repositoryId: String(repository.id),
+        kind: "issue",
+        item: {
+          externalId: `issue-${issue.number}`,
+          number: issue.number,
+          title: issue.title,
+          state: issue.state ?? "open",
+          author: issue.user?.login ?? "unknown",
+          url: issue.html_url,
+          sourceUpdatedAt: issue.updated_at,
+        },
+      });
+      return result;
+    }
+
+    return reply.code(400).send({ error: `Unsupported GitHub event: ${eventName}` });
   });
 
   return app;

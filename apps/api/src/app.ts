@@ -27,6 +27,7 @@ import {
   linkUserIdentity,
   listAccessibleProjects,
   listProjectApiPlans,
+  listProjectAuditEvents,
   listProjectFeatures,
   listProjectTasks,
   revokeProjectMembership,
@@ -430,6 +431,21 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       const deleted = await deleteApiPlan(db, actor.userId, projectId, planId);
       if (!deleted) return reply.code(404).send({ error: "API plan not found" });
       return { deleted: true };
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.get("/api/v1/projects/:projectId/audit", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+    try {
+      const events = await listProjectAuditEvents(db, actor.userId, projectId);
+      return { events };
     } catch (error) {
       if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
       throw error;

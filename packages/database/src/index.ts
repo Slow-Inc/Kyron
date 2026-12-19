@@ -18,6 +18,12 @@ export {
   updateApiPlan,
 } from "./api-plans.ts";
 export {
+  deliverPendingOutbox,
+  listProjectAuditEvents,
+  type RecordAuditParams,
+  recordAuditAndOutbox,
+} from "./audit-outbox.ts";
+export {
   applyMigrations,
   rollbackMigrations,
   type SqlExecutor,

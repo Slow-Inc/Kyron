@@ -10,6 +10,7 @@ import {
   type UpdateTaskRequest,
 } from "@kyron/contracts";
 import { AccessDeniedError, ConflictError, ValidationError } from "./access.ts";
+import { recordAuditAndOutbox } from "./audit-outbox.ts";
 import { type SqlExecutor, withUserContext } from "./migrate.ts";
 
 interface FeatureRow {
@@ -163,7 +164,7 @@ export async function updateFeature(
 ): Promise<Feature> {
   try {
     return await withUserContext(db, userId, async (tx) => {
-      await requireProjectWorkspace(tx, projectId);
+      const workspaceId = await requireProjectWorkspace(tx, projectId);
       const existing = await tx.query<FeatureRow>(
         `SELECT id, project_id, title, description, owner_id, status, version
          FROM features
@@ -201,6 +202,21 @@ export async function updateFeature(
       );
       const row = updated.rows[0];
       if (!row) throw new ConflictError("Stale feature version");
+      await recordAuditAndOutbox(tx, {
+        eventId: `feature:${row.id}:v${row.version}:updated`,
+        workspaceId,
+        projectId,
+        actorUserId: userId,
+        entityType: "feature",
+        entityId: row.id,
+        action: "updated",
+        payload: {
+          previousOwnerId: current.owner_id,
+          ownerId: row.owner_id,
+          status: row.status,
+          version: row.version,
+        },
+      });
       return mapFeature(row);
     });
   } catch (error) {
@@ -290,7 +306,7 @@ export async function updateTask(
 ): Promise<Task> {
   try {
     return await withUserContext(db, userId, async (tx) => {
-      await requireProjectWorkspace(tx, projectId);
+      const workspaceId = await requireProjectWorkspace(tx, projectId);
       const existing = await tx.query<TaskRow>(
         `SELECT id, project_id, feature_id, parent_task_id, title, owner_id, status, version
          FROM tasks
@@ -326,6 +342,21 @@ export async function updateTask(
       );
       const row = updated.rows[0];
       if (!row) throw new ConflictError("Stale task version");
+      await recordAuditAndOutbox(tx, {
+        eventId: `task:${row.id}:v${row.version}:updated`,
+        workspaceId,
+        projectId,
+        actorUserId: userId,
+        entityType: "task",
+        entityId: row.id,
+        action: "updated",
+        payload: {
+          previousOwnerId: current.owner_id,
+          ownerId: row.owner_id,
+          status: row.status,
+          version: row.version,
+        },
+      });
       return mapTask(row);
     });
   } catch (error) {

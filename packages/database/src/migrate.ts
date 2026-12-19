@@ -6,7 +6,12 @@ export interface SqlExecutor {
   query<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<{ rows: T[] }>;
 }
 
-const MIGRATIONS = ["0001_init_rls", "0002_work_items", "0003_api_plans"] as const;
+const MIGRATIONS = [
+  "0001_init_rls",
+  "0002_work_items",
+  "0003_api_plans",
+  "0004_audit_outbox",
+] as const;
 
 function migrationPath(name: string, direction: "up" | "down"): string {
   return fileURLToPath(new URL(`../migrations/${name}.${direction}.sql`, import.meta.url));

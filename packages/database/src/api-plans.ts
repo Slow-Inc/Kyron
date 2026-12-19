@@ -6,6 +6,7 @@ import {
   type UpdateApiPlanRequest,
 } from "@kyron/contracts";
 import { AccessDeniedError, ConflictError, ValidationError } from "./access.ts";
+import { recordAuditAndOutbox } from "./audit-outbox.ts";
 import { type SqlExecutor, withUserContext } from "./migrate.ts";
 
 interface ApiPlanRow {
@@ -180,7 +181,7 @@ export async function updateApiPlan(
 ): Promise<ApiEndpointPlan> {
   try {
     return await withUserContext(db, userId, async (tx) => {
-      await requireProjectWorkspace(tx, projectId);
+      const workspaceId = await requireProjectWorkspace(tx, projectId);
       const existing = await tx.query<ApiPlanRow>(
         `SELECT id, project_id, feature_id, method, path, environment, owner_id, readiness, version
          FROM api_plans
@@ -224,6 +225,21 @@ export async function updateApiPlan(
       );
       const row = updated.rows[0];
       if (!row) throw new ConflictError("Stale API plan version");
+      await recordAuditAndOutbox(tx, {
+        eventId: `api_plan:${row.id}:v${row.version}:updated`,
+        workspaceId,
+        projectId,
+        actorUserId: userId,
+        entityType: "api_plan",
+        entityId: row.id,
+        action: "updated",
+        payload: {
+          previousOwnerId: current.owner_id,
+          ownerId: row.owner_id,
+          readiness: row.readiness,
+          version: row.version,
+        },
+      });
       return mapApiPlan(row);
     });
   } catch (error) {

@@ -202,6 +202,32 @@ export const UpdateApiPlanRequestSchema = z.object({
   readiness: ReadinessStateSchema.optional(),
 });
 
+export const AuditEntityTypeSchema = z.enum(["feature", "task", "api_plan"]);
+export const AuditActionSchema = z.enum(["created", "updated", "deleted"]);
+export const OutboxStatusSchema = z.enum(["pending", "delivered", "failed"]);
+
+export const AuditEventSchema = z.object({
+  id: z.string().min(1),
+  eventId: z.string().min(1),
+  projectId: z.string().min(1),
+  actorUserId: z.string().min(1),
+  entityType: AuditEntityTypeSchema,
+  entityId: z.string().min(1),
+  action: AuditActionSchema,
+  payload: z.record(z.string(), z.unknown()),
+  createdAt: z.string().min(1),
+});
+
+export const OutboxEventSchema = z.object({
+  id: z.string().min(1),
+  eventId: z.string().min(1),
+  projectId: z.string().min(1),
+  topic: z.string().min(1),
+  payload: z.record(z.string(), z.unknown()),
+  status: OutboxStatusSchema,
+  attempts: z.number().int().min(0),
+});
+
 export const SeededProjectSchema = z.object({
   id: z.string().min(1),
   slug: z.string().min(1),
@@ -256,6 +282,11 @@ export type HttpMethod = z.infer<typeof HttpMethodSchema>;
 export type ApiEndpointPlan = z.infer<typeof ApiEndpointPlanSchema>;
 export type CreateApiPlanRequest = z.infer<typeof CreateApiPlanRequestSchema>;
 export type UpdateApiPlanRequest = z.infer<typeof UpdateApiPlanRequestSchema>;
+export type AuditEntityType = z.infer<typeof AuditEntityTypeSchema>;
+export type AuditAction = z.infer<typeof AuditActionSchema>;
+export type OutboxStatus = z.infer<typeof OutboxStatusSchema>;
+export type AuditEvent = z.infer<typeof AuditEventSchema>;
+export type OutboxEvent = z.infer<typeof OutboxEventSchema>;
 export type SeededProject = z.infer<typeof SeededProjectSchema>;
 export type SeededWorkspace = z.infer<typeof SeededWorkspaceSchema>;
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;

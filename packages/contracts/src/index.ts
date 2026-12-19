@@ -481,6 +481,46 @@ export const ConnectGoogleCalendarRequestSchema = z.object({
   expiresAt: z.string().datetime().optional(),
 });
 
+export const FindMutualAvailabilityRequestSchema = z.object({
+  participantIds: z.array(z.string().trim().min(1)).min(1),
+  windowStart: z.string().datetime(),
+  windowEnd: z.string().datetime(),
+  durationMinutes: z.number().int().min(15).max(240),
+  stepMinutes: z.number().int().min(15).max(60).default(30),
+  participantTimeZones: z.record(z.string(), z.string().trim().min(1)).default({}),
+  workStartHour: z.number().int().min(0).max(23).default(9),
+  workEndHour: z.number().int().min(1).max(24).default(17),
+});
+
+export const ParticipantAvailabilityStatusSchema = z.object({
+  userId: z.string().min(1),
+  status: z.enum(["available_checked", "disconnected", "provider_error"]),
+  reason: z.string().optional(),
+});
+
+export const LocalSlotViewSchema = z.object({
+  timeZone: z.string().min(1),
+  startLocal: z.string().min(1),
+  endLocal: z.string().min(1),
+});
+
+export const MutualSlotSchema = z.object({
+  start: z.string().datetime(),
+  end: z.string().datetime(),
+  localViews: z.record(z.string(), LocalSlotViewSchema),
+});
+
+export const MutualAvailabilityResponseSchema = z.object({
+  projectId: z.string().min(1),
+  durationMinutes: z.number().int().min(15),
+  windowStart: z.string().datetime(),
+  windowEnd: z.string().datetime(),
+  complete: z.boolean(),
+  unavailableParticipants: z.array(z.string()),
+  participants: z.array(ParticipantAvailabilityStatusSchema),
+  slots: z.array(MutualSlotSchema),
+});
+
 export const SeededProjectSchema = z.object({
   id: z.string().min(1),
   slug: z.string().min(1),
@@ -569,6 +609,11 @@ export type DocumentSearchResponse = z.infer<typeof DocumentSearchResponseSchema
 export type CalendarConnectionStatus = z.infer<typeof CalendarConnectionStatusSchema>;
 export type CalendarConnectionSummary = z.infer<typeof CalendarConnectionSummarySchema>;
 export type ConnectGoogleCalendarRequest = z.infer<typeof ConnectGoogleCalendarRequestSchema>;
+export type FindMutualAvailabilityRequest = z.infer<typeof FindMutualAvailabilityRequestSchema>;
+export type ParticipantAvailabilityStatus = z.infer<typeof ParticipantAvailabilityStatusSchema>;
+export type LocalSlotView = z.infer<typeof LocalSlotViewSchema>;
+export type MutualSlot = z.infer<typeof MutualSlotSchema>;
+export type MutualAvailabilityResponse = z.infer<typeof MutualAvailabilityResponseSchema>;
 export type SeededProject = z.infer<typeof SeededProjectSchema>;
 export type SeededWorkspace = z.infer<typeof SeededWorkspaceSchema>;
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;

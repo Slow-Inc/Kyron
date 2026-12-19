@@ -8,6 +8,7 @@ import {
   CreateDecisionDraftRequestSchema,
   CreateFeatureRequestSchema,
   CreateTaskRequestSchema,
+  FindMutualAvailabilityRequestSchema,
   GitHubActivityKindSchema,
   HealthResponseSchema,
   LinkIdentityRequestSchema,
@@ -37,6 +38,8 @@ import {
   deleteApiPlan,
   deleteFeature,
   deleteTask,
+  type FreeBusyProvider,
+  findMutualAvailability,
   findUserByEmail,
   type GitHubInstallationVerifier,
   type GitHubSyncSource,
@@ -87,6 +90,7 @@ export interface BuildAppOptions {
   githubSyncSource?: GitHubSyncSource;
   githubWebhookSecret?: string;
   calendarEncryptionSecret?: string;
+  freeBusyProvider?: FreeBusyProvider;
   assistantTransport?: OpenCodeSessionTransport;
   assistantQuota?: UsageQuotaTracker;
 }
@@ -96,6 +100,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
   const db = options.db;
   const sessionSecret = options.sessionSecret ?? randomBytes(32).toString("hex");
   const calendarEncryptionSecret = options.calendarEncryptionSecret ?? sessionSecret;
+  const freeBusyProvider = options.freeBusyProvider;
   const verifyGitHubInstallation = options.verifyGitHubInstallation;
   const githubSyncSource = options.githubSyncSource;
   const githubWebhookSecret = options.githubWebhookSecret;
@@ -1185,6 +1190,32 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     const revoked = await revokeCalendarConnection(db, actor.userId, "google_calendar");
     if (!revoked) return reply.code(404).send({ error: "No active Google Calendar connection" });
     return { revoked: true };
+  });
+
+  app.post("/api/v1/projects/:projectId/scheduling/availability", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    if (!freeBusyProvider) {
+      return reply.code(503).send({ error: "Free/busy provider not configured" });
+    }
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+    const parsed = FindMutualAvailabilityRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid mutual availability payload" });
+    }
+    try {
+      const result = await findMutualAvailability(db, actor.userId, projectId, parsed.data, {
+        encryptionSecret: calendarEncryptionSecret,
+        freeBusyProvider,
+      });
+      return result;
+    } catch (error) {
+      if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
   });
 
   return app;

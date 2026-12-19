@@ -24,6 +24,13 @@ export {
   recordAuditAndOutbox,
 } from "./audit-outbox.ts";
 export {
+  type BusyTimeBlock,
+  type FreeBusyLookupResult,
+  type FreeBusyProvider,
+  findMutualAvailability,
+  intersectMutualSlots,
+} from "./availability.ts";
+export {
   assertActiveCalendarCredentials,
   connectGoogleCalendar,
   decryptCalendarTokens,

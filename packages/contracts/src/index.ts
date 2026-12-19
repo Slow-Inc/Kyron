@@ -381,6 +381,52 @@ export const UploadDocumentRevisionRequestSchema = z.object({
   content: z.string(),
 });
 
+export const DecisionStatusSchema = z.enum(["draft", "confirmed", "superseded"]);
+
+export const DecisionRecordSchema = z.object({
+  id: z.string().min(1),
+  projectId: z.string().min(1),
+  decisionKey: z.string().min(1),
+  revisionNumber: z.number().int().min(1),
+  title: z.string().min(1),
+  decision: z.string().min(1),
+  rationale: z.string().min(1),
+  alternatives: z.array(z.string()),
+  sourceLocators: z.array(z.string()),
+  status: DecisionStatusSchema,
+  reviewerId: z.string().min(1).nullable(),
+  effectiveAt: z.string().nullable(),
+  supersededById: z.string().min(1).nullable(),
+  supersededAt: z.string().nullable(),
+  createdBy: z.string().min(1),
+  createdAt: z.string().min(1),
+});
+
+export const CreateDecisionDraftRequestSchema = z.object({
+  decisionKey: z.string().trim().min(1),
+  title: z.string().trim().min(1),
+  decision: z.string().trim().min(1),
+  rationale: z.string().trim().min(1),
+  alternatives: z.array(z.string().trim().min(1)).default([]),
+  sourceLocators: z.array(z.string().trim().min(1)).default([]),
+});
+
+export const ConfirmDecisionRequestSchema = z.object({
+  reviewerId: z.string().trim().min(1),
+  effectiveAt: z.string().datetime().optional(),
+  sourceLocators: z.array(z.string().trim().min(1)).optional(),
+});
+
+export const SupersedeDecisionRequestSchema = z.object({
+  title: z.string().trim().min(1),
+  decision: z.string().trim().min(1),
+  rationale: z.string().trim().min(1),
+  alternatives: z.array(z.string().trim().min(1)).default([]),
+  sourceLocators: z.array(z.string().trim().min(1)).min(1),
+  reviewerId: z.string().trim().min(1),
+  effectiveAt: z.string().datetime().optional(),
+});
+
 export const SeededProjectSchema = z.object({
   id: z.string().min(1),
   slug: z.string().min(1),
@@ -459,6 +505,11 @@ export type AllowedDocumentMime = z.infer<typeof AllowedDocumentMimeSchema>;
 export type DocumentRevisionStatus = z.infer<typeof DocumentRevisionStatusSchema>;
 export type DocumentRevision = z.infer<typeof DocumentRevisionSchema>;
 export type UploadDocumentRevisionRequest = z.infer<typeof UploadDocumentRevisionRequestSchema>;
+export type DecisionStatus = z.infer<typeof DecisionStatusSchema>;
+export type DecisionRecord = z.infer<typeof DecisionRecordSchema>;
+export type CreateDecisionDraftRequest = z.infer<typeof CreateDecisionDraftRequestSchema>;
+export type ConfirmDecisionRequest = z.infer<typeof ConfirmDecisionRequestSchema>;
+export type SupersedeDecisionRequest = z.infer<typeof SupersedeDecisionRequestSchema>;
 export type SeededProject = z.infer<typeof SeededProjectSchema>;
 export type SeededWorkspace = z.infer<typeof SeededWorkspaceSchema>;
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;

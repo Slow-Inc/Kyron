@@ -16,6 +16,7 @@ const MIGRATIONS = [
   "0007_github_webhooks",
   "0008_readiness_evidence",
   "0009_documents",
+  "0010_decisions",
 ] as const;
 
 function migrationPath(name: string, direction: "up" | "down"): string {

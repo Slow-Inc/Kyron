@@ -2,7 +2,9 @@ import { randomBytes } from "node:crypto";
 import type { ApiConfig } from "@kyron/config";
 import {
   BindGitHubRepoRequestSchema,
+  ConfirmDecisionRequestSchema,
   CreateApiPlanRequestSchema,
+  CreateDecisionDraftRequestSchema,
   CreateFeatureRequestSchema,
   CreateTaskRequestSchema,
   GitHubActivityKindSchema,
@@ -12,6 +14,7 @@ import {
   ProgressScopeSchema,
   ProviderIdSchema,
   RecordReadinessEvidenceRequestSchema,
+  SupersedeDecisionRequestSchema,
   UpdateApiPlanRequestSchema,
   UpdateFeatureRequestSchema,
   UpdateTaskRequestSchema,
@@ -23,7 +26,9 @@ import {
   assertApprovedGitHubRepoAccess,
   bindGitHubRepository,
   ConflictError,
+  confirmDecisionDraft,
   createApiPlan,
+  createDecisionDraft,
   createFeature,
   createTask,
   deleteApiPlan,
@@ -43,6 +48,7 @@ import {
   listGitHubActivity,
   listProjectApiPlans,
   listProjectAuditEvents,
+  listProjectDecisions,
   listProjectFeatures,
   listProjectTasks,
   reconcileGitHubWebhook,
@@ -51,6 +57,7 @@ import {
   revokeGitHubRepository,
   revokeProjectMembership,
   type SqlExecutor,
+  supersedeDecision,
   syncGitHubRepository,
   unlinkUserIdentity,
   updateApiPlan,
@@ -961,6 +968,114 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       } catch (error) {
         if (error instanceof AccessDeniedError)
           return reply.code(403).send({ error: error.message });
+        throw error;
+      }
+    },
+  );
+
+  app.get("/api/v1/projects/:projectId/decisions", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+    const query = request.query as { decisionKey?: string; includeDrafts?: string };
+    try {
+      const decisions = await listProjectDecisions(db, actor.userId, projectId, {
+        decisionKey: query.decisionKey,
+        includeDrafts: query.includeDrafts !== "false",
+      });
+      return { decisions };
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.post("/api/v1/projects/:projectId/decisions", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+    const parsed = CreateDecisionDraftRequestSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid decision draft payload" });
+    try {
+      const decision = await createDecisionDraft(db, actor.userId, projectId, parsed.data);
+      return reply.code(201).send({ decision });
+    } catch (error) {
+      if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.post("/api/v1/projects/:projectId/decisions/:decisionId/confirm", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId, decisionId } = request.params as {
+      projectId?: string;
+      decisionId?: string;
+    };
+    if (!projectId || !decisionId) {
+      return reply.code(400).send({ error: "Missing route parameters" });
+    }
+    const parsed = ConfirmDecisionRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Reviewer is required to confirm a decision" });
+    }
+    try {
+      const decision = await confirmDecisionDraft(
+        db,
+        actor.userId,
+        projectId,
+        decisionId,
+        parsed.data,
+      );
+      return { decision };
+    } catch (error) {
+      if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+      if (error instanceof ConflictError) return reply.code(409).send({ error: error.message });
+      if (error instanceof AccessDeniedError) {
+        return reply.code(403).send({ error: error.message });
+      }
+      throw error;
+    }
+  });
+
+  app.post(
+    "/api/v1/projects/:projectId/decisions/:decisionId/supersede",
+    async (request, reply) => {
+      if (!db) return reply.code(503).send({ error: "Database not configured" });
+      const actor = await resolveRequestActor(request, db, sessionSecret);
+      if (!actor) return reply.code(401).send({ error: "Authentication required" });
+      const { projectId, decisionId } = request.params as {
+        projectId?: string;
+        decisionId?: string;
+      };
+      if (!projectId || !decisionId) {
+        return reply.code(400).send({ error: "Missing route parameters" });
+      }
+      const parsed = SupersedeDecisionRequestSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: "Invalid supersede decision payload" });
+      }
+      try {
+        const result = await supersedeDecision(
+          db,
+          actor.userId,
+          projectId,
+          decisionId,
+          parsed.data,
+        );
+        return reply.code(201).send(result);
+      } catch (error) {
+        if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+        if (error instanceof ConflictError) return reply.code(409).send({ error: error.message });
+        if (error instanceof AccessDeniedError) {
+          return reply.code(403).send({ error: error.message });
+        }
         throw error;
       }
     },

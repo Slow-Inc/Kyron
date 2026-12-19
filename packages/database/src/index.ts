@@ -24,6 +24,12 @@ export {
   recordAuditAndOutbox,
 } from "./audit-outbox.ts";
 export {
+  confirmDecisionDraft,
+  createDecisionDraft,
+  listProjectDecisions,
+  supersedeDecision,
+} from "./decisions.ts";
+export {
   getDocumentRevision,
   listDocumentRevisions,
   revokeDocumentRevision,

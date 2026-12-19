@@ -1,5 +1,7 @@
 import type {
   ApiEndpointPlan,
+  DecisionRecord,
+  DocumentRevision,
   GitHubActivityItem,
   GitHubSyncStatus,
   ProgressScope,
@@ -20,10 +22,13 @@ export interface ProjectDashboardViews {
       lastSyncedAt: string | null;
     };
   };
+  documents: DocumentRevision[];
+  decisions: DecisionRecord[];
   viewState: {
     work: ViewStateKind;
     api: ViewStateKind;
     github: ViewStateKind;
+    knowledge: ViewStateKind;
   };
 }
 
@@ -36,6 +41,8 @@ export function classifyViewStates(data: {
   apiPlans: readonly ApiEndpointPlan[];
   githubTotal: number;
   githubIsStale: boolean;
+  documentsCount?: number;
+  decisionsCount?: number;
 }): ProjectDashboardViews["viewState"] {
   const work: ViewStateKind =
     data.progress.features.length === 0
@@ -50,7 +57,10 @@ export function classifyViewStates(data: {
   const github: ViewStateKind =
     data.githubTotal === 0 ? "empty" : data.githubIsStale ? "stale" : "ready";
 
-  return { work, api, github };
+  const knowledge: ViewStateKind =
+    (data.documentsCount ?? 0) === 0 && (data.decisionsCount ?? 0) === 0 ? "empty" : "ready";
+
+  return { work, api, github, knowledge };
 }
 
 export async function loadProjectDashboardViews(
@@ -64,7 +74,7 @@ export async function loadProjectDashboardViews(
   const headers = { authorization: `Bearer ${token}` };
 
   try {
-    const [progressRes, plansRes, activityRes] = await Promise.all([
+    const [progressRes, plansRes, activityRes, docsRes, decisionsRes] = await Promise.all([
       fetchImpl(new URL(`/api/v1/projects/${projectId}/progress?scope=${scope}`, apiBaseUrl), {
         headers,
         cache: "no-store",
@@ -77,6 +87,14 @@ export async function loadProjectDashboardViews(
         new URL(`/api/v1/projects/${projectId}/github/activity?page=1&pageSize=20`, apiBaseUrl),
         { headers, cache: "no-store" },
       ),
+      fetchImpl(new URL(`/api/v1/projects/${projectId}/documents/revisions`, apiBaseUrl), {
+        headers,
+        cache: "no-store",
+      }),
+      fetchImpl(new URL(`/api/v1/projects/${projectId}/decisions`, apiBaseUrl), {
+        headers,
+        cache: "no-store",
+      }),
     ]);
 
     if (
@@ -85,12 +103,16 @@ export async function loadProjectDashboardViews(
       plansRes.status === 401 ||
       plansRes.status === 403 ||
       activityRes.status === 401 ||
-      activityRes.status === 403
+      activityRes.status === 403 ||
+      docsRes.status === 401 ||
+      docsRes.status === 403 ||
+      decisionsRes.status === 401 ||
+      decisionsRes.status === 403
     ) {
       return { ok: false, kind: "denied", message: "คุณไม่มีสิทธิ์เข้าถึงข้อมูลโครงการนี้" };
     }
 
-    if (!progressRes.ok || !plansRes.ok || !activityRes.ok) {
+    if (!progressRes.ok || !plansRes.ok || !activityRes.ok || !docsRes.ok || !decisionsRes.ok) {
       return {
         ok: false,
         kind: "error",
@@ -101,6 +123,8 @@ export async function loadProjectDashboardViews(
     const progress = (await progressRes.json()) as ProjectProgressProjection;
     const { plans: apiPlans } = (await plansRes.json()) as { plans: ApiEndpointPlan[] };
     const githubActivity = (await activityRes.json()) as ProjectDashboardViews["githubActivity"];
+    const { revisions: documents } = (await docsRes.json()) as { revisions: DocumentRevision[] };
+    const { decisions } = (await decisionsRes.json()) as { decisions: DecisionRecord[] };
 
     return {
       ok: true,
@@ -108,11 +132,15 @@ export async function loadProjectDashboardViews(
         progress,
         apiPlans,
         githubActivity,
+        documents,
+        decisions,
         viewState: classifyViewStates({
           progress,
           apiPlans,
           githubTotal: githubActivity.total,
           githubIsStale: githubActivity.freshness.isStale,
+          documentsCount: documents.length,
+          decisionsCount: decisions.length,
         }),
       },
     };

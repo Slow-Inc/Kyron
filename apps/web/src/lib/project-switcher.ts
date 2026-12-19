@@ -91,7 +91,8 @@ export function resolveRetainedProjectId(
   return projects[0]?.id ?? null;
 }
 
-export type WorkspaceTab = "overview" | "api" | "github" | "kyron" | "integrations" | "onboarding";
+export type WorkspaceTab =
+  "overview" | "api" | "github" | "knowledge" | "kyron" | "integrations" | "onboarding";
 
 export function buildProjectTabHref(tab: WorkspaceTab, projectId: string | null): string {
   const params = new URLSearchParams();

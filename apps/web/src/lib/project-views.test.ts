@@ -21,7 +21,7 @@ describe("P3-05 (#41): Dashboard views distinguish ready, empty, stale, denied a
         githubTotal: 0,
         githubIsStale: false,
       }),
-    ).toEqual({ work: "empty", api: "empty", github: "empty" });
+    ).toEqual({ work: "empty", api: "empty", github: "empty", knowledge: "empty" });
 
     expect(
       classifyViewStates({
@@ -57,8 +57,10 @@ describe("P3-05 (#41): Dashboard views distinguish ready, empty, stale, denied a
         ],
         githubTotal: 1,
         githubIsStale: true,
+        documentsCount: 2,
+        decisionsCount: 1,
       }),
-    ).toEqual({ work: "stale", api: "stale", github: "stale" });
+    ).toEqual({ work: "stale", api: "stale", github: "stale", knowledge: "ready" });
   });
 
   it("surfaces denied and failed network errors safely", async () => {

@@ -105,6 +105,11 @@ export {
   getApiPlanReadiness,
   recordReadinessEvidence,
 } from "./readiness.ts";
+export {
+  createSchedulingRequest,
+  listSchedulingRequests,
+  respondToSchedulingCard,
+} from "./scheduling.ts";
 export * from "./schema.ts";
 export {
   createFeature,

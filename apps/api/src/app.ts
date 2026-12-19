@@ -7,6 +7,7 @@ import {
   CreateApiPlanRequestSchema,
   CreateDecisionDraftRequestSchema,
   CreateFeatureRequestSchema,
+  CreateSchedulingRequestSchema,
   CreateTaskRequestSchema,
   FindMutualAvailabilityRequestSchema,
   GitHubActivityKindSchema,
@@ -16,6 +17,7 @@ import {
   ProgressScopeSchema,
   ProviderIdSchema,
   RecordReadinessEvidenceRequestSchema,
+  RespondSchedulingCardRequestSchema,
   SupersedeDecisionRequestSchema,
   UpdateApiPlanRequestSchema,
   UpdateFeatureRequestSchema,
@@ -34,6 +36,7 @@ import {
   createApiPlan,
   createDecisionDraft,
   createFeature,
+  createSchedulingRequest,
   createTask,
   deleteApiPlan,
   deleteFeature,
@@ -58,8 +61,10 @@ import {
   listProjectDecisions,
   listProjectFeatures,
   listProjectTasks,
+  listSchedulingRequests,
   reconcileGitHubWebhook,
   recordReadinessEvidence,
+  respondToSchedulingCard,
   revokeCalendarConnection,
   revokeDocumentRevision,
   revokeGitHubRepository,
@@ -1217,6 +1222,78 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       throw error;
     }
   });
+
+  app.post("/api/v1/projects/:projectId/scheduling/requests", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+    const parsed = CreateSchedulingRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid scheduling request payload" });
+    }
+    try {
+      const created = await createSchedulingRequest(db, actor.userId, projectId, parsed.data);
+      return reply.code(201).send({ request: created });
+    } catch (error) {
+      if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.get("/api/v1/projects/:projectId/scheduling/requests", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+    try {
+      const requests = await listSchedulingRequests(db, actor.userId, projectId);
+      return { requests };
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.post(
+    "/api/v1/projects/:projectId/scheduling/requests/:requestId/respond",
+    async (request, reply) => {
+      if (!db) return reply.code(503).send({ error: "Database not configured" });
+      const actor = await resolveRequestActor(request, db, sessionSecret);
+      if (!actor) return reply.code(401).send({ error: "Authentication required" });
+      const { projectId, requestId } = request.params as {
+        projectId?: string;
+        requestId?: string;
+      };
+      if (!projectId || !requestId) {
+        return reply.code(400).send({ error: "Missing route parameters" });
+      }
+      const parsed = RespondSchedulingCardRequestSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: "Invalid scheduling card response payload" });
+      }
+      try {
+        const result = await respondToSchedulingCard(
+          db,
+          actor.userId,
+          projectId,
+          requestId,
+          parsed.data,
+        );
+        return result;
+      } catch (error) {
+        if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+        if (error instanceof ConflictError) return reply.code(409).send({ error: error.message });
+        if (error instanceof AccessDeniedError) {
+          return reply.code(403).send({ error: error.message });
+        }
+        throw error;
+      }
+    },
+  );
 
   return app;
 }

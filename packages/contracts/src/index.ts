@@ -521,6 +521,63 @@ export const MutualAvailabilityResponseSchema = z.object({
   slots: z.array(MutualSlotSchema),
 });
 
+export const SchedulingRequestStatusSchema = z.enum([
+  "pending",
+  "approved",
+  "discuss",
+  "declined",
+  "booked",
+  "expired",
+  "conflict",
+]);
+
+export const SchedulingResponseActionSchema = z.enum(["accept", "discuss", "decline"]);
+
+export const SchedulingResponseSchema = z.object({
+  id: z.string().min(1),
+  requestId: z.string().min(1),
+  projectId: z.string().min(1),
+  actorUserId: z.string().min(1),
+  requestVersion: z.number().int().min(1),
+  action: SchedulingResponseActionSchema,
+  reason: z.string().nullable(),
+  createdAt: z.string().min(1),
+});
+
+export const SchedulingRequestSchema = z.object({
+  id: z.string().min(1),
+  projectId: z.string().min(1),
+  organizerId: z.string().min(1),
+  title: z.string().min(1),
+  slotStart: z.string().datetime(),
+  slotEnd: z.string().datetime(),
+  participantIds: z.array(z.string().min(1)).min(1),
+  status: SchedulingRequestStatusSchema,
+  version: z.number().int().min(1),
+  expiresAt: z.string().datetime(),
+  bookingKey: z.string().min(1),
+  externalEventId: z.string().nullable(),
+  responses: z.array(SchedulingResponseSchema),
+  createdAt: z.string().min(1),
+  updatedAt: z.string().min(1),
+});
+
+export const CreateSchedulingRequestSchema = z.object({
+  title: z.string().trim().min(1),
+  slotStart: z.string().datetime(),
+  slotEnd: z.string().datetime(),
+  participantIds: z.array(z.string().trim().min(1)).min(1),
+  expiresAt: z.string().datetime(),
+});
+
+export const RespondSchedulingCardRequestSchema = z.object({
+  action: SchedulingResponseActionSchema,
+  expectedVersion: z.number().int().min(1),
+  reason: z.string().trim().optional(),
+  idempotencyKey: z.string().trim().min(1).optional(),
+  now: z.string().datetime().optional(),
+});
+
 export const SeededProjectSchema = z.object({
   id: z.string().min(1),
   slug: z.string().min(1),
@@ -614,6 +671,12 @@ export type ParticipantAvailabilityStatus = z.infer<typeof ParticipantAvailabili
 export type LocalSlotView = z.infer<typeof LocalSlotViewSchema>;
 export type MutualSlot = z.infer<typeof MutualSlotSchema>;
 export type MutualAvailabilityResponse = z.infer<typeof MutualAvailabilityResponseSchema>;
+export type SchedulingRequestStatus = z.infer<typeof SchedulingRequestStatusSchema>;
+export type SchedulingResponseAction = z.infer<typeof SchedulingResponseActionSchema>;
+export type SchedulingResponseRecord = z.infer<typeof SchedulingResponseSchema>;
+export type SchedulingRequestRecord = z.infer<typeof SchedulingRequestSchema>;
+export type CreateSchedulingRequest = z.infer<typeof CreateSchedulingRequestSchema>;
+export type RespondSchedulingCardRequest = z.infer<typeof RespondSchedulingCardRequestSchema>;
 export type SeededProject = z.infer<typeof SeededProjectSchema>;
 export type SeededWorkspace = z.infer<typeof SeededWorkspaceSchema>;
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;

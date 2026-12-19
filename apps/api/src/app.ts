@@ -35,8 +35,17 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.addHook("onSend", async (_request, reply, payload) => {
     reply.header("access-control-allow-origin", config.WEB_ORIGIN);
+    reply.header("access-control-allow-methods", "GET, POST, PUT, DELETE, OPTIONS");
+    reply.header(
+      "access-control-allow-headers",
+      "authorization, content-type, x-kyron-provider, x-kyron-external-id",
+    );
     reply.header("vary", "Origin");
     return payload;
+  });
+
+  app.options("/*", async (_request, reply) => {
+    return reply.code(204).send();
   });
 
   app.get("/health", async () => {
@@ -116,6 +125,20 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
     const projects = await listAccessibleProjects(db, actor.userId);
     return { channel: actor.channel, projects };
+  });
+
+  app.get("/api/v1/projects/:projectId", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+
+    const params = request.params as { projectId?: string };
+    if (!params.projectId) return reply.code(400).send({ error: "Missing projectId" });
+
+    const projects = await listAccessibleProjects(db, actor.userId);
+    const project = projects.find((item) => item.id === params.projectId);
+    if (!project) return reply.code(403).send({ error: "Project access denied" });
+    return { channel: actor.channel, project };
   });
 
   app.put("/api/v1/projects/:projectId/integrations", async (request, reply) => {

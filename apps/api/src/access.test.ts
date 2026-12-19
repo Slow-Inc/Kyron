@@ -107,6 +107,20 @@ describe("P1-03 (#27): Auth, multi-provider identity linking, integrations, and 
       expect(badCap.statusCode).toBe(400);
 
       // 6. Both Web and Discord now see proj-alpha (with connected Discord integration) and NOT proj-beta.
+      const ownSingle = await app.inject({
+        method: "GET",
+        url: "/api/v1/projects/proj-alpha",
+        headers: { authorization: `Bearer ${devToken}` },
+      });
+      expect(ownSingle.statusCode).toBe(200);
+
+      const foreignSingle = await app.inject({
+        method: "GET",
+        url: "/api/v1/projects/proj-beta",
+        headers: { authorization: `Bearer ${devToken}` },
+      });
+      expect(foreignSingle.statusCode).toBe(403);
+
       const webBefore = await app.inject({
         method: "GET",
         url: "/api/v1/projects",

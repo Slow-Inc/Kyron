@@ -1,21 +1,33 @@
 import { randomBytes } from "node:crypto";
 import type { ApiConfig } from "@kyron/config";
 import {
+  CreateFeatureRequestSchema,
+  CreateTaskRequestSchema,
   HealthResponseSchema,
   LinkIdentityRequestSchema,
   PROVIDER_CATALOG,
   ProviderIdSchema,
+  UpdateFeatureRequestSchema,
+  UpdateTaskRequestSchema,
   UpsertIntegrationRequestSchema,
 } from "@kyron/contracts";
 import {
   AccessDeniedError,
   ConflictError,
+  createFeature,
+  createTask,
+  deleteFeature,
+  deleteTask,
   findUserByEmail,
   linkUserIdentity,
   listAccessibleProjects,
+  listProjectFeatures,
+  listProjectTasks,
   revokeProjectMembership,
   type SqlExecutor,
   unlinkUserIdentity,
+  updateFeature,
+  updateTask,
   upsertProjectIntegration,
   ValidationError,
 } from "@kyron/database";
@@ -35,7 +47,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.addHook("onSend", async (_request, reply, payload) => {
     reply.header("access-control-allow-origin", config.WEB_ORIGIN);
-    reply.header("access-control-allow-methods", "GET, POST, PUT, DELETE, OPTIONS");
+    reply.header("access-control-allow-methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
     reply.header(
       "access-control-allow-headers",
       "authorization, content-type, x-kyron-provider, x-kyron-external-id",
@@ -188,6 +200,144 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       );
       if (!revoked) return reply.code(403).send({ error: "Unable to revoke membership" });
       return { revoked: true };
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.get("/api/v1/projects/:projectId/features", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+    try {
+      const features = await listProjectFeatures(db, actor.userId, projectId);
+      return { features };
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.post("/api/v1/projects/:projectId/features", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+    const parsed = CreateFeatureRequestSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid feature payload" });
+    try {
+      const feature = await createFeature(db, actor.userId, projectId, parsed.data);
+      return reply.code(201).send({ feature });
+    } catch (error) {
+      if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.patch("/api/v1/projects/:projectId/features/:featureId", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId, featureId } = request.params as { projectId?: string; featureId?: string };
+    if (!projectId || !featureId)
+      return reply.code(400).send({ error: "Missing route parameters" });
+    const parsed = UpdateFeatureRequestSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid feature update payload" });
+    try {
+      const feature = await updateFeature(db, actor.userId, projectId, featureId, parsed.data);
+      return { feature };
+    } catch (error) {
+      if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+      if (error instanceof ConflictError) return reply.code(409).send({ error: error.message });
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.delete("/api/v1/projects/:projectId/features/:featureId", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId, featureId } = request.params as { projectId?: string; featureId?: string };
+    if (!projectId || !featureId)
+      return reply.code(400).send({ error: "Missing route parameters" });
+    try {
+      const deleted = await deleteFeature(db, actor.userId, projectId, featureId);
+      if (!deleted) return reply.code(404).send({ error: "Feature not found" });
+      return { deleted: true };
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.get("/api/v1/projects/:projectId/tasks", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+    try {
+      const tasks = await listProjectTasks(db, actor.userId, projectId);
+      return { tasks };
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.post("/api/v1/projects/:projectId/tasks", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+    const parsed = CreateTaskRequestSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid task payload" });
+    try {
+      const task = await createTask(db, actor.userId, projectId, parsed.data);
+      return reply.code(201).send({ task });
+    } catch (error) {
+      if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.patch("/api/v1/projects/:projectId/tasks/:taskId", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId, taskId } = request.params as { projectId?: string; taskId?: string };
+    if (!projectId || !taskId) return reply.code(400).send({ error: "Missing route parameters" });
+    const parsed = UpdateTaskRequestSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid task update payload" });
+    try {
+      const task = await updateTask(db, actor.userId, projectId, taskId, parsed.data);
+      return { task };
+    } catch (error) {
+      if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+      if (error instanceof ConflictError) return reply.code(409).send({ error: error.message });
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.delete("/api/v1/projects/:projectId/tasks/:taskId", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId, taskId } = request.params as { projectId?: string; taskId?: string };
+    if (!projectId || !taskId) return reply.code(400).send({ error: "Missing route parameters" });
+    try {
+      const deleted = await deleteTask(db, actor.userId, projectId, taskId);
+      if (!deleted) return reply.code(404).send({ error: "Task not found" });
+      return { deleted: true };
     } catch (error) {
       if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
       throw error;

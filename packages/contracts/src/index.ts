@@ -107,6 +107,67 @@ export const AccessibleProjectSchema = z.object({
   integrations: z.array(ProjectIntegrationSchema),
 });
 
+export const FeatureStatusSchema = z.enum([
+  "planned",
+  "in_progress",
+  "in_review",
+  "done",
+  "blocked",
+]);
+
+export const TaskStatusSchema = z.enum(["todo", "in_progress", "done", "blocked"]);
+
+export const FeatureSchema = z.object({
+  id: z.string().min(1),
+  projectId: z.string().min(1),
+  title: z.string().min(1),
+  description: z.string(),
+  ownerId: z.string().min(1).nullable(),
+  status: FeatureStatusSchema,
+  version: z.number().int().min(1),
+});
+
+export const TaskSchema = z.object({
+  id: z.string().min(1),
+  projectId: z.string().min(1),
+  featureId: z.string().min(1),
+  parentTaskId: z.string().min(1).nullable(),
+  title: z.string().min(1),
+  ownerId: z.string().min(1).nullable(),
+  status: TaskStatusSchema,
+  version: z.number().int().min(1),
+});
+
+export const CreateFeatureRequestSchema = z.object({
+  title: z.string().trim().min(1),
+  description: z.string().default(""),
+  ownerId: z.string().trim().min(1).nullable().optional(),
+  status: FeatureStatusSchema.default("planned"),
+});
+
+export const UpdateFeatureRequestSchema = z.object({
+  version: z.number().int().min(1),
+  title: z.string().trim().min(1).optional(),
+  description: z.string().optional(),
+  ownerId: z.string().trim().min(1).nullable().optional(),
+  status: FeatureStatusSchema.optional(),
+});
+
+export const CreateTaskRequestSchema = z.object({
+  featureId: z.string().trim().min(1),
+  parentTaskId: z.string().trim().min(1).nullable().optional(),
+  title: z.string().trim().min(1),
+  ownerId: z.string().trim().min(1).nullable().optional(),
+  status: TaskStatusSchema.default("todo"),
+});
+
+export const UpdateTaskRequestSchema = z.object({
+  version: z.number().int().min(1),
+  title: z.string().trim().min(1).optional(),
+  ownerId: z.string().trim().min(1).nullable().optional(),
+  status: TaskStatusSchema.optional(),
+});
+
 export const SeededProjectSchema = z.object({
   id: z.string().min(1),
   slug: z.string().min(1),
@@ -148,6 +209,14 @@ export type LinkIdentityRequest = z.infer<typeof LinkIdentityRequestSchema>;
 export type UpsertIntegrationRequest = z.infer<typeof UpsertIntegrationRequestSchema>;
 export type ProjectIntegration = z.infer<typeof ProjectIntegrationSchema>;
 export type AccessibleProject = z.infer<typeof AccessibleProjectSchema>;
+export type FeatureStatus = z.infer<typeof FeatureStatusSchema>;
+export type TaskStatus = z.infer<typeof TaskStatusSchema>;
+export type Feature = z.infer<typeof FeatureSchema>;
+export type Task = z.infer<typeof TaskSchema>;
+export type CreateFeatureRequest = z.infer<typeof CreateFeatureRequestSchema>;
+export type UpdateFeatureRequest = z.infer<typeof UpdateFeatureRequestSchema>;
+export type CreateTaskRequest = z.infer<typeof CreateTaskRequestSchema>;
+export type UpdateTaskRequest = z.infer<typeof UpdateTaskRequestSchema>;
 export type SeededProject = z.infer<typeof SeededProjectSchema>;
 export type SeededWorkspace = z.infer<typeof SeededWorkspaceSchema>;
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;

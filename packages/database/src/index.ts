@@ -17,3 +17,13 @@ export {
   withUserContext,
 } from "./migrate.ts";
 export * from "./schema.ts";
+export {
+  createFeature,
+  createTask,
+  deleteFeature,
+  deleteTask,
+  listProjectFeatures,
+  listProjectTasks,
+  updateFeature,
+  updateTask,
+} from "./work-items.ts";

@@ -6,21 +6,24 @@ export interface SqlExecutor {
   query<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<{ rows: T[] }>;
 }
 
-const MIGRATION_UP_PATH = fileURLToPath(
-  new URL("../migrations/0001_init_rls.up.sql", import.meta.url),
-);
-const MIGRATION_DOWN_PATH = fileURLToPath(
-  new URL("../migrations/0001_init_rls.down.sql", import.meta.url),
-);
+const MIGRATIONS = ["0001_init_rls", "0002_work_items"] as const;
+
+function migrationPath(name: string, direction: "up" | "down"): string {
+  return fileURLToPath(new URL(`../migrations/${name}.${direction}.sql`, import.meta.url));
+}
 
 export async function applyMigrations(executor: SqlExecutor): Promise<void> {
-  const sql = await readFile(MIGRATION_UP_PATH, "utf8");
-  await executor.exec(sql);
+  for (const name of MIGRATIONS) {
+    const sql = await readFile(migrationPath(name, "up"), "utf8");
+    await executor.exec(sql);
+  }
 }
 
 export async function rollbackMigrations(executor: SqlExecutor): Promise<void> {
-  const sql = await readFile(MIGRATION_DOWN_PATH, "utf8");
-  await executor.exec(sql);
+  for (const name of [...MIGRATIONS].reverse()) {
+    const sql = await readFile(migrationPath(name, "down"), "utf8");
+    await executor.exec(sql);
+  }
 }
 
 export async function withUserContext<T>(

@@ -15,3 +15,11 @@ export {
   type RunScopedAssistantResult,
   runScopedAssistant,
 } from "./runner.ts";
+export {
+  mapOutageToSafeFailure,
+  type PermittedCitation,
+  UsageQuotaTracker,
+  type ValidatedAssistantOutput,
+  type ValidationFailureCode,
+  validateAssistantOutput,
+} from "./validator.ts";

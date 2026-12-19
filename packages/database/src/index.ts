@@ -114,6 +114,12 @@ export {
   respondToSchedulingCard,
   UncertainBookingError,
 } from "./scheduling.ts";
+export {
+  type CardDeliveryTransport,
+  deliverPendingSchedulingCards,
+  enqueueSchedulingDeliveries,
+  listUserSchedulingInbox,
+} from "./scheduling-inbox.ts";
 export * from "./schema.ts";
 export {
   createFeature,

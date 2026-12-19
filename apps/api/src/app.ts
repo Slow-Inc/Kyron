@@ -32,6 +32,7 @@ import {
   bindGitHubRepository,
   bookApprovedSchedulingRequest,
   type CalendarBookingProvider,
+  type CardDeliveryTransport,
   ConflictError,
   confirmDecisionDraft,
   connectGoogleCalendar,
@@ -43,6 +44,8 @@ import {
   deleteApiPlan,
   deleteFeature,
   deleteTask,
+  deliverPendingSchedulingCards,
+  enqueueSchedulingDeliveries,
   type FreeBusyProvider,
   findMutualAvailability,
   findUserByEmail,
@@ -64,6 +67,7 @@ import {
   listProjectFeatures,
   listProjectTasks,
   listSchedulingRequests,
+  listUserSchedulingInbox,
   reconcileGitHubWebhook,
   recordReadinessEvidence,
   respondToSchedulingCard,
@@ -100,6 +104,7 @@ export interface BuildAppOptions {
   calendarEncryptionSecret?: string;
   freeBusyProvider?: FreeBusyProvider;
   calendarBookingProvider?: CalendarBookingProvider;
+  schedulingCardTransport?: CardDeliveryTransport;
   assistantTransport?: OpenCodeSessionTransport;
   assistantQuota?: UsageQuotaTracker;
 }
@@ -111,6 +116,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
   const calendarEncryptionSecret = options.calendarEncryptionSecret ?? sessionSecret;
   const freeBusyProvider = options.freeBusyProvider;
   const calendarBookingProvider = options.calendarBookingProvider;
+  const schedulingCardTransport = options.schedulingCardTransport;
   const verifyGitHubInstallation = options.verifyGitHubInstallation;
   const githubSyncSource = options.githubSyncSource;
   const githubWebhookSecret = options.githubWebhookSecret;
@@ -1336,6 +1342,55 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
         }
         if (error instanceof UncertainBookingError) {
           return reply.code(502).send({ error: error.message });
+        }
+        throw error;
+      }
+    },
+  );
+
+  app.get("/api/v1/inbox/scheduling", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const query = request.query as { projectId?: string };
+    const items = await listUserSchedulingInbox(db, actor.userId, {
+      projectId: query.projectId,
+    });
+    return { items };
+  });
+
+  app.post(
+    "/api/v1/projects/:projectId/scheduling/requests/:requestId/deliver",
+    async (request, reply) => {
+      if (!db) return reply.code(503).send({ error: "Database not configured" });
+      if (!schedulingCardTransport) {
+        return reply.code(503).send({ error: "Scheduling card transport not configured" });
+      }
+      const actor = await resolveRequestActor(request, db, sessionSecret);
+      if (!actor) return reply.code(401).send({ error: "Authentication required" });
+      const { projectId, requestId } = request.params as {
+        projectId?: string;
+        requestId?: string;
+      };
+      if (!projectId || !requestId) {
+        return reply.code(400).send({ error: "Missing route parameters" });
+      }
+      const body = request.body as {
+        channels?: Array<"web_inbox" | "discord_card" | "email">;
+      } | null;
+      try {
+        await enqueueSchedulingDeliveries(db, actor.userId, projectId, requestId, body?.channels);
+        const result = await deliverPendingSchedulingCards(
+          db,
+          actor.userId,
+          projectId,
+          schedulingCardTransport,
+          { requestId },
+        );
+        return result;
+      } catch (error) {
+        if (error instanceof AccessDeniedError) {
+          return reply.code(403).send({ error: error.message });
         }
         throw error;
       }

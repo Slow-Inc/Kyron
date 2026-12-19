@@ -578,6 +578,42 @@ export const RespondSchedulingCardRequestSchema = z.object({
   now: z.string().datetime().optional(),
 });
 
+export const SchedulingDeliveryChannelSchema = z.enum(["web_inbox", "discord_card", "email"]);
+
+export const SchedulingDeliveryStatusSchema = z.enum(["pending", "delivered", "failed"]);
+
+export const SchedulingDeliveryRecordSchema = z.object({
+  id: z.string().min(1),
+  requestId: z.string().min(1),
+  projectId: z.string().min(1),
+  recipientUserId: z.string().min(1),
+  channel: SchedulingDeliveryChannelSchema,
+  requestVersion: z.number().int().min(1),
+  deliveryKey: z.string().min(1),
+  externalMessageId: z.string().nullable(),
+  status: SchedulingDeliveryStatusSchema,
+  attempts: z.number().int().min(0),
+  lastError: z.string().nullable(),
+  deliveredAt: z.string().nullable(),
+});
+
+export const SchedulingInboxItemSchema = z.object({
+  requestId: z.string().min(1),
+  projectId: z.string().min(1),
+  title: z.string().min(1),
+  organizerId: z.string().min(1),
+  slotStart: z.string().datetime(),
+  slotEnd: z.string().datetime(),
+  status: SchedulingRequestStatusSchema,
+  version: z.number().int().min(1),
+  expiresAt: z.string().datetime(),
+  externalEventId: z.string().nullable(),
+  role: z.enum(["organizer", "participant"]),
+  myResponse: SchedulingResponseSchema.nullable(),
+  needsAction: z.boolean(),
+  deliveries: z.array(SchedulingDeliveryRecordSchema),
+});
+
 export const SeededProjectSchema = z.object({
   id: z.string().min(1),
   slug: z.string().min(1),
@@ -677,6 +713,10 @@ export type SchedulingResponseRecord = z.infer<typeof SchedulingResponseSchema>;
 export type SchedulingRequestRecord = z.infer<typeof SchedulingRequestSchema>;
 export type CreateSchedulingRequest = z.infer<typeof CreateSchedulingRequestSchema>;
 export type RespondSchedulingCardRequest = z.infer<typeof RespondSchedulingCardRequestSchema>;
+export type SchedulingDeliveryChannel = z.infer<typeof SchedulingDeliveryChannelSchema>;
+export type SchedulingDeliveryStatus = z.infer<typeof SchedulingDeliveryStatusSchema>;
+export type SchedulingDeliveryRecord = z.infer<typeof SchedulingDeliveryRecordSchema>;
+export type SchedulingInboxItem = z.infer<typeof SchedulingInboxItemSchema>;
 export type SeededProject = z.infer<typeof SeededProjectSchema>;
 export type SeededWorkspace = z.infer<typeof SeededWorkspaceSchema>;
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;

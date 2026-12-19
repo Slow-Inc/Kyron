@@ -24,6 +24,13 @@ export {
   recordAuditAndOutbox,
 } from "./audit-outbox.ts";
 export {
+  getDocumentRevision,
+  listDocumentRevisions,
+  revokeDocumentRevision,
+  uploadDocumentRevision,
+  validateSafeDocumentUpload,
+} from "./documents.ts";
+export {
   assertApprovedGitHubRepoAccess,
   bindGitHubRepository,
   type GitHubInstallationVerifier,

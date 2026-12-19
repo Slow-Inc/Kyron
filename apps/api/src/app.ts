@@ -15,6 +15,7 @@ import {
   UpdateApiPlanRequestSchema,
   UpdateFeatureRequestSchema,
   UpdateTaskRequestSchema,
+  UploadDocumentRevisionRequestSchema,
   UpsertIntegrationRequestSchema,
 } from "@kyron/contracts";
 import {
@@ -32,11 +33,13 @@ import {
   type GitHubInstallationVerifier,
   type GitHubSyncSource,
   getApiPlanReadiness,
+  getDocumentRevision,
   getProjectApiPlan,
   getProjectProgressProjection,
   linkUserIdentity,
   listAccessibleProjects,
   listApprovedGitHubRepositories,
+  listDocumentRevisions,
   listGitHubActivity,
   listProjectApiPlans,
   listProjectAuditEvents,
@@ -44,6 +47,7 @@ import {
   listProjectTasks,
   reconcileGitHubWebhook,
   recordReadinessEvidence,
+  revokeDocumentRevision,
   revokeGitHubRepository,
   revokeProjectMembership,
   type SqlExecutor,
@@ -52,6 +56,7 @@ import {
   updateApiPlan,
   updateFeature,
   updateTask,
+  uploadDocumentRevision,
   upsertProjectIntegration,
   ValidationError,
   verifyGitHubWebhookSignature,
@@ -881,6 +886,85 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     }
     return result;
   });
+
+  app.post("/api/v1/projects/:projectId/documents/revisions", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+    const parsed = UploadDocumentRevisionRequestSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid document upload payload" });
+    try {
+      const revision = await uploadDocumentRevision(db, actor.userId, projectId, parsed.data);
+      return reply.code(201).send({ revision });
+    } catch (error) {
+      if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.get("/api/v1/projects/:projectId/documents/revisions", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+    const query = request.query as { documentId?: string };
+    try {
+      const revisions = await listDocumentRevisions(db, actor.userId, projectId, query.documentId);
+      return { revisions };
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.get("/api/v1/projects/:projectId/documents/revisions/:revisionId", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId, revisionId } = request.params as {
+      projectId?: string;
+      revisionId?: string;
+    };
+    if (!projectId || !revisionId) {
+      return reply.code(400).send({ error: "Missing route parameters" });
+    }
+    try {
+      const revision = await getDocumentRevision(db, actor.userId, projectId, revisionId);
+      return { revision };
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.post(
+    "/api/v1/projects/:projectId/documents/revisions/:revisionId/revoke",
+    async (request, reply) => {
+      if (!db) return reply.code(503).send({ error: "Database not configured" });
+      const actor = await resolveRequestActor(request, db, sessionSecret);
+      if (!actor) return reply.code(401).send({ error: "Authentication required" });
+      const { projectId, revisionId } = request.params as {
+        projectId?: string;
+        revisionId?: string;
+      };
+      if (!projectId || !revisionId) {
+        return reply.code(400).send({ error: "Missing route parameters" });
+      }
+      try {
+        const revoked = await revokeDocumentRevision(db, actor.userId, projectId, revisionId);
+        if (!revoked) return reply.code(404).send({ error: "Revision not found" });
+        return { revoked: true };
+      } catch (error) {
+        if (error instanceof AccessDeniedError)
+          return reply.code(403).send({ error: error.message });
+        throw error;
+      }
+    },
+  );
 
   return app;
 }

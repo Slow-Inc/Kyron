@@ -455,6 +455,32 @@ export const DocumentSearchResponseSchema = z.object({
   hits: z.array(DocumentPassageHitSchema),
 });
 
+export const ALLOWED_GOOGLE_CALENDAR_SCOPES = [
+  "https://www.googleapis.com/auth/calendar.freebusy",
+  "https://www.googleapis.com/auth/calendar.events",
+] as const;
+
+export const CalendarConnectionStatusSchema = z.enum(["connected", "revoked"]);
+
+export const CalendarConnectionSummarySchema = z.object({
+  id: z.string().min(1),
+  userId: z.string().min(1),
+  provider: z.enum(["google_calendar", "outlook_calendar"]),
+  accountEmail: z.string().email(),
+  scopes: z.array(z.string().min(1)),
+  status: CalendarConnectionStatusSchema,
+  connectedAt: z.string().min(1),
+  revokedAt: z.string().nullable(),
+});
+
+export const ConnectGoogleCalendarRequestSchema = z.object({
+  accountEmail: z.string().email(),
+  scopes: z.array(z.string().trim().min(1)).min(1),
+  accessToken: z.string().min(1),
+  refreshToken: z.string().min(1).optional(),
+  expiresAt: z.string().datetime().optional(),
+});
+
 export const SeededProjectSchema = z.object({
   id: z.string().min(1),
   slug: z.string().min(1),
@@ -540,6 +566,9 @@ export type ConfirmDecisionRequest = z.infer<typeof ConfirmDecisionRequestSchema
 export type SupersedeDecisionRequest = z.infer<typeof SupersedeDecisionRequestSchema>;
 export type DocumentPassageHit = z.infer<typeof DocumentPassageHitSchema>;
 export type DocumentSearchResponse = z.infer<typeof DocumentSearchResponseSchema>;
+export type CalendarConnectionStatus = z.infer<typeof CalendarConnectionStatusSchema>;
+export type CalendarConnectionSummary = z.infer<typeof CalendarConnectionSummarySchema>;
+export type ConnectGoogleCalendarRequest = z.infer<typeof ConnectGoogleCalendarRequestSchema>;
 export type SeededProject = z.infer<typeof SeededProjectSchema>;
 export type SeededWorkspace = z.infer<typeof SeededWorkspaceSchema>;
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;

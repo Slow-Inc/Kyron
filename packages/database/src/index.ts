@@ -24,6 +24,16 @@ export {
   recordAuditAndOutbox,
 } from "./audit-outbox.ts";
 export {
+  assertActiveCalendarCredentials,
+  connectGoogleCalendar,
+  decryptCalendarTokens,
+  encryptCalendarTokens,
+  getCalendarConnectionStatus,
+  revokeCalendarConnection,
+  type StoredCalendarTokens,
+  validateMinimalGoogleCalendarScopes,
+} from "./calendar-connections.ts";
+export {
   confirmDecisionDraft,
   createDecisionDraft,
   type DecisionTimelineResult,

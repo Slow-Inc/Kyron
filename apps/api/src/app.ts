@@ -3,6 +3,7 @@ import type { ApiConfig } from "@kyron/config";
 import {
   BindGitHubRepoRequestSchema,
   ConfirmDecisionRequestSchema,
+  ConnectGoogleCalendarRequestSchema,
   CreateApiPlanRequestSchema,
   CreateDecisionDraftRequestSchema,
   CreateFeatureRequestSchema,
@@ -23,10 +24,12 @@ import {
 } from "@kyron/contracts";
 import {
   AccessDeniedError,
+  assertActiveCalendarCredentials,
   assertApprovedGitHubRepoAccess,
   bindGitHubRepository,
   ConflictError,
   confirmDecisionDraft,
+  connectGoogleCalendar,
   createApiPlan,
   createDecisionDraft,
   createFeature,
@@ -38,6 +41,7 @@ import {
   type GitHubInstallationVerifier,
   type GitHubSyncSource,
   getApiPlanReadiness,
+  getCalendarConnectionStatus,
   getDocumentRevision,
   getProjectApiPlan,
   getProjectProgressProjection,
@@ -53,6 +57,7 @@ import {
   listProjectTasks,
   reconcileGitHubWebhook,
   recordReadinessEvidence,
+  revokeCalendarConnection,
   revokeDocumentRevision,
   revokeGitHubRepository,
   revokeProjectMembership,
@@ -81,6 +86,7 @@ export interface BuildAppOptions {
   verifyGitHubInstallation?: GitHubInstallationVerifier;
   githubSyncSource?: GitHubSyncSource;
   githubWebhookSecret?: string;
+  calendarEncryptionSecret?: string;
   assistantTransport?: OpenCodeSessionTransport;
   assistantQuota?: UsageQuotaTracker;
 }
@@ -89,6 +95,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
   const app = Fastify({ logger: false });
   const db = options.db;
   const sessionSecret = options.sessionSecret ?? randomBytes(32).toString("hex");
+  const calendarEncryptionSecret = options.calendarEncryptionSecret ?? sessionSecret;
   const verifyGitHubInstallation = options.verifyGitHubInstallation;
   const githubSyncSource = options.githubSyncSource;
   const githubWebhookSecret = options.githubWebhookSecret;
@@ -1117,6 +1124,68 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       }
     },
   );
+
+  app.post("/api/v1/calendar/google/connect", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const parsed = ConnectGoogleCalendarRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid Google Calendar connection payload" });
+    }
+    try {
+      const connection = await connectGoogleCalendar(
+        db,
+        actor.userId,
+        parsed.data,
+        calendarEncryptionSecret,
+      );
+      return reply.code(201).send({ connection });
+    } catch (error) {
+      if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.get("/api/v1/calendar/google/status", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const connection = await getCalendarConnectionStatus(db, actor.userId, "google_calendar");
+    return { connection };
+  });
+
+  app.get("/api/v1/calendar/google/read-check", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    try {
+      const active = await assertActiveCalendarCredentials(
+        db,
+        actor.userId,
+        calendarEncryptionSecret,
+        "google_calendar",
+      );
+      return {
+        canReadFreeBusy: true,
+        accountEmail: active.connection.accountEmail,
+        scopes: active.connection.scopes,
+      };
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.post("/api/v1/calendar/google/revoke", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const revoked = await revokeCalendarConnection(db, actor.userId, "google_calendar");
+    if (!revoked) return reply.code(404).send({ error: "No active Google Calendar connection" });
+    return { revoked: true };
+  });
 
   return app;
 }

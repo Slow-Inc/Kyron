@@ -74,6 +74,19 @@
         "@types/pg": "^8.15.0",
       },
     },
+    "packages/mcp-tools": {
+      "name": "@kyron/mcp-tools",
+      "version": "0.0.0",
+      "dependencies": {
+        "@kyron/contracts": "workspace:*",
+        "@kyron/database": "workspace:*",
+        "@kyron/opencode-client": "workspace:*",
+        "zod": "4.3.6",
+      },
+      "devDependencies": {
+        "@electric-sql/pglite": "^0.3.3",
+      },
+    },
     "packages/opencode-client": {
       "name": "@kyron/opencode-client",
       "version": "0.0.0",
@@ -269,6 +282,8 @@
     "@kyron/contracts": ["@kyron/contracts@workspace:packages/contracts"],
 
     "@kyron/database": ["@kyron/database@workspace:packages/database"],
+
+    "@kyron/mcp-tools": ["@kyron/mcp-tools@workspace:packages/mcp-tools"],
 
     "@kyron/opencode-client": ["@kyron/opencode-client@workspace:packages/opencode-client"],
 

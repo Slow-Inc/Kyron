@@ -123,6 +123,11 @@ export {
 } from "./scheduling-inbox.ts";
 export * from "./schema.ts";
 export {
+  assignOrUpdateTeamMember,
+  listTeamAndIntegrationHealth,
+  revokeTeamMember,
+} from "./team-admin.ts";
+export {
   createFeature,
   createTask,
   deleteFeature,

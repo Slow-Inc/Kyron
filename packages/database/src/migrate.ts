@@ -22,6 +22,7 @@ const MIGRATIONS = [
   "0013_scheduling_requests",
   "0014_scheduling_deliveries",
   "0015_task_weights",
+  "0016_team_admin_rls",
 ] as const;
 
 function migrationPath(name: string, direction: "up" | "down"): string {

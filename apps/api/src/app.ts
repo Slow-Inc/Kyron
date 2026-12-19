@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { ApiConfig } from "@kyron/config";
 import {
+  AssignTeamMemberRequestSchema,
   BindGitHubRepoRequestSchema,
   ConfirmDecisionRequestSchema,
   ConnectGoogleCalendarRequestSchema,
@@ -29,6 +30,7 @@ import {
   AccessDeniedError,
   assertActiveCalendarCredentials,
   assertApprovedGitHubRepoAccess,
+  assignOrUpdateTeamMember,
   bindGitHubRepository,
   bookApprovedSchedulingRequest,
   type CalendarBookingProvider,
@@ -68,6 +70,7 @@ import {
   listProjectFeatures,
   listProjectTasks,
   listSchedulingRequests,
+  listTeamAndIntegrationHealth,
   listUserSchedulingInbox,
   reconcileGitHubWebhook,
   recordReadinessEvidence,
@@ -76,6 +79,7 @@ import {
   revokeDocumentRevision,
   revokeGitHubRepository,
   revokeProjectMembership,
+  revokeTeamMember,
   type SqlExecutor,
   searchDocumentPassages,
   supersedeDecision,
@@ -1413,6 +1417,68 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       throw error;
     }
   });
+
+  app.get("/api/v1/projects/:projectId/team/admin", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+    try {
+      const overview = await listTeamAndIntegrationHealth(db, actor.userId, projectId);
+      return overview;
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.post("/api/v1/projects/:projectId/team/members", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+    const parsed = AssignTeamMemberRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid team member assignment payload" });
+    }
+    try {
+      const member = await assignOrUpdateTeamMember(db, actor.userId, projectId, parsed.data);
+      return reply.code(201).send({ member });
+    } catch (error) {
+      if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.post(
+    "/api/v1/projects/:projectId/team/members/:targetUserId/revoke",
+    async (request, reply) => {
+      if (!db) return reply.code(503).send({ error: "Database not configured" });
+      const actor = await resolveRequestActor(request, db, sessionSecret);
+      if (!actor) return reply.code(401).send({ error: "Authentication required" });
+      const { projectId, targetUserId } = request.params as {
+        projectId?: string;
+        targetUserId?: string;
+      };
+      if (!projectId || !targetUserId) {
+        return reply.code(400).send({ error: "Missing route parameters" });
+      }
+      try {
+        const revoked = await revokeTeamMember(db, actor.userId, projectId, targetUserId);
+        if (!revoked) return reply.code(404).send({ error: "Active membership not found" });
+        return { revoked: true };
+      } catch (error) {
+        if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+        if (error instanceof AccessDeniedError) {
+          return reply.code(403).send({ error: error.message });
+        }
+        throw error;
+      }
+    },
+  );
 
   return app;
 }

@@ -643,6 +643,41 @@ export const MyWorkProjectionSchema = z.object({
   ownedApiPlans: z.array(ApiEndpointPlanSchema),
 });
 
+export const TeamMemberSummarySchema = z.object({
+  userId: z.string().min(1),
+  email: z.string().email(),
+  displayName: z.string().min(1),
+  role: ProjectRoleSchema,
+  status: z.enum(["active", "revoked"]),
+  revokedAt: z.string().nullable(),
+});
+
+export const AssignTeamMemberRequestSchema = z.object({
+  userId: z.string().trim().min(1),
+  role: ProjectRoleSchema,
+});
+
+export const IntegrationHealthStatusSchema = z.enum([
+  "healthy",
+  "degraded",
+  "disconnected",
+  "revoked",
+]);
+
+export const IntegrationHealthItemSchema = z.object({
+  provider: ProviderIdSchema,
+  status: IntegrationHealthStatusSchema,
+  detail: z.string().min(1),
+  lastObservedAt: z.string().nullable(),
+  capabilities: z.array(IntegrationCapabilitySchema),
+});
+
+export const TeamAdminOverviewSchema = z.object({
+  projectId: z.string().min(1),
+  members: z.array(TeamMemberSummarySchema),
+  integrationHealth: z.array(IntegrationHealthItemSchema),
+});
+
 export const SeededProjectSchema = z.object({
   id: z.string().min(1),
   slug: z.string().min(1),
@@ -748,6 +783,11 @@ export type SchedulingDeliveryRecord = z.infer<typeof SchedulingDeliveryRecordSc
 export type SchedulingInboxItem = z.infer<typeof SchedulingInboxItemSchema>;
 export type MyWorkTaskItem = z.infer<typeof MyWorkTaskItemSchema>;
 export type MyWorkProjection = z.infer<typeof MyWorkProjectionSchema>;
+export type TeamMemberSummary = z.infer<typeof TeamMemberSummarySchema>;
+export type AssignTeamMemberRequest = z.infer<typeof AssignTeamMemberRequestSchema>;
+export type IntegrationHealthStatus = z.infer<typeof IntegrationHealthStatusSchema>;
+export type IntegrationHealthItem = z.infer<typeof IntegrationHealthItemSchema>;
+export type TeamAdminOverview = z.infer<typeof TeamAdminOverviewSchema>;
 export type SeededProject = z.infer<typeof SeededProjectSchema>;
 export type SeededWorkspace = z.infer<typeof SeededWorkspaceSchema>;
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;

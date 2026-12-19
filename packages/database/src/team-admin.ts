@@ -1,0 +1,260 @@
+import { randomUUID } from "node:crypto";
+import {
+  type AssignTeamMemberRequest,
+  type IntegrationHealthItem,
+  IntegrationHealthItemSchema,
+  type IntegrationHealthStatus,
+  type ProviderId,
+  type TeamAdminOverview,
+  TeamAdminOverviewSchema,
+  type TeamMemberSummary,
+  TeamMemberSummarySchema,
+} from "@kyron/contracts";
+import { AccessDeniedError, ValidationError } from "./access.ts";
+import { type SqlExecutor, withUserContext } from "./migrate.ts";
+
+interface MemberRow {
+  user_id: string;
+  email: string;
+  display_name: string;
+  role: string;
+  revoked_at: Date | string | null;
+}
+
+function toIsoOrNull(value: Date | string | null): string | null {
+  if (value === null) return null;
+  return value instanceof Date ? value.toISOString() : String(value);
+}
+
+function mapMember(row: MemberRow): TeamMemberSummary {
+  return TeamMemberSummarySchema.parse({
+    userId: row.user_id,
+    email: row.email,
+    displayName: row.display_name,
+    role: row.role,
+    status: row.revoked_at === null ? "active" : "revoked",
+    revokedAt: toIsoOrNull(row.revoked_at),
+  });
+}
+
+async function assertProjectManager(
+  tx: SqlExecutor,
+  projectId: string,
+  actorUserId: string,
+): Promise<{ workspaceId: string }> {
+  const projRes = await tx.query<{ workspace_id: string }>(
+    `SELECT workspace_id FROM projects WHERE id = $1`,
+    [projectId],
+  );
+  const project = projRes.rows[0];
+  if (!project) {
+    throw new AccessDeniedError("Project not found or not accessible");
+  }
+
+  const roleRes = await tx.query<{ role: string }>(
+    `SELECT role
+     FROM project_memberships
+     WHERE project_id = $1 AND user_id = $2 AND revoked_at IS NULL`,
+    [projectId, actorUserId],
+  );
+  const role = roleRes.rows[0]?.role;
+  if (role !== "owner" && role !== "maintainer") {
+    throw new AccessDeniedError("Only project owners or maintainers can administer the team");
+  }
+
+  return { workspaceId: project.workspace_id };
+}
+
+export async function listTeamAndIntegrationHealth(
+  db: SqlExecutor,
+  actorUserId: string,
+  projectId: string,
+): Promise<TeamAdminOverview> {
+  return withUserContext(db, actorUserId, async (tx) => {
+    await assertProjectManager(tx, projectId, actorUserId);
+
+    const [membersRes, integrationsRes, bindingsRes, cursorsRes] = await Promise.all([
+      tx.query<MemberRow>(
+        `SELECT pm.user_id, u.email, u.display_name, pm.role, pm.revoked_at
+         FROM project_memberships pm
+         JOIN users u ON u.id = pm.user_id
+         WHERE pm.project_id = $1
+         ORDER BY pm.revoked_at NULLS FIRST, pm.role ASC, u.email ASC`,
+        [projectId],
+      ),
+      tx.query<{
+        provider: ProviderId;
+        capabilities: string[];
+        status: string;
+        updated_at: Date | string;
+      }>(
+        `SELECT provider, capabilities, status, updated_at
+         FROM integrations
+         WHERE project_id = $1
+         ORDER BY provider ASC`,
+        [projectId],
+      ),
+      tx.query<{ status: string; full_name: string }>(
+        `SELECT status, full_name FROM github_repo_bindings WHERE project_id = $1`,
+        [projectId],
+      ),
+      tx.query<{ status: string; last_synced_at: Date | string | null }>(
+        `SELECT status, last_synced_at FROM github_sync_cursors WHERE project_id = $1`,
+        [projectId],
+      ),
+    ]);
+
+    const integrationHealth: IntegrationHealthItem[] = integrationsRes.rows.map((row) => {
+      let healthStatus: IntegrationHealthStatus =
+        row.status === "connected"
+          ? "healthy"
+          : row.status === "error"
+            ? "degraded"
+            : "disconnected";
+      let detail =
+        row.status === "connected"
+          ? "Connected and active"
+          : row.status === "error"
+            ? "Integration reported an error"
+            : "Disconnected";
+      let lastObservedAt = toIsoOrNull(row.updated_at);
+
+      if (row.provider === "github" && row.status === "connected") {
+        const activeBindings = bindingsRes.rows.filter((b) => b.status === "active");
+        const revokedBindings = bindingsRes.rows.filter((b) => b.status === "revoked");
+        const hasStaleOrError = cursorsRes.rows.some(
+          (c) => c.status === "stale" || c.status === "error",
+        );
+        const latestSync = cursorsRes.rows
+          .map((c) => toIsoOrNull(c.last_synced_at))
+          .filter((v): v is string => v !== null)
+          .sort()
+          .pop();
+        if (latestSync) lastObservedAt = latestSync;
+
+        if (activeBindings.length === 0 && revokedBindings.length > 0) {
+          healthStatus = "revoked";
+          detail = "All GitHub repository bindings have been revoked";
+        } else if (hasStaleOrError) {
+          healthStatus = "degraded";
+          detail = "GitHub sync cursor is stale or errored";
+        } else if (activeBindings.length > 0) {
+          healthStatus = "healthy";
+          detail = `${activeBindings.length} active read-only repository binding(s)`;
+        }
+      }
+
+      return IntegrationHealthItemSchema.parse({
+        provider: row.provider,
+        status: healthStatus,
+        detail,
+        lastObservedAt,
+        capabilities: row.capabilities,
+      });
+    });
+
+    return TeamAdminOverviewSchema.parse({
+      projectId,
+      members: membersRes.rows.map(mapMember),
+      integrationHealth,
+    });
+  });
+}
+
+export async function assignOrUpdateTeamMember(
+  db: SqlExecutor,
+  actorUserId: string,
+  projectId: string,
+  input: AssignTeamMemberRequest,
+): Promise<TeamMemberSummary> {
+  try {
+    return await withUserContext(db, actorUserId, async (tx) => {
+      const { workspaceId } = await assertProjectManager(tx, projectId, actorUserId);
+
+      const userRes = await tx.query<{ id: string; email: string; display_name: string }>(
+        `SELECT id, email, display_name FROM users WHERE id = $1`,
+        [input.userId],
+      );
+      const targetUser = userRes.rows[0];
+      if (!targetUser) {
+        throw new ValidationError(`User not found: ${input.userId}`);
+      }
+
+      const id = `mem-${randomUUID()}`;
+      const upserted = await tx.query<{ role: string; revoked_at: Date | string | null }>(
+        `INSERT INTO project_memberships (id, workspace_id, project_id, user_id, role, revoked_at)
+         VALUES ($1, $2, $3, $4, $5, NULL)
+         ON CONFLICT (project_id, user_id) DO UPDATE
+           SET role = EXCLUDED.role,
+               revoked_at = NULL
+         RETURNING role, revoked_at`,
+        [id, workspaceId, projectId, input.userId, input.role],
+      );
+      const row = upserted.rows[0];
+      if (!row) throw new AccessDeniedError("Unable to assign project member");
+
+      return mapMember({
+        user_id: targetUser.id,
+        email: targetUser.email,
+        display_name: targetUser.display_name,
+        role: row.role,
+        revoked_at: row.revoked_at,
+      });
+    });
+  } catch (error: unknown) {
+    if (error instanceof AccessDeniedError || error instanceof ValidationError) throw error;
+    const message = error instanceof Error ? error.message : "";
+    if (/row-level security/i.test(message)) {
+      throw new AccessDeniedError("Only project owners or maintainers can assign team members");
+    }
+    throw error;
+  }
+}
+
+export async function revokeTeamMember(
+  db: SqlExecutor,
+  actorUserId: string,
+  projectId: string,
+  targetUserId: string,
+): Promise<boolean> {
+  try {
+    return await withUserContext(db, actorUserId, async (tx) => {
+      await assertProjectManager(tx, projectId, actorUserId);
+
+      const targetRes = await tx.query<{ role: string }>(
+        `SELECT role FROM project_memberships
+         WHERE project_id = $1 AND user_id = $2 AND revoked_at IS NULL`,
+        [projectId, targetUserId],
+      );
+      const target = targetRes.rows[0];
+      if (!target) return false;
+
+      if (target.role === "owner") {
+        const ownersRes = await tx.query<{ user_id: string }>(
+          `SELECT user_id FROM project_memberships
+           WHERE project_id = $1 AND role = 'owner' AND revoked_at IS NULL`,
+          [projectId],
+        );
+        if (ownersRes.rows.length <= 1) {
+          throw new ValidationError("Cannot revoke the last remaining project owner");
+        }
+      }
+
+      const revoked = await tx.query<{ id: string }>(
+        `UPDATE project_memberships
+         SET revoked_at = now()
+         WHERE project_id = $1 AND user_id = $2 AND revoked_at IS NULL
+         RETURNING id`,
+        [projectId, targetUserId],
+      );
+      return revoked.rows.length > 0;
+    });
+  } catch (error: unknown) {
+    if (error instanceof AccessDeniedError || error instanceof ValidationError) throw error;
+    const message = error instanceof Error ? error.message : "";
+    if (/row-level security/i.test(message)) {
+      throw new AccessDeniedError("Only project owners or maintainers can revoke team members");
+    }
+    throw error;
+  }
+}

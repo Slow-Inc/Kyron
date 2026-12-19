@@ -31,6 +31,14 @@ export {
   revokeGitHubRepository,
 } from "./github-bindings.ts";
 export {
+  type GitHubActivitySourceRecord,
+  type GitHubSyncSource,
+  type ListGitHubActivityResult,
+  listGitHubActivity,
+  type SyncRepositoryResult,
+  syncGitHubRepository,
+} from "./github-sync.ts";
+export {
   applyMigrations,
   rollbackMigrations,
   type SqlExecutor,

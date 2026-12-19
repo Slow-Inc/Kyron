@@ -5,6 +5,7 @@ import {
   CreateApiPlanRequestSchema,
   CreateFeatureRequestSchema,
   CreateTaskRequestSchema,
+  GitHubActivityKindSchema,
   HealthResponseSchema,
   LinkIdentityRequestSchema,
   PROVIDER_CATALOG,
@@ -27,10 +28,12 @@ import {
   deleteTask,
   findUserByEmail,
   type GitHubInstallationVerifier,
+  type GitHubSyncSource,
   getProjectApiPlan,
   linkUserIdentity,
   listAccessibleProjects,
   listApprovedGitHubRepositories,
+  listGitHubActivity,
   listProjectApiPlans,
   listProjectAuditEvents,
   listProjectFeatures,
@@ -38,6 +41,7 @@ import {
   revokeGitHubRepository,
   revokeProjectMembership,
   type SqlExecutor,
+  syncGitHubRepository,
   unlinkUserIdentity,
   updateApiPlan,
   updateFeature,
@@ -53,6 +57,7 @@ export interface BuildAppOptions {
   db?: SqlExecutor;
   sessionSecret?: string;
   verifyGitHubInstallation?: GitHubInstallationVerifier;
+  githubSyncSource?: GitHubSyncSource;
 }
 
 export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): FastifyInstance {
@@ -60,6 +65,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
   const db = options.db;
   const sessionSecret = options.sessionSecret ?? randomBytes(32).toString("hex");
   const verifyGitHubInstallation = options.verifyGitHubInstallation;
+  const githubSyncSource = options.githubSyncSource;
 
   app.addHook("onSend", async (_request, reply, payload) => {
     reply.header("access-control-allow-origin", config.WEB_ORIGIN);
@@ -550,6 +556,73 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       }
     },
   );
+
+  app.post(
+    "/api/v1/projects/:projectId/github/repositories/:repositoryId/sync",
+    async (request, reply) => {
+      if (!db) return reply.code(503).send({ error: "Database not configured" });
+      if (!githubSyncSource) {
+        return reply.code(503).send({ error: "GitHub sync source not configured" });
+      }
+      const actor = await resolveRequestActor(request, db, sessionSecret);
+      if (!actor) return reply.code(401).send({ error: "Authentication required" });
+      const { projectId, repositoryId } = request.params as {
+        projectId?: string;
+        repositoryId?: string;
+      };
+      if (!projectId || !repositoryId) {
+        return reply.code(400).send({ error: "Missing route parameters" });
+      }
+      try {
+        const result = await syncGitHubRepository(
+          db,
+          actor.userId,
+          projectId,
+          repositoryId,
+          githubSyncSource,
+        );
+        return result;
+      } catch (error) {
+        if (error instanceof AccessDeniedError)
+          return reply.code(403).send({ error: error.message });
+        throw error;
+      }
+    },
+  );
+
+  app.get("/api/v1/projects/:projectId/github/activity", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+
+    const query = request.query as {
+      repositoryId?: string;
+      kind?: string;
+      page?: string;
+      pageSize?: string;
+    };
+    let kind: "pr" | "issue" | "commit" | undefined;
+    if (query.kind) {
+      const parsedKind = GitHubActivityKindSchema.safeParse(query.kind);
+      if (!parsedKind.success) return reply.code(400).send({ error: "Invalid activity kind" });
+      kind = parsedKind.data;
+    }
+
+    try {
+      const result = await listGitHubActivity(db, actor.userId, projectId, {
+        repositoryId: query.repositoryId,
+        kind,
+        page: query.page ? Number.parseInt(query.page, 10) : undefined,
+        pageSize: query.pageSize ? Number.parseInt(query.pageSize, 10) : undefined,
+      });
+      return result;
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
 
   return app;
 }

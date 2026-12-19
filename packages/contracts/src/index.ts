@@ -249,6 +249,33 @@ export const BindGitHubRepoRequestSchema = z.object({
     .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, "must be owner/repo"),
 });
 
+export const GitHubActivityKindSchema = z.enum(["pr", "issue", "commit"]);
+export const GitHubSyncStatusSchema = z.enum(["idle", "syncing", "fresh", "stale"]);
+
+export const GitHubActivityItemSchema = z.object({
+  id: z.string().min(1),
+  projectId: z.string().min(1),
+  repositoryId: z.string().min(1),
+  kind: GitHubActivityKindSchema,
+  externalId: z.string().min(1),
+  number: z.number().int().nullable(),
+  title: z.string().min(1),
+  state: z.string().min(1),
+  author: z.string().min(1),
+  url: z.string().url(),
+  sourceUpdatedAt: z.string().min(1),
+  syncedAt: z.string().min(1),
+});
+
+export const GitHubSyncCursorSchema = z.object({
+  repositoryId: z.string().min(1),
+  kind: GitHubActivityKindSchema,
+  nextPage: z.number().int().min(1),
+  status: GitHubSyncStatusSchema,
+  lastSyncedAt: z.string().nullable(),
+  lastError: z.string().nullable(),
+});
+
 export const SeededProjectSchema = z.object({
   id: z.string().min(1),
   slug: z.string().min(1),
@@ -311,6 +338,10 @@ export type OutboxEvent = z.infer<typeof OutboxEventSchema>;
 export type GitHubRepoBindingStatus = z.infer<typeof GitHubRepoBindingStatusSchema>;
 export type GitHubRepoBinding = z.infer<typeof GitHubRepoBindingSchema>;
 export type BindGitHubRepoRequest = z.infer<typeof BindGitHubRepoRequestSchema>;
+export type GitHubActivityKind = z.infer<typeof GitHubActivityKindSchema>;
+export type GitHubSyncStatus = z.infer<typeof GitHubSyncStatusSchema>;
+export type GitHubActivityItem = z.infer<typeof GitHubActivityItemSchema>;
+export type GitHubSyncCursor = z.infer<typeof GitHubSyncCursorSchema>;
 export type SeededProject = z.infer<typeof SeededProjectSchema>;
 export type SeededWorkspace = z.infer<typeof SeededWorkspaceSchema>;
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;

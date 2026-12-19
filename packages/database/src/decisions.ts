@@ -363,3 +363,70 @@ export async function listProjectDecisions(
     return result.rows.map(mapDecision);
   });
 }
+
+export interface DecisionTimelineResult {
+  projectId: string;
+  asOf: string | null;
+  applicable: DecisionRecord[];
+  history: DecisionRecord[];
+}
+
+export async function getConfirmedDecisionsAsOf(
+  db: SqlExecutor,
+  userId: string,
+  projectId: string,
+  options?: { decisionKey?: string; asOf?: string },
+): Promise<DecisionTimelineResult> {
+  const confirmedOrSuperseded = await listProjectDecisions(db, userId, projectId, {
+    decisionKey: options?.decisionKey,
+    includeDrafts: false,
+  });
+
+  const asOfIso = options?.asOf?.trim() || null;
+  const asOfMs = asOfIso ? Date.parse(asOfIso) : null;
+  if (asOfIso && (asOfMs === null || Number.isNaN(asOfMs))) {
+    throw new ValidationError("Invalid asOf timestamp");
+  }
+
+  const eligible =
+    asOfMs === null
+      ? confirmedOrSuperseded
+      : confirmedOrSuperseded.filter((record) => {
+          const eff = record.effectiveAt ? Date.parse(record.effectiveAt) : Number.NaN;
+          return !Number.isNaN(eff) && eff <= asOfMs;
+        });
+
+  const byKey = new Map<string, DecisionRecord[]>();
+  for (const record of eligible) {
+    const bucket = byKey.get(record.decisionKey) ?? [];
+    bucket.push(record);
+    byKey.set(record.decisionKey, bucket);
+  }
+
+  const applicable: DecisionRecord[] = [];
+  for (const revisions of byKey.values()) {
+    revisions.sort((a, b) => a.revisionNumber - b.revisionNumber);
+    if (asOfMs === null) {
+      const active =
+        [...revisions].reverse().find((r) => r.status === "confirmed") ??
+        revisions[revisions.length - 1];
+      if (active) applicable.push(active);
+      continue;
+    }
+
+    const activeAtTime = [...revisions].reverse().find((r) => {
+      if (!r.supersededAt) return true;
+      const supMs = Date.parse(r.supersededAt);
+      return Number.isNaN(supMs) || supMs > asOfMs;
+    });
+    const chosen = activeAtTime ?? revisions[revisions.length - 1];
+    if (chosen) applicable.push(chosen);
+  }
+
+  return {
+    projectId,
+    asOf: asOfIso,
+    applicable,
+    history: eligible,
+  };
+}

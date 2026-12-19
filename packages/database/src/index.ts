@@ -26,6 +26,8 @@ export {
 export {
   confirmDecisionDraft,
   createDecisionDraft,
+  type DecisionTimelineResult,
+  getConfirmedDecisionsAsOf,
   listProjectDecisions,
   supersedeDecision,
 } from "./decisions.ts";

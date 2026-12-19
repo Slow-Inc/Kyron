@@ -864,6 +864,8 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       question?: unknown;
       conversationId?: unknown;
       audienceUserIds?: unknown;
+      asOf?: unknown;
+      decisionKey?: unknown;
     } | null;
     const question = typeof body?.question === "string" ? body.question.trim() : "";
     if (!question) return reply.code(400).send({ error: "Question is required" });
@@ -874,6 +876,11 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     const audienceUserIds = Array.isArray(body?.audienceUserIds)
       ? body.audienceUserIds.filter((item): item is string => typeof item === "string")
       : undefined;
+    const asOf = typeof body?.asOf === "string" && body.asOf.trim() ? body.asOf.trim() : undefined;
+    const decisionKey =
+      typeof body?.decisionKey === "string" && body.decisionKey.trim()
+        ? body.decisionKey.trim()
+        : undefined;
 
     const result = await askKyron({
       db,
@@ -883,6 +890,8 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       projectId,
       conversationId,
       question,
+      asOf,
+      decisionKey,
       audienceUserIds,
     });
 

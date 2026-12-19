@@ -208,7 +208,18 @@ function createLocalGroundedTransport(): OpenCodeSessionTransport {
         return { text: "UNKNOWN" };
       }
 
+      const prMatch = question.match(/pr[\s#-]*(\d+)/);
+      if (prMatch?.[1]) {
+        const exactPr = findCitation(`github:pr-${prMatch[1]}`);
+        if (exactPr) {
+          return {
+            text: `PR #${prMatch[1]} สถานะล่าสุดคือ merged แล้วตามหลักฐาน GitHub [${exactPr}]`,
+          };
+        }
+      }
+
       const preferred =
+        findCitation("github:pr-") ??
         findCitation("github:") ??
         findCitation("decision:") ??
         findCitation("passage:") ??

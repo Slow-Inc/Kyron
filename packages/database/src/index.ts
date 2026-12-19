@@ -51,6 +51,12 @@ export {
   withUserContext,
 } from "./migrate.ts";
 export {
+  calculateFeatureProgress,
+  getProjectProgressProjection,
+  type ProgressFeatureInput,
+  type ProgressTaskInput,
+} from "./progress.ts";
+export {
   type ApiPlanReadinessReport,
   computeEnvironmentReadiness,
   type EnvironmentReadinessReport,

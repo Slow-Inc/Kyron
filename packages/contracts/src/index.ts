@@ -313,6 +313,40 @@ export const RecordReadinessEvidenceRequestSchema = z.object({
   observedAt: z.string().datetime().optional(),
 });
 
+export const ProgressScopeSchema = z.enum(["all_tasks", "top_level_only"]);
+export const ProgressUncertaintySchema = z.enum(["zero_denominator", "stale_sync", "no_sync_yet"]);
+
+export const FeatureProgressProjectionSchema = z.object({
+  featureId: z.string().min(1),
+  title: z.string().min(1),
+  status: FeatureStatusSchema,
+  ownerId: z.string().min(1).nullable(),
+  completedTasks: z.number().int().min(0),
+  totalTasks: z.number().int().min(0),
+  progressPercent: z.number().int().min(0).max(100).nullable(),
+  uncertainties: z.array(ProgressUncertaintySchema),
+  inputs: z.object({
+    taskIds: z.array(z.string()),
+    completedTaskIds: z.array(z.string()),
+    excludedSubtaskCount: z.number().int().min(0),
+  }),
+});
+
+export const ProjectProgressProjectionSchema = z.object({
+  projectId: z.string().min(1),
+  scope: ProgressScopeSchema,
+  completedTasks: z.number().int().min(0),
+  totalTasks: z.number().int().min(0),
+  progressPercent: z.number().int().min(0).max(100).nullable(),
+  uncertainties: z.array(ProgressUncertaintySchema),
+  freshness: z.object({
+    status: GitHubSyncStatusSchema,
+    isStale: z.boolean(),
+    lastSyncedAt: z.string().nullable(),
+  }),
+  features: z.array(FeatureProgressProjectionSchema),
+});
+
 export const SeededProjectSchema = z.object({
   id: z.string().min(1),
   slug: z.string().min(1),
@@ -383,6 +417,10 @@ export type ReadinessStage = z.infer<typeof ReadinessStageSchema>;
 export type ReadinessSourceType = z.infer<typeof ReadinessSourceTypeSchema>;
 export type ReadinessEvidence = z.infer<typeof ReadinessEvidenceSchema>;
 export type RecordReadinessEvidenceRequest = z.infer<typeof RecordReadinessEvidenceRequestSchema>;
+export type ProgressScope = z.infer<typeof ProgressScopeSchema>;
+export type ProgressUncertainty = z.infer<typeof ProgressUncertaintySchema>;
+export type FeatureProgressProjection = z.infer<typeof FeatureProgressProjectionSchema>;
+export type ProjectProgressProjection = z.infer<typeof ProjectProgressProjectionSchema>;
 export type SeededProject = z.infer<typeof SeededProjectSchema>;
 export type SeededWorkspace = z.infer<typeof SeededWorkspaceSchema>;
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;

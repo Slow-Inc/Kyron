@@ -9,6 +9,7 @@ import {
   HealthResponseSchema,
   LinkIdentityRequestSchema,
   PROVIDER_CATALOG,
+  ProgressScopeSchema,
   ProviderIdSchema,
   RecordReadinessEvidenceRequestSchema,
   UpdateApiPlanRequestSchema,
@@ -32,6 +33,7 @@ import {
   type GitHubSyncSource,
   getApiPlanReadiness,
   getProjectApiPlan,
+  getProjectProgressProjection,
   linkUserIdentity,
   listAccessibleProjects,
   listApprovedGitHubRepositories,
@@ -799,6 +801,30 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     try {
       const report = await getApiPlanReadiness(db, actor.userId, projectId, planId);
       return report;
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.get("/api/v1/projects/:projectId/progress", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+
+    const query = request.query as { scope?: string };
+    let scope: "all_tasks" | "top_level_only" = "all_tasks";
+    if (query.scope) {
+      const parsedScope = ProgressScopeSchema.safeParse(query.scope);
+      if (!parsedScope.success) return reply.code(400).send({ error: "Invalid progress scope" });
+      scope = parsedScope.data;
+    }
+
+    try {
+      const projection = await getProjectProgressProjection(db, actor.userId, projectId, { scope });
+      return projection;
     } catch (error) {
       if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
       throw error;

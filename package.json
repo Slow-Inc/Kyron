@@ -10,7 +10,7 @@
   "scripts": {
     "docs:lint": "markdownlint-cli2",
     "lint": "biome check apps packages",
-    "typecheck": "tsc -p packages/config/tsconfig.json --noEmit && tsc -p packages/contracts/tsconfig.json --noEmit && tsc -p apps/api/tsconfig.json --noEmit && tsc -p apps/web/tsconfig.json --noEmit",
+    "typecheck": "tsc -p packages/config/tsconfig.json --noEmit && tsc -p packages/contracts/tsconfig.json --noEmit && tsc -p packages/database/tsconfig.json --noEmit && tsc -p apps/api/tsconfig.json --noEmit && tsc -p apps/web/tsconfig.json --noEmit",
     "test": "vitest run",
     "build": "bun --filter @kyron/api build && bun --filter @kyron/web build",
     "dev:api": "bun --filter @kyron/api dev",

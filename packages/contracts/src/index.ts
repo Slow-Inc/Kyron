@@ -2,6 +2,27 @@ import { z } from "zod";
 
 export const ReadinessStateSchema = z.enum(["ready", "pending_checks", "blocked", "unknown"]);
 
+export const ProviderIdSchema = z.enum([
+  "discord",
+  "teams",
+  "slack",
+  "github",
+  "gitlab",
+  "google_calendar",
+  "outlook",
+]);
+
+export const IntegrationCapabilitySchema = z.enum([
+  "chat_qa",
+  "repo_sync",
+  "calendar_scheduling",
+  "meeting_capture",
+]);
+
+export const IntegrationStatusSchema = z.enum(["connected", "disconnected", "revoked", "error"]);
+
+export const ProjectRoleSchema = z.enum(["owner", "maintainer", "member", "viewer"]);
+
 export const SeededProjectSchema = z.object({
   id: z.string().min(1),
   slug: z.string().min(1),
@@ -33,6 +54,10 @@ export const HealthResponseSchema = z.object({
 });
 
 export type ReadinessState = z.infer<typeof ReadinessStateSchema>;
+export type ProviderId = z.infer<typeof ProviderIdSchema>;
+export type IntegrationCapability = z.infer<typeof IntegrationCapabilitySchema>;
+export type IntegrationStatus = z.infer<typeof IntegrationStatusSchema>;
+export type ProjectRole = z.infer<typeof ProjectRoleSchema>;
 export type SeededProject = z.infer<typeof SeededProjectSchema>;
 export type SeededWorkspace = z.infer<typeof SeededWorkspaceSchema>;
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;

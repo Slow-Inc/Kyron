@@ -16,7 +16,7 @@ bun install --frozen-lockfile --ignore-scripts
 bun run test:opencode
 ```
 
-`bun run verify` ตรวจ Markdown แล้วรันชุดทดสอบเดียวกัน เมื่อเปลี่ยนรุ่นให้ปรับทั้งสองแพ็กเกจ
+`bun run verify` ตรวจ Markdown (`docs:lint`) แล้วรันชุดทดสอบ Phase 0 ทั้ง 6 ชุดใน `spikes/` (`test:opencode`, `test:discord`, `test:voice`, `test:github`, `test:calendar`, `test:providers`) เมื่อเปลี่ยนรุ่นให้ปรับทั้งสองแพ็กเกจ
 และค่าที่ตรวจใน [runtime.test.mjs](../spikes/opencode/runtime.test.mjs) แล้วทดสอบซ้ำ
 
 [Fixture](../spikes/opencode/fixture.mjs) เรียก binary จาก `node_modules/opencode-windows-x64/bin/`
@@ -47,8 +47,9 @@ bun run test:opencode
 
 ## P0-02 ทดสอบสิทธิ์ MCP
 
-ทดสอบเมื่อ 14 ธันวาคม 2026 ในสภาพแวดล้อมเดียวกับ P0-01 เพิ่ม `@modelcontextprotocol/sdk` 1.29.0
-และ `zod` 4.3.6 ใช้คำสั่งด้านบนเพื่อรันทั้งสองชุด
+ทดสอบเมื่อ 14 ธันวาคม 2026 ในสภาพแวดล้อมเดียวกับ P0-01 เดิมใช้ `@modelcontextprotocol/sdk` 1.29.0
+และ `zod` 4.3.6 ต่อมาเมื่อ 20 ธันวาคม 2026 อัปเกรดเป็น `@modelcontextprotocol/sdk` 1.32.0 และ `zod` 4.6.6
+เพื่อปิด CVE และทดสอบซ้ำครบทั้ง 6 ชุดใน `spikes/` ผ่าน 66/66 กรณี (รันเฉพาะ OpenCode/MCP ด้วย `bun run test:opencode` หรือรันครบทุกชุดด้วย `bun run verify`)
 
 [Gateway จำลอง](../spikes/opencode/gateway.mjs) ให้สิทธิ์หนึ่งชุดต่อหนึ่ง OpenCode process สำหรับงานเดียว
 โดยผูก token สุ่มกับ tenant, project, actor, conversation และ policy version บนเซิร์ฟเวอร์
@@ -139,7 +140,7 @@ Gateway รับ mention จากบัญชีทดสอบและข้
 
 ## P0-05a GitHub webhook sandbox
 
-ใช้ Node.js 26.1.0 และ Zod 4.3.6 ทดสอบด้วย `bun run test:github` โดยไม่เปิดพอร์ต
+ใช้ Node.js 26.1.0 และ Zod (เดิม 4.3.6, อัปเกรดและทดสอบซ้ำบน 4.6.6 เมื่อ 20 ธันวาคม 2026: `bun run test:github` ผ่านรวม 16/16 กรณี) ทดสอบด้วย `bun run test:github` โดยไม่เปิดพอร์ต
 และไม่ใช้ข้อมูลรับรอง GitHub จริง ดู [งาน #20](https://github.com/Slow-Inc/Team-Knowledge/issues/20)
 และ [ชุดทดสอบ](../spikes/github/webhook.test.mjs)
 

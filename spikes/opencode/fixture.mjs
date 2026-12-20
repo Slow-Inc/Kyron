@@ -31,7 +31,7 @@ export async function startFixture(t, { gateway, calls = [] } = {}) {
       res.write(event({ role: 'assistant', tool_calls: [
         { index: 0, id: 'call_' + requests.length, type: 'function', function: fn },
       ] }, null))
-      return res.end(event({}, 'tool_calls') + 'data: [DONE]\\n\\n')
+      return res.end(event({}, 'tool_calls') + 'data: [DONE]\n\n')
     }
     res.write(event({ role: 'assistant', content: 'fixture reply' }, null))
     if (body.includes('test-hang')) {
@@ -47,12 +47,13 @@ export async function startFixture(t, { gateway, calls = [] } = {}) {
   })
   model.listen(0, '127.0.0.1')
   await once(model, 'listening')
+  const modelUrl = 'http://127.0.0.1:' + model.address().port + '/v1'
   const config = {
     enabled_providers: ['localtest'],
     provider: {
       localtest: {
         npm: '@ai-sdk/openai-compatible', name: 'Local test',
-        options: { baseURL: 'http://127.0.0.1:' + model.address().port + '/v1', apiKey: 'fixture' },
+        options: { baseURL: modelUrl, apiKey: 'fixture' },
         models: { fixture: { name: 'fixture', limit: { context: 32000, output: 256 } } },
       },
     },
@@ -62,7 +63,7 @@ export async function startFixture(t, { gateway, calls = [] } = {}) {
     share: 'disabled', autoupdate: false, snapshot: false,
   }
   const runtime = await startRuntime(config, cleanup => t.after(cleanup))
-  return { ...runtime, requests, stream }
+  return { ...runtime, requests, stream, modelUrl }
 }
 
 export function runtimeEnv(home, config, password, { allowModelsFetch = false } = {}) {

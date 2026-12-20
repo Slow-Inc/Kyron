@@ -87,6 +87,17 @@ export {
   verifyGitHubWebhookSignature,
 } from "./github-webhooks.ts";
 export {
+  correctTranscriptSegment,
+  createMeetingSession,
+  draftMeetingMinutes,
+  finalizePrivateMeetingTracks,
+  handleMeetingSuggestionRequest,
+  ingestBilingualTranscriptSegments,
+  listProjectMeetingHistory,
+  recordMeetingConsentEvent,
+  reviewMeetingMinutes,
+} from "./meetings.ts";
+export {
   applyMigrations,
   rollbackMigrations,
   type SqlExecutor,

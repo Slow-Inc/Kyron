@@ -1,5 +1,12 @@
 # Node / Bun dependency tree
 node_modules/
+.next/
+next-env.d.ts
+dist/
+coverage/
+*.tsbuildinfo
+.env
+.env.local
 .env.*.local
 .kyron-calendar-attempt.json
 client_secret_*.json

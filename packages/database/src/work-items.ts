@@ -1,0 +1,385 @@
+import { randomUUID } from "node:crypto";
+import {
+  type CreateFeatureRequest,
+  type CreateTaskRequest,
+  type Feature,
+  FeatureSchema,
+  type Task,
+  TaskSchema,
+  type UpdateFeatureRequest,
+  type UpdateTaskRequest,
+} from "@kyron/contracts";
+import { AccessDeniedError, ConflictError, ValidationError } from "./access.ts";
+import { recordAuditAndOutbox } from "./audit-outbox.ts";
+import { type SqlExecutor, withUserContext } from "./migrate.ts";
+
+interface FeatureRow {
+  id: string;
+  project_id: string;
+  title: string;
+  description: string;
+  owner_id: string | null;
+  status: string;
+  version: number;
+}
+
+interface TaskRow {
+  id: string;
+  project_id: string;
+  feature_id: string;
+  parent_task_id: string | null;
+  title: string;
+  owner_id: string | null;
+  status: string;
+  version: number;
+}
+
+function mapFeature(row: FeatureRow): Feature {
+  return FeatureSchema.parse({
+    id: row.id,
+    projectId: row.project_id,
+    title: row.title,
+    description: row.description,
+    ownerId: row.owner_id,
+    status: row.status,
+    version: row.version,
+  });
+}
+
+function mapTask(row: TaskRow): Task {
+  return TaskSchema.parse({
+    id: row.id,
+    projectId: row.project_id,
+    featureId: row.feature_id,
+    parentTaskId: row.parent_task_id,
+    title: row.title,
+    ownerId: row.owner_id,
+    status: row.status,
+    version: row.version,
+  });
+}
+
+async function assertActiveProjectOwner(
+  tx: SqlExecutor,
+  projectId: string,
+  ownerId: string | null | undefined,
+): Promise<void> {
+  if (!ownerId) return;
+  const check = await tx.query<{ id: string }>(
+    `SELECT id FROM project_memberships
+     WHERE project_id = $1 AND user_id = $2 AND revoked_at IS NULL`,
+    [projectId, ownerId],
+  );
+  if (check.rows.length === 0) {
+    throw new ValidationError("Owner must be an active member of this project");
+  }
+}
+
+async function requireProjectWorkspace(tx: SqlExecutor, projectId: string): Promise<string> {
+  const result = await tx.query<{ workspace_id: string }>(
+    `SELECT workspace_id FROM projects WHERE id = $1`,
+    [projectId],
+  );
+  const project = result.rows[0];
+  if (!project) throw new AccessDeniedError("Project not found or not accessible");
+  return project.workspace_id;
+}
+
+function mapDbError(error: unknown): never {
+  if (
+    error instanceof AccessDeniedError ||
+    error instanceof ConflictError ||
+    error instanceof ValidationError
+  ) {
+    throw error;
+  }
+  const message = error instanceof Error ? error.message : "";
+  if (/row-level security/i.test(message)) {
+    throw new AccessDeniedError("Insufficient permissions for this project");
+  }
+  if (/one subtask level|same feature|foreign key|no_self_parent/i.test(message)) {
+    throw new ValidationError(message);
+  }
+  throw error;
+}
+
+export async function listProjectFeatures(
+  db: SqlExecutor,
+  userId: string,
+  projectId: string,
+): Promise<Feature[]> {
+  return withUserContext(db, userId, async (tx) => {
+    await requireProjectWorkspace(tx, projectId);
+    const result = await tx.query<FeatureRow>(
+      `SELECT id, project_id, title, description, owner_id, status, version
+       FROM features
+       WHERE project_id = $1
+       ORDER BY created_at, id`,
+      [projectId],
+    );
+    return result.rows.map(mapFeature);
+  });
+}
+
+export async function createFeature(
+  db: SqlExecutor,
+  userId: string,
+  projectId: string,
+  input: CreateFeatureRequest,
+): Promise<Feature> {
+  try {
+    return await withUserContext(db, userId, async (tx) => {
+      const workspaceId = await requireProjectWorkspace(tx, projectId);
+      await assertActiveProjectOwner(tx, projectId, input.ownerId);
+      const id = `feat-${randomUUID()}`;
+      const result = await tx.query<FeatureRow>(
+        `INSERT INTO features (id, workspace_id, project_id, title, description, owner_id, status)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         RETURNING id, project_id, title, description, owner_id, status, version`,
+        [
+          id,
+          workspaceId,
+          projectId,
+          input.title,
+          input.description,
+          input.ownerId ?? null,
+          input.status,
+        ],
+      );
+      const row = result.rows[0];
+      if (!row) throw new AccessDeniedError("Unable to create feature");
+      return mapFeature(row);
+    });
+  } catch (error) {
+    mapDbError(error);
+  }
+}
+
+export async function updateFeature(
+  db: SqlExecutor,
+  userId: string,
+  projectId: string,
+  featureId: string,
+  input: UpdateFeatureRequest,
+): Promise<Feature> {
+  try {
+    return await withUserContext(db, userId, async (tx) => {
+      const workspaceId = await requireProjectWorkspace(tx, projectId);
+      const existing = await tx.query<FeatureRow>(
+        `SELECT id, project_id, title, description, owner_id, status, version
+         FROM features
+         WHERE id = $1 AND project_id = $2`,
+        [featureId, projectId],
+      );
+      const current = existing.rows[0];
+      if (!current) throw new AccessDeniedError("Feature not found in project");
+      if (current.version !== input.version) {
+        throw new ConflictError("Stale feature version");
+      }
+
+      const nextOwnerId = input.ownerId !== undefined ? input.ownerId : current.owner_id;
+      await assertActiveProjectOwner(tx, projectId, nextOwnerId);
+
+      const updated = await tx.query<FeatureRow>(
+        `UPDATE features
+         SET title = $1,
+             description = $2,
+             owner_id = $3,
+             status = $4,
+             version = version + 1,
+             updated_at = now()
+         WHERE id = $5 AND project_id = $6 AND version = $7
+         RETURNING id, project_id, title, description, owner_id, status, version`,
+        [
+          input.title ?? current.title,
+          input.description ?? current.description,
+          nextOwnerId,
+          input.status ?? current.status,
+          featureId,
+          projectId,
+          input.version,
+        ],
+      );
+      const row = updated.rows[0];
+      if (!row) throw new ConflictError("Stale feature version");
+      await recordAuditAndOutbox(tx, {
+        eventId: `feature:${row.id}:v${row.version}:updated`,
+        workspaceId,
+        projectId,
+        actorUserId: userId,
+        entityType: "feature",
+        entityId: row.id,
+        action: "updated",
+        payload: {
+          previousOwnerId: current.owner_id,
+          ownerId: row.owner_id,
+          status: row.status,
+          version: row.version,
+        },
+      });
+      return mapFeature(row);
+    });
+  } catch (error) {
+    mapDbError(error);
+  }
+}
+
+export async function deleteFeature(
+  db: SqlExecutor,
+  userId: string,
+  projectId: string,
+  featureId: string,
+): Promise<boolean> {
+  try {
+    return await withUserContext(db, userId, async (tx) => {
+      await requireProjectWorkspace(tx, projectId);
+      const result = await tx.query<{ id: string }>(
+        `DELETE FROM features WHERE id = $1 AND project_id = $2 RETURNING id`,
+        [featureId, projectId],
+      );
+      return result.rows.length > 0;
+    });
+  } catch (error) {
+    mapDbError(error);
+  }
+}
+
+export async function listProjectTasks(
+  db: SqlExecutor,
+  userId: string,
+  projectId: string,
+): Promise<Task[]> {
+  return withUserContext(db, userId, async (tx) => {
+    await requireProjectWorkspace(tx, projectId);
+    const result = await tx.query<TaskRow>(
+      `SELECT id, project_id, feature_id, parent_task_id, title, owner_id, status, version
+       FROM tasks
+       WHERE project_id = $1
+       ORDER BY created_at, id`,
+      [projectId],
+    );
+    return result.rows.map(mapTask);
+  });
+}
+
+export async function createTask(
+  db: SqlExecutor,
+  userId: string,
+  projectId: string,
+  input: CreateTaskRequest,
+): Promise<Task> {
+  try {
+    return await withUserContext(db, userId, async (tx) => {
+      const workspaceId = await requireProjectWorkspace(tx, projectId);
+      await assertActiveProjectOwner(tx, projectId, input.ownerId);
+      const id = `task-${randomUUID()}`;
+      const result = await tx.query<TaskRow>(
+        `INSERT INTO tasks (id, workspace_id, project_id, feature_id, parent_task_id, title, owner_id, status)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         RETURNING id, project_id, feature_id, parent_task_id, title, owner_id, status, version`,
+        [
+          id,
+          workspaceId,
+          projectId,
+          input.featureId,
+          input.parentTaskId ?? null,
+          input.title,
+          input.ownerId ?? null,
+          input.status,
+        ],
+      );
+      const row = result.rows[0];
+      if (!row) throw new AccessDeniedError("Unable to create task");
+      return mapTask(row);
+    });
+  } catch (error) {
+    mapDbError(error);
+  }
+}
+
+export async function updateTask(
+  db: SqlExecutor,
+  userId: string,
+  projectId: string,
+  taskId: string,
+  input: UpdateTaskRequest,
+): Promise<Task> {
+  try {
+    return await withUserContext(db, userId, async (tx) => {
+      const workspaceId = await requireProjectWorkspace(tx, projectId);
+      const existing = await tx.query<TaskRow>(
+        `SELECT id, project_id, feature_id, parent_task_id, title, owner_id, status, version
+         FROM tasks
+         WHERE id = $1 AND project_id = $2`,
+        [taskId, projectId],
+      );
+      const current = existing.rows[0];
+      if (!current) throw new AccessDeniedError("Task not found in project");
+      if (current.version !== input.version) {
+        throw new ConflictError("Stale task version");
+      }
+
+      const nextOwnerId = input.ownerId !== undefined ? input.ownerId : current.owner_id;
+      await assertActiveProjectOwner(tx, projectId, nextOwnerId);
+
+      const updated = await tx.query<TaskRow>(
+        `UPDATE tasks
+         SET title = $1,
+             owner_id = $2,
+             status = $3,
+             version = version + 1,
+             updated_at = now()
+         WHERE id = $4 AND project_id = $5 AND version = $6
+         RETURNING id, project_id, feature_id, parent_task_id, title, owner_id, status, version`,
+        [
+          input.title ?? current.title,
+          nextOwnerId,
+          input.status ?? current.status,
+          taskId,
+          projectId,
+          input.version,
+        ],
+      );
+      const row = updated.rows[0];
+      if (!row) throw new ConflictError("Stale task version");
+      await recordAuditAndOutbox(tx, {
+        eventId: `task:${row.id}:v${row.version}:updated`,
+        workspaceId,
+        projectId,
+        actorUserId: userId,
+        entityType: "task",
+        entityId: row.id,
+        action: "updated",
+        payload: {
+          previousOwnerId: current.owner_id,
+          ownerId: row.owner_id,
+          status: row.status,
+          version: row.version,
+        },
+      });
+      return mapTask(row);
+    });
+  } catch (error) {
+    mapDbError(error);
+  }
+}
+
+export async function deleteTask(
+  db: SqlExecutor,
+  userId: string,
+  projectId: string,
+  taskId: string,
+): Promise<boolean> {
+  try {
+    return await withUserContext(db, userId, async (tx) => {
+      await requireProjectWorkspace(tx, projectId);
+      const result = await tx.query<{ id: string }>(
+        `DELETE FROM tasks WHERE id = $1 AND project_id = $2 RETURNING id`,
+        [taskId, projectId],
+      );
+      return result.rows.length > 0;
+    });
+  } catch (error) {
+    mapDbError(error);
+  }
+}

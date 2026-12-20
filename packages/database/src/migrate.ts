@@ -1,0 +1,50 @@
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+
+export interface SqlExecutor {
+  exec(sql: string): Promise<unknown>;
+  query<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<{ rows: T[] }>;
+}
+
+const MIGRATIONS = [
+  "0001_init_rls",
+  "0002_work_items",
+  "0003_api_plans",
+  "0004_audit_outbox",
+] as const;
+
+function migrationPath(name: string, direction: "up" | "down"): string {
+  return fileURLToPath(new URL(`../migrations/${name}.${direction}.sql`, import.meta.url));
+}
+
+export async function applyMigrations(executor: SqlExecutor): Promise<void> {
+  for (const name of MIGRATIONS) {
+    const sql = await readFile(migrationPath(name, "up"), "utf8");
+    await executor.exec(sql);
+  }
+}
+
+export async function rollbackMigrations(executor: SqlExecutor): Promise<void> {
+  for (const name of [...MIGRATIONS].reverse()) {
+    const sql = await readFile(migrationPath(name, "down"), "utf8");
+    await executor.exec(sql);
+  }
+}
+
+export async function withUserContext<T>(
+  executor: SqlExecutor,
+  userId: string | null,
+  run: (tx: SqlExecutor) => Promise<T>,
+): Promise<T> {
+  await executor.exec("BEGIN");
+  try {
+    await executor.exec("SET LOCAL ROLE kyron_app");
+    await executor.query("SELECT set_config('app.current_user_id', $1, true)", [userId ?? ""]);
+    const result = await run(executor);
+    await executor.exec("COMMIT");
+    return result;
+  } catch (error) {
+    await executor.exec("ROLLBACK");
+    throw error;
+  }
+}

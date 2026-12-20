@@ -73,13 +73,14 @@ DONE.md                   # ship log
 
 | คำสั่ง | ทำอะไร |
 |---|---|
-| `bun install` | ติดตั้ง toolchain ของ repo (markdownlint และ dependency ของ Phase 0 spikes) |
+| `bun install` | ติดตั้ง toolchain ของ monorepo (apps, packages, spikes, markdownlint) |
 | `bun run docs:lint` | markdown lint ทั้ง repo ตาม `.markdownlint-cli2.jsonc` |
-| `bun run verify` | รัน `docs:lint` และชุดทดสอบ Phase 0 spikes ทั้ง 6 ชุด (`test:opencode`, `test:discord`, `test:voice`, `test:github`, `test:calendar`, `test:providers`) |
+| `bun run verify` | รัน `docs:lint`, `lint` (Biome), `typecheck` (tsc) และ `test` (Vitest) |
+| `bun run build` | build `@kyron/api` และ `@kyron/web` |
 | `git config core.hooksPath .githooks` | เปิด guard ของ git ครั้งเดียวต่อ clone |
 | `gh pr checks <n> --watch` | รอ CI |
 
-ยังไม่มี `lint` / `typecheck` / `test` / `build` ของแอปพลิเคชัน (จะเพิ่มใน Phase 1 เมื่อสร้าง package แรก) — **ห้ามเพิ่ม CI job ที่รัน script ที่ไม่มีอยู่** check ที่แดงตลอดสอนให้ทุกคนมองข้าม check ที่แดง
+CI `.github/workflows/t4-verify.yml` รันครบทั้ง `docs`, `guards`, `lint`, `typecheck`, `test` และ `build` บนทุก pull request — **ห้ามเพิ่ม CI job ที่รัน script ที่ไม่มีอยู่** check ที่แดงตลอดสอนให้ทุกคนมองข้าม check ที่แดง
 
 ## อะไรถูกบังคับจริง เทียบกับอะไรเป็นวินัย
 

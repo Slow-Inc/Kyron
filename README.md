@@ -22,5 +22,5 @@ repo นี้เป็น **agent-primary**: coding agent คือนักพ
 - อ่าน `CLAUDE.md` ก่อน — เป็นที่มาของ session-start protocol
 - `bun install` ติดตั้ง toolchain สำหรับตรวจเอกสาร
 - `git config core.hooksPath .githooks` เปิด guard ของ git ครั้งเดียวต่อ clone (ตั้งใจให้เป็นแบบ opt-in)
-- `bun run verify` ตรวจ Markdown (`docs:lint`) และรันชุดทดสอบ Phase 0 ทั้ง 6 ชุดใน `spikes/` (`test:opencode`, `test:discord`, `test:voice`, `test:github`, `test:calendar`, `test:providers`) ดู[เวอร์ชันและวิธีทดสอบ Phase 0](docs/VERSIONS.md)
+- `bun run verify` ตรวจ Markdown (`docs:lint`), Biome (`lint`), TypeScript (`typecheck`) และ Vitest (`test`) — สำหรับชุดทดสอบ Phase 0 spikes ดู[เวอร์ชันและวิธีทดสอบ Phase 0](docs/VERSIONS.md)
 - ทุกการเปลี่ยนแปลงผูกกับ GitHub issue และทุก PR ต้องอ้าง issue นั้น

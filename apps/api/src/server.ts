@@ -7,9 +7,14 @@ import {
   confirmDecisionDraft,
   connectGoogleCalendar,
   createDecisionDraft,
+  createMeetingSession,
   createSchedulingRequest,
+  draftMeetingMinutes,
   enqueueSchedulingDeliveries,
   type FreeBusyProvider,
+  finalizePrivateMeetingTracks,
+  ingestBilingualTranscriptSegments,
+  recordMeetingConsentEvent,
   supersedeDecision,
   uploadDocumentRevision,
 } from "@kyron/database";
@@ -190,6 +195,87 @@ async function createLocalSeededDb() {
     "web_inbox",
     "discord_card",
   ]);
+
+  // Seed Phase 5 demo meetings in proj-alpha (1 live_capture with consent+tracks+transcript+draft minutes, 1 manual_import).
+  const liveMtg = await createMeetingSession(db, "user-lead", "proj-alpha", {
+    title: "Architecture Weekly — Webhook Rollout",
+    purpose: "Review webhook migration and draft sourced minutes",
+    audience: "Atlas Auth members only",
+    retentionDays: 30,
+    stopControl: "Click Stop Recording or leave voice channel to revoke immediately",
+    sourceKind: "live_capture",
+    expectedParticipantIds: ["user-lead", "user-dev"],
+  });
+  await recordMeetingConsentEvent(db, "user-lead", "proj-alpha", liveMtg.id, {
+    eventType: "grant",
+  });
+  await recordMeetingConsentEvent(db, "user-dev", "proj-alpha", liveMtg.id, {
+    eventType: "grant",
+  });
+  await finalizePrivateMeetingTracks(db, "user-lead", "proj-alpha", liveMtg.id, {
+    tracks: [
+      { speakerUserId: "user-lead", startOffsetMs: 0, endOffsetMs: 12000, gapBeforeMs: 0 },
+      { speakerUserId: "user-dev", startOffsetMs: 14000, endOffsetMs: 26000, gapBeforeMs: 2000 },
+    ],
+  });
+  const demoSegs = await ingestBilingualTranscriptSegments(
+    db,
+    "user-lead",
+    "proj-alpha",
+    liveMtg.id,
+    [
+      {
+        segmentKey: "demo-seg-1",
+        language: "th",
+        speakerUserId: "user-lead",
+        speakerUncertain: false,
+        startOffsetMs: 0,
+        endOffsetMs: 12000,
+        text: "สรุปว่าเราเปลี่ยนไปใช้ HMAC-SHA256 signed webhook พร้อม polling fallback ในรอบนี้",
+        idempotencyKey: "demo-seed-seg-1",
+      },
+      {
+        segmentKey: "demo-seg-2",
+        language: "en",
+        speakerUserId: null,
+        speakerUncertain: true,
+        startOffsetMs: 14000,
+        endOffsetMs: 26000,
+        text: "Confirmed — keep staging verification evidence before marking Ready.",
+        idempotencyKey: "demo-seed-seg-2",
+      },
+    ],
+  );
+  await draftMeetingMinutes(db, "user-lead", "proj-alpha", liveMtg.id, {
+    summary: "ยืนยันแผนเปิดใช้ signed webhook และคง polling fallback ช่วงปล่อยงาน",
+    linkedDocumentLocators: [alphaDoc2.sourceLocator],
+    linkedSegmentIds: demoSegs.map((s) => s.id),
+    proposals: [
+      {
+        decisionKey: "webhook-dead-letter-queue",
+        title: "Add webhook dead-letter queue",
+        proposal: "Queue failed webhook deliveries for replay",
+        rationale: "Improves resilience during API restarts",
+        sourceLocators: [alphaDoc2.sourceLocator],
+      },
+      {
+        decisionKey: "unverified-chat-idea",
+        title: "Uncited brainstorm idea",
+        proposal: "Try an experimental push protocol",
+        rationale: "Mentioned briefly with no supporting doc",
+        sourceLocators: [],
+      },
+    ],
+  });
+  await createMeetingSession(db, "user-lead", "proj-alpha", {
+    title: "Customer Security Sync (Imported Notes)",
+    purpose: "Archive manually imported meeting summary",
+    audience: "Atlas Auth members",
+    retentionDays: 90,
+    stopControl: "Manual import (no live audio capture)",
+    sourceKind: "manual_import",
+    expectedParticipantIds: ["user-lead"],
+  });
 
   return { db, localCalSecret };
 }

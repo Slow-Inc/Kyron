@@ -154,6 +154,24 @@ describe("P1-04b (#30): Scoped API plans with environment, owner, cross-project 
         headers: { authorization: `Bearer ${otherToken}` },
       });
       expect(crossRead.statusCode).toBe(403);
+
+      // 7. Deleting the linked feature detaches featureId to null without failing on NOT NULL project_id.
+      const deleteFeatureRes = await app.inject({
+        method: "DELETE",
+        url: "/api/v1/projects/proj-alpha/features/feat-alpha",
+        headers: { authorization: `Bearer ${leadToken}` },
+      });
+      expect(deleteFeatureRes.statusCode).toBe(200);
+
+      const detachedRead = await app.inject({
+        method: "GET",
+        url: `/api/v1/projects/proj-alpha/api-plans/${plan.id}`,
+        headers: { authorization: `Bearer ${leadToken}` },
+      });
+      expect(detachedRead.statusCode).toBe(200);
+      expect((detachedRead.json() as { plan: { featureId: string | null } }).plan.featureId).toBe(
+        null,
+      );
     } finally {
       await app.close();
       await db.close();

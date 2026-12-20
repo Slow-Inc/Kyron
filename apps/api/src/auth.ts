@@ -13,6 +13,8 @@ export interface AuthenticatedActor {
   channel: "web" | ProviderId;
 }
 
+const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
+
 function sign(encodedPayload: string, secret: string): Buffer {
   return createHmac("sha256", secret).update(encodedPayload).digest();
 }
@@ -37,7 +39,7 @@ export function verifySessionToken(
   const parts = token.split(".");
   if (parts.length !== 2) return null;
   const [encoded, sigB64] = parts;
-  if (!encoded || !sigB64) return null;
+  if (!encoded || !sigB64 || !BASE64URL_RE.test(sigB64)) return null;
 
   const expected = sign(encoded, secret);
   let actual: Buffer;
@@ -74,7 +76,7 @@ export function verifyProviderSignature(
   signature: string,
   secret: string,
 ): boolean {
-  if (!signature) return false;
+  if (!signature || !BASE64URL_RE.test(signature)) return false;
   const expected = sign(`provider:${provider}:${externalId}`, secret);
   let actual: Buffer;
   try {

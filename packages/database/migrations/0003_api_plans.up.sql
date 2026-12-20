@@ -16,7 +16,7 @@ CREATE TABLE api_plans (
   CONSTRAINT api_plans_project_workspace_fk
     FOREIGN KEY (project_id, workspace_id) REFERENCES projects(id, workspace_id) ON DELETE CASCADE,
   CONSTRAINT api_plans_feature_project_fk
-    FOREIGN KEY (feature_id, project_id) REFERENCES features(id, project_id) ON DELETE SET NULL,
+    FOREIGN KEY (feature_id, project_id) REFERENCES features(id, project_id) ON DELETE SET NULL (feature_id),
   CONSTRAINT api_plans_project_env_method_path_unique UNIQUE (project_id, environment, method, path)
 );
 

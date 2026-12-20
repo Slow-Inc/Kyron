@@ -48,15 +48,19 @@ export async function withUserContext<T>(
 ): Promise<T> {
   const conn = executor.connect ? await executor.connect() : null;
   const target: SqlExecutor = conn ?? executor;
-  await target.exec("BEGIN");
+  let begun = false;
   try {
+    await target.exec("BEGIN");
+    begun = true;
     await target.exec("SET LOCAL ROLE kyron_app");
     await target.query("SELECT set_config('app.current_user_id', $1, true)", [userId ?? ""]);
     const result = await run(target);
     await target.exec("COMMIT");
     return result;
   } catch (error) {
-    await target.exec("ROLLBACK");
+    if (begun) {
+      await target.exec("ROLLBACK");
+    }
     throw error;
   } finally {
     conn?.release();

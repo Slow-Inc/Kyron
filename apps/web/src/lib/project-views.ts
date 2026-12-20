@@ -4,8 +4,12 @@ import type {
   DocumentRevision,
   GitHubActivityItem,
   GitHubSyncStatus,
+  MyWorkProjection,
   ProgressScope,
   ProjectProgressProjection,
+  SchedulingInboxItem,
+  SchedulingRequestRecord,
+  TeamAdminOverview,
 } from "@kyron/contracts";
 
 export type ViewStateKind = "ready" | "empty" | "stale" | "error";
@@ -24,6 +28,10 @@ export interface ProjectDashboardViews {
   };
   documents: DocumentRevision[];
   decisions: DecisionRecord[];
+  myWork: MyWorkProjection | null;
+  schedulingRequests: SchedulingRequestRecord[];
+  schedulingInbox: SchedulingInboxItem[];
+  teamAdmin: TeamAdminOverview | null;
   viewState: {
     work: ViewStateKind;
     api: ViewStateKind;
@@ -74,7 +82,17 @@ export async function loadProjectDashboardViews(
   const headers = { authorization: `Bearer ${token}` };
 
   try {
-    const [progressRes, plansRes, activityRes, docsRes, decisionsRes] = await Promise.all([
+    const [
+      progressRes,
+      plansRes,
+      activityRes,
+      docsRes,
+      decisionsRes,
+      myWorkRes,
+      schedReqRes,
+      inboxRes,
+      teamAdminRes,
+    ] = await Promise.all([
       fetchImpl(new URL(`/api/v1/projects/${projectId}/progress?scope=${scope}`, apiBaseUrl), {
         headers,
         cache: "no-store",
@@ -92,6 +110,22 @@ export async function loadProjectDashboardViews(
         cache: "no-store",
       }),
       fetchImpl(new URL(`/api/v1/projects/${projectId}/decisions`, apiBaseUrl), {
+        headers,
+        cache: "no-store",
+      }),
+      fetchImpl(new URL(`/api/v1/my-work?projectId=${projectId}`, apiBaseUrl), {
+        headers,
+        cache: "no-store",
+      }),
+      fetchImpl(new URL(`/api/v1/projects/${projectId}/scheduling/requests`, apiBaseUrl), {
+        headers,
+        cache: "no-store",
+      }),
+      fetchImpl(new URL(`/api/v1/inbox/scheduling?projectId=${projectId}`, apiBaseUrl), {
+        headers,
+        cache: "no-store",
+      }),
+      fetchImpl(new URL(`/api/v1/projects/${projectId}/team/admin`, apiBaseUrl), {
         headers,
         cache: "no-store",
       }),
@@ -125,6 +159,15 @@ export async function loadProjectDashboardViews(
     const githubActivity = (await activityRes.json()) as ProjectDashboardViews["githubActivity"];
     const { revisions: documents } = (await docsRes.json()) as { revisions: DocumentRevision[] };
     const { decisions } = (await decisionsRes.json()) as { decisions: DecisionRecord[] };
+    const myWork = myWorkRes.ok ? ((await myWorkRes.json()) as MyWorkProjection) : null;
+    const schedulingRequests = schedReqRes.ok
+      ? ((await schedReqRes.json()) as { requests: SchedulingRequestRecord[] }).requests
+      : [];
+    const schedulingInbox = inboxRes.ok
+      ? ((await inboxRes.json()) as { items: SchedulingInboxItem[] }).items
+      : [];
+    // team/admin returns 403 for ordinary members — treat gracefully as null.
+    const teamAdmin = teamAdminRes.ok ? ((await teamAdminRes.json()) as TeamAdminOverview) : null;
 
     return {
       ok: true,
@@ -134,6 +177,10 @@ export async function loadProjectDashboardViews(
         githubActivity,
         documents,
         decisions,
+        myWork,
+        schedulingRequests,
+        schedulingInbox,
+        teamAdmin,
         viewState: classifyViewStates({
           progress,
           apiPlans,

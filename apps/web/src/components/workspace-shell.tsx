@@ -131,6 +131,7 @@ export function WorkspaceShell({
   const [searchQuery, setSearchQuery] = useState("signed webhook");
   const [searchResult, setSearchResult] = useState<DocumentSearchResponse | null>(null);
   const [searchBusy, setSearchBusy] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [liveState, setLiveState] = useState<LiveRefreshState>(() => createInitialLiveState());
   const highlightedLocator = liveState.selectedSourceLocator;
 
@@ -293,6 +294,7 @@ export function WorkspaceShell({
   const handleTabChange = (nextTab: WorkspaceTab) => {
     setTab(nextTab);
     setActionMessage(null);
+    setMobileMenuOpen(false);
     syncUrl(nextTab, switcher.selectedProjectId);
   };
 
@@ -452,7 +454,78 @@ export function WorkspaceShell({
   const handleInspectLocator = (locator: string) => {
     setLiveState((prev) => selectSourceDrilldown(prev, locator));
     setTab("knowledge");
+    setMobileMenuOpen(false);
     syncUrl("knowledge", switcher.selectedProjectId);
+  };
+
+  const handleRespondSchedulingCard = async (
+    requestId: string,
+    expectedVersion: number,
+    action: "accept" | "discuss" | "decline",
+    reason?: string,
+  ) => {
+    if (!token || !switcher.activeProject) return;
+    setActionMessage(null);
+    try {
+      const res = await fetch(
+        new URL(
+          `/api/v1/projects/${switcher.activeProject.id}/scheduling/requests/${requestId}/respond`,
+          apiBaseUrl,
+        ),
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            action,
+            expectedVersion,
+            ...(reason ? { reason } : {}),
+          }),
+        },
+      );
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setActionMessage(`ตอบบัตรนัดหมายไม่สำเร็จ (${res.status}): ${body.error ?? "ไม่สำเร็จ"}`);
+        return;
+      }
+      setActionMessage(`บันทึกการตอบบัตรนัดหมาย (${action}) แล้ว`);
+      await handleLiveRefresh();
+    } catch {
+      setActionMessage("เชื่อมต่อ API สำหรับนัดหมายไม่สำเร็จ");
+    }
+  };
+
+  const handleBookSchedulingRequest = async (requestId: string) => {
+    if (!token || !switcher.activeProject) return;
+    setActionMessage(null);
+    try {
+      const res = await fetch(
+        new URL(
+          `/api/v1/projects/${switcher.activeProject.id}/scheduling/requests/${requestId}/book`,
+          apiBaseUrl,
+        ),
+        {
+          method: "POST",
+          headers: { authorization: `Bearer ${token}` },
+        },
+      );
+      const body = (await res.json().catch(() => ({}))) as {
+        outcome?: string;
+        externalEventId?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        setActionMessage(`จองนัดไม่สำเร็จ (${res.status}): ${body.error ?? body.outcome ?? "ชนเวลา"}`);
+        await handleLiveRefresh();
+        return;
+      }
+      setActionMessage(`จองนัดสำเร็จ (${body.outcome}: ${body.externalEventId ?? "ok"})`);
+      await handleLiveRefresh();
+    } catch {
+      setActionMessage("เชื่อมต่อ API สำหรับจองนัดไม่สำเร็จ");
+    }
   };
 
   useEffect(() => {
@@ -463,121 +536,144 @@ export function WorkspaceShell({
   const isManager = activeProject?.role === "owner" || activeProject?.role === "maintainer";
 
   return (
-    <div className="mx-auto flex min-h-screen max-w-6xl flex-col md:flex-row">
-      <aside className="w-full shrink-0 border-b border-slate-200 bg-white p-5 md:w-64 md:border-r md:border-b-0 dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex items-center gap-2">
-          <span className="inline-flex items-center rounded-md bg-cyan-100 px-2 py-0.5 font-mono text-xs font-semibold text-cyan-900 dark:bg-cyan-950 dark:text-cyan-200">
-            KYRON
-          </span>
-          <span className="text-xs text-slate-500 dark:text-slate-400">Standalone App</span>
-        </div>
-
-        <div className="mt-6">
-          <label
-            htmlFor="project-switcher"
-            className="block text-xs font-medium text-slate-500 dark:text-slate-400"
+    <div className="mx-auto flex min-h-screen max-w-6xl flex-col overflow-x-hidden md:flex-row">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-lg focus:bg-indigo-600 focus:px-3 focus:py-2 focus:text-xs focus:font-medium focus:text-white"
+      >
+        ข้ามไปยังเนื้อหาหลัก
+      </a>
+      <aside className="w-full shrink-0 border-b border-slate-200 bg-white p-4 md:w-64 md:border-r md:border-b-0 md:p-5 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="inline-flex items-center rounded-md bg-cyan-100 px-2 py-0.5 font-mono text-xs font-semibold text-cyan-900 dark:bg-cyan-950 dark:text-cyan-200">
+              KYRON
+            </span>
+            <span className="text-xs text-slate-500 dark:text-slate-400">Standalone App</span>
+          </div>
+          <button
+            type="button"
+            aria-expanded={mobileMenuOpen}
+            aria-controls="workspace-nav-panel"
+            onClick={() => setMobileMenuOpen((open) => !open)}
+            className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 md:hidden dark:border-slate-700 dark:text-slate-200"
           >
-            โครงการที่ใช้งานอยู่
-          </label>
-          {token && projects.length > 0 ? (
-            <select
-              id="project-switcher"
-              value={switcher.selectedProjectId ?? ""}
-              onChange={(event) => {
-                void loadSingleProject(token, event.target.value);
-              }}
-              className="mt-1.5 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
-            >
-              {projects.map((project) => (
-                <option key={project.id} value={project.id}>
-                  {project.name} ({project.role})
-                </option>
-              ))}
-            </select>
-          ) : (
-            <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
-              เข้าสู่ระบบเพื่อสลับโครงการตามสิทธิ์ RLS
-            </p>
-          )}
+            {mobileMenuOpen ? "ปิดเมนู" : "เมนู (Menu)"}
+          </button>
         </div>
 
-        <nav aria-label="Workspace navigation" className="mt-6 space-y-1">
-          {(
-            [
-              ["overview", "ภาพรวมและงาน (Overview)"],
-              ["api", "ความพร้อม API (Readiness)"],
-              ["github", "ความเคลื่อนไหว GitHub"],
-              ["knowledge", "คลังความรู้และมติ (Knowledge)"],
-              ["kyron", "ถาม KYRON (Web Q&A)"],
-              ["integrations", "เชื่อมต่อแอป (Integrations)"],
-              ["onboarding", "เริ่มต้นใช้งาน (Onboarding)"],
-            ] as const
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => handleTabChange(key)}
-              className={`flex w-full items-center rounded-lg px-3 py-2 text-left text-sm font-medium transition ${
-                tab === key
-                  ? "bg-indigo-600 text-white"
-                  : "text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-              }`}
+        <div id="workspace-nav-panel" className={`${mobileMenuOpen ? "block" : "hidden"} md:block`}>
+          <div className="mt-5">
+            <label
+              htmlFor="project-switcher"
+              className="block text-xs font-medium text-slate-500 dark:text-slate-400"
             >
-              {label}
-            </button>
-          ))}
-        </nav>
-
-        <div className="mt-8 border-t border-slate-200 pt-5 dark:border-slate-800">
-          {userLabel ? (
-            <div className="space-y-2 text-xs">
-              <p className="font-medium text-slate-700 dark:text-slate-200">{userLabel}</p>
-              <button
-                type="button"
-                onClick={() => {
-                  setToken(null);
-                  setUserLabel(null);
-                  setProjects([]);
-                  setViews(null);
-                  setSwitcher(createInitialSwitcherState(null));
+              โครงการที่ใช้งานอยู่
+            </label>
+            {token && projects.length > 0 ? (
+              <select
+                id="project-switcher"
+                value={switcher.selectedProjectId ?? ""}
+                onChange={(event) => {
+                  void loadSingleProject(token, event.target.value);
                 }}
-                className="text-rose-600 hover:underline dark:text-rose-400"
+                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 dark:border-slate-700 dark:bg-slate-950"
               >
-                ออกจากระบบ
-              </button>
-            </div>
-          ) : (
-            <form onSubmit={handleLogin} className="space-y-2">
-              <label
-                htmlFor="login-email"
-                className="block text-xs font-medium text-slate-600 dark:text-slate-400"
-              >
-                เข้าสู่ระบบตัวอย่าง
-              </label>
-              <input
-                id="login-email"
-                type="email"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
-              />
+                {projects.map((project) => (
+                  <option key={project.id} value={project.id}>
+                    {project.name} ({project.role})
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
+                เข้าสู่ระบบเพื่อสลับโครงการตามสิทธิ์ RLS
+              </p>
+            )}
+          </div>
+
+          <nav aria-label="Workspace navigation" className="mt-5 space-y-1">
+            {(
+              [
+                ["overview", "ภาพรวมและงาน (Overview)"],
+                ["my-work", "งานของฉัน (My Work)"],
+                ["api", "ความพร้อม API (Readiness)"],
+                ["github", "ความเคลื่อนไหว GitHub"],
+                ["knowledge", "คลังความรู้และมติ (Knowledge)"],
+                ["scheduling", "นัดหมายและกล่องแจ้งเตือน (Inbox)"],
+                ["kyron", "ถาม KYRON (Web Q&A)"],
+                ["team", "จัดการทีม (Team Admin)"],
+                ["integrations", "เชื่อมต่อแอป (Integrations)"],
+                ["onboarding", "เริ่มต้นใช้งาน (Onboarding)"],
+              ] as const
+            ).map(([key, label]) => (
               <button
-                type="submit"
-                className="w-full rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-700"
+                key={key}
+                type="button"
+                aria-current={tab === key ? "page" : undefined}
+                onClick={() => handleTabChange(key)}
+                className={`flex w-full items-center rounded-lg px-3 py-2 text-left text-sm font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 ${
+                  tab === key
+                    ? "bg-indigo-600 text-white"
+                    : "text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                }`}
               >
-                เข้าสู่ระบบ
+                {label}
               </button>
-              {authError && (
-                <p role="alert" className="text-xs text-rose-600 dark:text-rose-400">
-                  {authError}
-                </p>
-              )}
-            </form>
-          )}
+            ))}
+          </nav>
+
+          <div className="mt-8 border-t border-slate-200 pt-5 dark:border-slate-800">
+            {userLabel ? (
+              <div className="space-y-2 text-xs">
+                <p className="font-medium text-slate-700 dark:text-slate-200">{userLabel}</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setToken(null);
+                    setUserLabel(null);
+                    setProjects([]);
+                    setViews(null);
+                    setSwitcher(createInitialSwitcherState(null));
+                  }}
+                  className="text-rose-600 hover:underline dark:text-rose-400"
+                >
+                  ออกจากระบบ
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handleLogin} className="space-y-2">
+                <label
+                  htmlFor="login-email"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-400"
+                >
+                  เข้าสู่ระบบตัวอย่าง
+                </label>
+                <input
+                  id="login-email"
+                  type="email"
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                />
+                <button
+                  type="submit"
+                  className="w-full rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-700"
+                >
+                  เข้าสู่ระบบ
+                </button>
+                {authError && (
+                  <p role="alert" className="text-xs text-rose-600 dark:text-rose-400">
+                    {authError}
+                  </p>
+                )}
+              </form>
+            )}
+          </div>
         </div>
       </aside>
 
-      <main className="flex-1 px-5 py-8 sm:px-8">
+      <main id="main-content" className="min-w-0 flex-1 px-4 py-6 sm:px-8 sm:py-8">
         {token && switcher.selectedProjectId && (
           <div className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-900">
             <div className="flex flex-wrap items-center gap-2">
@@ -1275,6 +1371,242 @@ export function WorkspaceShell({
                     </ul>
                   </div>
                 )}
+              </div>
+            )}
+          </section>
+        )}
+
+        {tab === "my-work" && (!token || switcher.status === "ready") && (
+          <section className="space-y-5">
+            <header>
+              <h1 className="text-2xl font-semibold tracking-tight">งานที่ได้รับมอบหมาย (My Work)</h1>
+              <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+                แสดงเฉพาะขอบเขตงานและน้ำหนักของคุณในโครงการนี้ ไม่มีการจัดอันดับบุคคลและไม่นับงานย่อยซ้ำ
+              </p>
+            </header>
+            {!token ? (
+              <p className="text-sm text-slate-500">เข้าสู่ระบบเพื่อดูงานที่ได้รับมอบหมาย</p>
+            ) : !views?.myWork ? (
+              <p className="text-sm text-slate-500">ยังไม่มีข้อมูลงานของฉันในโครงการนี้</p>
+            ) : (
+              <div className="space-y-4">
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+                    <p className="text-xs text-slate-500">ความคืบหน้าตามน้ำหนัก</p>
+                    <p className="mt-1 font-mono text-2xl font-semibold">
+                      {views.myWork.progressPercent === null
+                        ? "N/A"
+                        : `${views.myWork.progressPercent}%`}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+                    <p className="text-xs text-slate-500">น้ำหนักที่เสร็จ / ทั้งหมด</p>
+                    <p className="mt-1 font-mono text-2xl font-semibold">
+                      {views.myWork.completedWeight} / {views.myWork.totalWeight}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+                    <p className="text-xs text-slate-500">งานที่นับรวม (กันซ้ำงานแม่)</p>
+                    <p className="mt-1 font-mono text-2xl font-semibold">
+                      {views.myWork.countedTaskCount} (ข้ามแม่ {views.myWork.excludedParentCount})
+                    </p>
+                  </div>
+                </div>
+                {views.myWork.tasks.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500 dark:border-slate-700">
+                    คุณยังไม่มีงานที่ได้รับมอบหมายในโครงการนี้
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {views.myWork.tasks.map((task) => (
+                      <article
+                        key={task.taskId}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-4 text-sm dark:border-slate-800 dark:bg-slate-900"
+                      >
+                        <div>
+                          <p className="font-medium">{task.title}</p>
+                          <p className="mt-0.5 font-mono text-xs text-slate-500">
+                            status={task.status} · weight={task.weight}
+                            {!task.countedInTotal ? " · (ไม่บวกซ้ำเพราะนับงานย่อยแล้ว)" : ""}
+                          </p>
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+        )}
+
+        {tab === "scheduling" && (!token || switcher.status === "ready") && (
+          <section className="space-y-5">
+            <header>
+              <h1 className="text-2xl font-semibold tracking-tight">
+                นัดหมายและกล่องแจ้งเตือน (Scheduling & Inbox)
+              </h1>
+              <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+                กล่องแจ้งเตือนและหน้าจัดนัดอ่านจากแหล่งความจริงเดียวกัน ตรวจเวลาว่างซ้ำก่อนจองจริง
+              </p>
+            </header>
+            {!token ? (
+              <p className="text-sm text-slate-500">เข้าสู่ระบบเพื่อดูคำขอนัดหมายและกล่องแจ้งเตือน</p>
+            ) : !views || views.schedulingRequests.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500 dark:border-slate-700">
+                ยังไม่มีคำขอนัดหมายในโครงการนี้
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {views.schedulingRequests.map((req) => {
+                  const inboxMatch = views.schedulingInbox.find((i) => i.requestId === req.id);
+                  return (
+                    <article
+                      key={req.id}
+                      className="rounded-xl border border-slate-200 bg-white p-4 text-xs dark:border-slate-800 dark:bg-slate-900"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h2 className="text-sm font-semibold">{req.title}</h2>
+                        <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 font-mono text-[11px] font-medium text-indigo-900 dark:bg-indigo-950 dark:text-indigo-200">
+                          status={req.status} · v{req.version}
+                        </span>
+                      </div>
+                      <p className="mt-1 font-mono text-slate-500">
+                        slot={req.slotStart} → {req.slotEnd}
+                        {req.externalEventId ? ` · event=${req.externalEventId}` : ""}
+                      </p>
+                      {inboxMatch && (
+                        <p className="mt-1 font-mono text-[11px] text-emerald-700 dark:text-emerald-300">
+                          Inbox sync: status={inboxMatch.status} · needsAction=
+                          {String(inboxMatch.needsAction)} · deliveries=
+                          {inboxMatch.deliveries.length}
+                        </p>
+                      )}
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        {req.status === "pending" && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleRespondSchedulingCard(req.id, req.version, "accept")
+                              }
+                              className="rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-700"
+                            >
+                              ตอบรับ (Accept)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleRespondSchedulingCard(
+                                  req.id,
+                                  req.version,
+                                  "discuss",
+                                  "ขอคุยเวลาเพิ่มเติม",
+                                )
+                              }
+                              className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
+                            >
+                              ขอคุยเพิ่ม (Discuss)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleRespondSchedulingCard(
+                                  req.id,
+                                  req.version,
+                                  "decline",
+                                  "ติดภารกิจช่วงเวลานี้",
+                                )
+                              }
+                              className="rounded-md border border-rose-300 bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-800 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950 dark:text-rose-200"
+                            >
+                              ปฏิเสธพร้อมเหตุผล (Decline)
+                            </button>
+                          </>
+                        )}
+                        {req.status === "approved" && (
+                          <button
+                            type="button"
+                            onClick={() => void handleBookSchedulingRequest(req.id)}
+                            className="rounded-md bg-indigo-600 px-3 py-1 text-xs font-medium text-white hover:bg-indigo-700"
+                          >
+                            ตรวจเวลาซ้ำและจองนัด (Book Approved)
+                          </button>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+
+        {tab === "team" && (!token || switcher.status === "ready") && (
+          <section className="space-y-5">
+            <header>
+              <h1 className="text-2xl font-semibold tracking-tight">
+                จัดการทีมและสุขภาพการเชื่อมต่อ (Team Admin)
+              </h1>
+              <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+                สงวนสิทธิ์เฉพาะ Owner / Maintainer สำหรับตรวจสอบสุขภาพการเชื่อมต่อและสิทธิ์สมาชิก
+              </p>
+            </header>
+            {!token ? (
+              <p className="text-sm text-slate-500">เข้าสู่ระบบด้วยบัญชีหัวหน้าโครงการเพื่อจัดการทีม</p>
+            ) : !views?.teamAdmin ? (
+              <div
+                role="alert"
+                className="rounded-xl border border-amber-300 bg-amber-50 p-5 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-100"
+              >
+                บัญชีนี้ไม่มีสิทธิ์จัดการทีม (เฉพาะ Owner / Maintainer ของโครงการ)
+              </div>
+            ) : (
+              <div className="space-y-5">
+                <div className="space-y-2.5">
+                  <h2 className="text-base font-semibold">สุขภาพการเชื่อมต่อ (Integration Health)</h2>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {views.teamAdmin.integrationHealth.map((item) => (
+                      <article
+                        key={item.provider}
+                        className="rounded-xl border border-slate-200 bg-white p-4 text-xs dark:border-slate-800 dark:bg-slate-900"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-sm font-semibold">{item.provider}</span>
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 font-mono text-[11px] font-medium ${
+                              item.status === "healthy"
+                                ? "bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200"
+                                : item.status === "degraded"
+                                  ? "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200"
+                                  : "bg-rose-100 text-rose-900 dark:bg-rose-950 dark:text-rose-200"
+                            }`}
+                          >
+                            {item.status}
+                          </span>
+                        </div>
+                        <p className="mt-1.5 text-slate-600 dark:text-slate-400">{item.detail}</p>
+                      </article>
+                    ))}
+                  </div>
+                </div>
+                <div className="space-y-2.5">
+                  <h2 className="text-base font-semibold">
+                    สมาชิกโครงการ ({views.teamAdmin.members.length})
+                  </h2>
+                  {views.teamAdmin.members.map((member) => (
+                    <article
+                      key={member.userId}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3.5 text-xs dark:border-slate-800 dark:bg-slate-900"
+                    >
+                      <div>
+                        <p className="text-sm font-medium">{member.displayName}</p>
+                        <p className="font-mono text-slate-500">
+                          {member.email} · role={member.role} · status={member.status}
+                        </p>
+                      </div>
+                    </article>
+                  ))}
+                </div>
               </div>
             )}
           </section>

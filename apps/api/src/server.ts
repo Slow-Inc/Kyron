@@ -2,8 +2,14 @@ import { PGlite } from "@electric-sql/pglite";
 import { ConfigError, parseApiConfig } from "@kyron/config";
 import {
   applyMigrations,
+  type CalendarBookingProvider,
+  type CardDeliveryTransport,
   confirmDecisionDraft,
+  connectGoogleCalendar,
   createDecisionDraft,
+  createSchedulingRequest,
+  enqueueSchedulingDeliveries,
+  type FreeBusyProvider,
   supersedeDecision,
   uploadDocumentRevision,
 } from "@kyron/database";
@@ -145,7 +151,47 @@ async function createLocalSeededDb() {
     effectiveAt: "2026-11-01T09:00:00.000Z",
   });
 
-  return db;
+  // Seed P6 scheduling demo data in proj-alpha (connected calendars + pending request).
+  const localCalSecret = "kyron-local-demo-calendar-secret-0123456789";
+  await connectGoogleCalendar(
+    db,
+    "user-lead",
+    {
+      accountEmail: "lead@example.com",
+      scopes: [
+        "https://www.googleapis.com/auth/calendar.freebusy",
+        "https://www.googleapis.com/auth/calendar.events",
+      ],
+      accessToken: "demo-lead-token",
+    },
+    localCalSecret,
+  );
+  await connectGoogleCalendar(
+    db,
+    "user-dev",
+    {
+      accountEmail: "dev@example.com",
+      scopes: [
+        "https://www.googleapis.com/auth/calendar.freebusy",
+        "https://www.googleapis.com/auth/calendar.events",
+      ],
+      accessToken: "demo-dev-token",
+    },
+    localCalSecret,
+  );
+  const demoSched = await createSchedulingRequest(db, "user-lead", "proj-alpha", {
+    title: "Architecture Sign-Off (Webhook Migration)",
+    slotStart: "2026-12-22T09:00:00.000Z",
+    slotEnd: "2026-12-22T10:00:00.000Z",
+    participantIds: ["user-lead", "user-dev"],
+    expiresAt: "2027-01-15T18:00:00.000Z",
+  });
+  await enqueueSchedulingDeliveries(db, "user-lead", "proj-alpha", demoSched.id, [
+    "web_inbox",
+    "discord_card",
+  ]);
+
+  return { db, localCalSecret };
 }
 
 function createLocalGroundedTransport(): OpenCodeSessionTransport {
@@ -241,9 +287,39 @@ function createLocalGroundedTransport(): OpenCodeSessionTransport {
 
 async function main() {
   const config = parseApiConfig(process.env);
-  const db = await createLocalSeededDb();
+  const { db, localCalSecret } = await createLocalSeededDb();
+  const createdEvents = new Map<string, string>();
+  let evtSeq = 0;
+
+  const freeBusyProvider: FreeBusyProvider = {
+    async getBusyIntervals() {
+      return { ok: true, busy: [] };
+    },
+  };
+  const calendarBookingProvider: CalendarBookingProvider = {
+    async findEventByBookingKey({ bookingKey }) {
+      const eventId = createdEvents.get(bookingKey);
+      return eventId ? { found: true, eventId } : { found: false };
+    },
+    async createEvent({ bookingKey }) {
+      evtSeq += 1;
+      const eventId = `demo-gcal-${evtSeq}`;
+      createdEvents.set(bookingKey, eventId);
+      return { eventId };
+    },
+  };
+  const schedulingCardTransport: CardDeliveryTransport = {
+    async sendCard({ deliveryKey }) {
+      return { externalMessageId: `demo-card-${deliveryKey}` };
+    },
+  };
+
   const app = buildApp(config, {
     db,
+    calendarEncryptionSecret: localCalSecret,
+    freeBusyProvider,
+    calendarBookingProvider,
+    schedulingCardTransport,
     assistantTransport: createLocalGroundedTransport(),
   });
   await app.listen({ host: config.API_HOST, port: config.API_PORT });

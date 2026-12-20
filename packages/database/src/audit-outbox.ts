@@ -122,17 +122,17 @@ export async function deliverPendingOutbox(
   db: SqlExecutor,
   deliver: (event: OutboxEvent) => Promise<void>,
 ): Promise<{ delivered: number; failed: number }> {
-  const pending = await withUserContext(db, null, (tx) =>
+  const claimed = await withUserContext(db, null, (tx) =>
     tx.query<OutboxRow>(
       `SELECT id, event_id, project_id, topic, payload, status, attempts
-       FROM kyron_list_pending_outbox()`,
+       FROM kyron_claim_pending_outbox()`,
     ),
   );
 
   let delivered = 0;
   let failed = 0;
 
-  for (const row of pending.rows) {
+  for (const row of claimed.rows) {
     const event = OutboxEventSchema.parse({
       id: row.id,
       eventId: row.event_id,

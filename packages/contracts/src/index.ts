@@ -204,7 +204,7 @@ export const UpdateApiPlanRequestSchema = z.object({
 
 export const AuditEntityTypeSchema = z.enum(["feature", "task", "api_plan"]);
 export const AuditActionSchema = z.enum(["created", "updated", "deleted"]);
-export const OutboxStatusSchema = z.enum(["pending", "delivered", "failed"]);
+export const OutboxStatusSchema = z.enum(["pending", "processing", "delivered", "failed"]);
 
 export const AuditEventSchema = z.object({
   id: z.string().min(1),

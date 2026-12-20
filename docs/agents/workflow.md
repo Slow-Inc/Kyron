@@ -32,7 +32,7 @@ Hard ordering: **PRD → issues → PR**. Never open a PR without a referenced i
 
 ## Verification mandate
 
-`bun run verify` runs `docs:lint`, `lint` (Biome), `typecheck` (tsc), and `test` (Vitest). `.claude/t4.json` runs `bun install --frozen-lockfile --silent && bun run verify` so `t4-gate` works in a freshly created worktree that has no `node_modules`.
+`bun run verify` runs `docs:lint`, `lint` (Biome), `typecheck` (tsc), and `test` (Vitest). `.claude/t4.json` runs `bun install --frozen-lockfile --silent && bun run verify && bun run build` so `t4-gate` works in a freshly created worktree that has no `node_modules` and matches CI's `build` job.
 
 **The CI checks are `docs` (markdown lint), `guards` (`check-issue-ref`, `check-gate-ledger`, `tests/ci` unit tests), `lint`, `typecheck`, `test`, `build` (in `t4-verify.yml`), and `opencode-gate` (the OpenCode merge gate, #75, in `opencode-review.yml`).** Ruleset `T4 main gate` (`29153481`) and classic branch protection require `docs`, `guards`, and `opencode-gate` today, and add `lint`/`typecheck`/`test`/`build` once Phase 1 merges (ADR 0001). Do not add a job that runs a script the repo does not have — a permanently red check teaches everyone to ignore red. `check-tree-budget` runs only in the local pre-push hook: a CI checkout is always clean, so there it could never fail.
 
@@ -203,7 +203,7 @@ With the gate on, `code-review=ran` and `scrutinize=ran` mean OpenCode reviewed 
 
 ## Verification mandate
 
-`bun run verify` รัน `docs:lint`, `lint` (Biome), `typecheck` (tsc) และ `test` (Vitest) โดย `.claude/t4.json` รัน `bun install --frozen-lockfile --silent && bun run verify` เพื่อให้ `t4-gate` ทำงานได้ใน worktree ใหม่ที่ยังไม่มี `node_modules`
+`bun run verify` รัน `docs:lint`, `lint` (Biome), `typecheck` (tsc) และ `test` (Vitest) โดย `.claude/t4.json` รัน `bun install --frozen-lockfile --silent && bun run verify && bun run build` เพื่อให้ `t4-gate` ทำงานได้ใน worktree ใหม่ที่ยังไม่มี `node_modules` และตรงกับ `build` job บน CI
 
 **CI check คือ `docs` (markdown lint), `guards` (`check-issue-ref`, `check-gate-ledger`, unit test ใน `tests/ci`), `lint`, `typecheck`, `test`, `build` (ใน `t4-verify.yml`) และ `opencode-gate` (OpenCode merge gate, #75, ใน `opencode-review.yml`)** ruleset `T4 main gate` (`29153481`) และ classic branch protection บังคับ `docs`, `guards` และ `opencode-gate` อยู่แล้ว และจะเพิ่ม `lint`/`typecheck`/`test`/`build` หลัง Phase 1 merge (ADR 0001) ห้ามเพิ่ม job ที่รัน script ที่ยังไม่มี — check ที่แดงตลอดสอนให้ทุกคนชินกับสีแดง · `check-tree-budget` รันเฉพาะใน pre-push hook บนเครื่อง เพราะ CI checkout สะอาดเสมอ มันจึงแดงใน CI ไม่ได้
 

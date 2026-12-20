@@ -158,11 +158,29 @@ describe("P1-05 (#31): Audit trail and transactional outbox deduplication", () =
       );
       expect(outboxState.rows[0]).toEqual({ status: "pending", attempts: 2 });
 
-      // Simulated worker restart picks up the pending event and delivers it once.
-      const afterRestart = await deliverPendingOutbox(db, async (event) => {
+      // Simulated overlapping concurrent workers must claim atomically and invoke deliver ONLY ONCE.
+      let releaseFirst!: () => void;
+      const firstStarted = new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
+      let callbackCalls = 0;
+
+      const workerA = deliverPendingOutbox(db, async (event) => {
+        callbackCalls += 1;
+        releaseFirst();
+        await new Promise((resolve) => setTimeout(resolve, 25));
         deliveredIds.push(event.eventId);
       });
-      expect(afterRestart).toEqual({ delivered: 1, failed: 0 });
+      await firstStarted;
+      const workerB = deliverPendingOutbox(db, async (event) => {
+        callbackCalls += 1;
+        deliveredIds.push(event.eventId);
+      });
+
+      const [resA, resB] = await Promise.all([workerA, workerB]);
+      expect(resA.delivered + resB.delivered).toBe(1);
+      expect(resA.failed + resB.failed).toBe(0);
+      expect(callbackCalls).toBe(1);
       expect(deliveredIds).toEqual(["task:task-1:v2:updated"]);
 
       // Another retry / restart finds zero pending events and never duplicates delivery.

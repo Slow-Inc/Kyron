@@ -22,7 +22,7 @@ CREATE TABLE outbox_events (
   project_id text NOT NULL,
   topic text NOT NULL,
   payload jsonb NOT NULL DEFAULT '{}'::jsonb,
-  status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'delivered', 'failed')),
+  status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'processing', 'delivered', 'failed')),
   attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
   delivered_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -56,7 +56,7 @@ CREATE POLICY outbox_events_editor_write ON outbox_events
   USING (kyron_is_project_editor(project_id))
   WITH CHECK (kyron_is_project_editor(project_id));
 
-CREATE OR REPLACE FUNCTION kyron_list_pending_outbox()
+CREATE OR REPLACE FUNCTION kyron_claim_pending_outbox()
 RETURNS TABLE (
   id text,
   event_id text,
@@ -67,14 +67,21 @@ RETURNS TABLE (
   attempts integer
 )
 LANGUAGE sql
-STABLE
 SECURITY DEFINER
 SET search_path = public
 AS $$
-  SELECT o.id, o.event_id, o.project_id, o.topic, o.payload, o.status, o.attempts
-  FROM outbox_events o
-  WHERE o.status = 'pending'
-  ORDER BY o.created_at, o.id;
+  WITH claimed AS (
+    SELECT o.id
+    FROM outbox_events o
+    WHERE o.status = 'pending'
+    ORDER BY o.created_at, o.id
+    FOR UPDATE SKIP LOCKED
+  )
+  UPDATE outbox_events o
+  SET status = 'processing'
+  FROM claimed
+  WHERE o.id = claimed.id
+  RETURNING o.id, o.event_id, o.project_id, o.topic, o.payload, o.status, o.attempts;
 $$;
 
 CREATE OR REPLACE FUNCTION kyron_mark_outbox_delivered(p_id text)
@@ -90,7 +97,7 @@ BEGIN
   SET status = 'delivered',
       attempts = attempts + 1,
       delivered_at = now()
-  WHERE id = p_id AND status = 'pending'
+  WHERE id = p_id AND status = 'processing'
   RETURNING id INTO updated_id;
   RETURN updated_id IS NOT NULL;
 END;
@@ -106,13 +113,14 @@ DECLARE
   updated_id text;
 BEGIN
   UPDATE outbox_events
-  SET attempts = attempts + 1
-  WHERE id = p_id AND status = 'pending'
+  SET status = 'pending',
+      attempts = attempts + 1
+  WHERE id = p_id AND status = 'processing'
   RETURNING id INTO updated_id;
   RETURN updated_id IS NOT NULL;
 END;
 $$;
 
-GRANT EXECUTE ON FUNCTION kyron_list_pending_outbox() TO kyron_app;
+GRANT EXECUTE ON FUNCTION kyron_claim_pending_outbox() TO kyron_app;
 GRANT EXECUTE ON FUNCTION kyron_mark_outbox_delivered(text) TO kyron_app;
 GRANT EXECUTE ON FUNCTION kyron_record_outbox_attempt(text) TO kyron_app;

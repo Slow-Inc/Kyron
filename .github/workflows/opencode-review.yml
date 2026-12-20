@@ -169,3 +169,62 @@ jobs:
         # Exits 1 (red) only for config or security causes, or when GitHub refuses the
         # notice (401/403), so a PR is never left with neither review nor notice; else 0.
         run: python3 -I _trusted/opencode/post.py notice "$RUNNER_TEMP/opencode-cause" "$GITHUB_REPOSITORY" "$PR" "$HEAD_SHA"
+
+  # Server-side merge gate (issue #75): the `opencode-gate` required status check.
+  # LOCAL PATCH (Kyron, 2026-12-20): not in the xeno-skills bundle; re-running
+  # setup-opencode.sh --force would drop it. The local hook `t4-opencode-gate` binds
+  # only Claude; this job runs that same hook in CI, so a merge on the web is held to
+  # the same rules (clean Verdict at the head, every bot thread resolved and answered
+  # or outdated, independent review on riskPaths, fallback markers, round cap).
+  # It runs after `review` unless the run was cancelled (a newer push), including skipped (Dependabot, fork,
+  # draft): with no review at the head it is red until the fallback markers exist,
+  # as the hook requires. Thread replies and marker comments do not trigger a run:
+  # re-run only this job with `gh run rerun --job <job-id>`.
+  opencode-gate:
+    needs: review
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      checks: read
+    steps:
+      - name: Checkout trusted gate (PR base revision)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: _trusted-base
+          sparse-checkout: |
+            .claude
+            .github/opencode
+          persist-credentials: false
+      - name: Checkout PR head gate script (bootstrap fallback)
+        # Used only while the base lacks the script (the bootstrap PR, #75). Deleting
+        # the script later is a .github/ change, so it needs a code-owner approval
+        # (CODEOWNERS, #79). A failed fetch must not turn the job red before the hook
+        # decides.
+        if: ${{ hashFiles('_trusted-base/.github/opencode/merge-gate-check.sh') == '' }}
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: _head
+          sparse-checkout: .github/opencode
+          persist-credentials: false
+      - name: Run the OpenCode merge gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # The hook and .claude/t4.json always come from the base revision.
+          CLAUDE_PROJECT_DIR: ${{ github.workspace }}/_trusted-base
+        run: |
+          set -euo pipefail
+          script=_trusted-base/.github/opencode/merge-gate-check.sh
+          if [ ! -f "$script" ]; then
+            echo "::warning::The base revision has no merge-gate-check.sh yet (bootstrap); using the PR head copy."
+            script=_head/.github/opencode/merge-gate-check.sh
+          fi
+          bash "$script" "$PR" "$HEAD_SHA" "$GITHUB_REPOSITORY"

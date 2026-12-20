@@ -78,6 +78,7 @@ DONE.md                   # ship log
 | `bun run verify` | รัน `docs:lint` และชุดทดสอบ Phase 0 spikes ทั้ง 6 ชุด (`.claude/t4.json` คง local ship gate แบบเร็วไว้ที่ `docs:lint` จนกว่าโค้ด Phase 1 จะลง — ดู `docs/agents/workflow.md`) |
 | `git config core.hooksPath .githooks` | เปิด guard ของ git ครั้งเดียวต่อ clone |
 | `gh pr checks <n> --watch` | รอ CI |
+| `python3 -I -m unittest discover -s tests/ci -p "test_*.py"` | test ของ script ใน CI (รันใน `guards`) |
 
 ยังไม่มี `lint` / `typecheck` / `test` / `build` ของแอปพลิเคชัน (จะเพิ่มใน Phase 1 เมื่อสร้าง package แรก) — **ห้ามเพิ่ม CI job ที่รัน script ที่ไม่มีอยู่** check ที่แดงตลอดสอนให้ทุกคนมองข้าม check ที่แดง
 
@@ -87,7 +88,7 @@ DONE.md                   # ship log
 |---|---|---|
 | `.claude/hooks/` (PreToolUse) | `gh pr create` ที่ไม่อ้าง issue · git อันตราย (`reset --hard`, force-push, `clean -f`, `branch -D`) · ก่อน `gh pr merge` รัน `verify` เอง · `t4-opencode-gate` (เปิดอยู่) | เฉพาะ Claude Code และเฉพาะคำสั่งที่ hook เห็นเป็น tool call |
 | `.githooks/pre-push` | issue reference · tree budget (25 tracked / 50 untracked) · `T4-Gates:` trailer ครบ 5 gate · `wip/*` เป็น escape hatch | ทุก agent และทุกคนบน clone นี้ — แต่เป็น opt-in ต่อ clone (`core.hooksPath`) |
-| CI required checks บน `main` | `docs` (markdown lint) + `guards` (issue reference + gate ledger) | ทุกคน รวมถึงคน merge บนเว็บ — ruleset `T4 main gate` (`id 29153481`) + classic branch protection: ห้าม push ตรง, force-push, ลบ branch · เหตุผลที่ใช้สองชั้นอยู่ใน ADR 0001 |
+| CI required checks บน `main` | `docs` (markdown lint) + `guards` (issue reference + gate ledger + `tests/ci` unit tests) + `opencode-gate` (OpenCode merge gate, #75) | ทุกคน รวมถึงคน merge บนเว็บ — ruleset `T4 main gate` (`id 29153481`) + classic branch protection: ห้าม push ตรง, force-push, ลบ branch · เหตุผลที่ใช้สองชั้นอยู่ใน ADR 0001 |
 | OpenCode reviewer | review จากโมเดลที่สองบนทุก PR + merge gate | review โพสต์จริงแล้ว · **สวิตช์ gate เปิดแล้ว** (`requireOpenCodeReview: true`) — บล็อก merge จนกว่า review ที่ head สุดท้ายจะได้ `Verdict: 0 blocker, 0 major` |
 | ไม่ได้บังคับด้วยเครื่อง | TDD order · ความลึกของการ review · คุณภาพการแปลไทย | วินัยของ agent |
 
@@ -124,7 +125,7 @@ single-context: glossary อยู่ `docs/agents/domain.md`, ADR อยู่ 
 ## ตัดสินใจไว้แล้ว / ช่องว่างที่รู้ตัว
 
 - **Tier: Seed** — memory layer มาก่อน, `PRODUCT.md` สร้างแล้วใน Phase 0 ส่วน `CONTEXT.md` / `UBIQUITOUS_LANGUAGE.md` สร้างเมื่อมีคำหรือการตัดสินใจระดับแอปพลิเคชันจริง
-- **CI ต้องทำงานจริง** — วันนี้คือ `docs` (markdown lint) + `guards`; สี่ check ของโค้ดจะเพิ่มเมื่อมี package แรก
+- **CI ต้องทำงานจริง** — วันนี้คือ `docs` (markdown lint) + `guards` + `opencode-gate` (#75); สี่ check ของโค้ดจะเพิ่มเมื่อมี package แรก
 - **OpenCode reviewer และ merge gate เปิดใช้งานแล้ว** (#2) — Console service account 2 ตัว, repo variable 2 ตัว และ GitHub App พร้อม; review จาก `opencode-agent[bot]` โพสต์จริงแล้ว (ลำดับรอบและ run id อยู่ใน `DONE.md` และ `docs/agents/opencode-setup.md`) และ `requireOpenCodeReview: true` ถูกเปิดใช้งานใน `.claude/t4.json` · ระวัง `OpenCode stalled` จาก watchdog ซึ่งโพสต์ notice แทน review (ดู `docs/agents/opencode-setup.md`)
 - **Bundled markdown ของ OpenCode ถูกยกเว้นจาก lint** เพราะต้อง byte-identical กับ upstream
 - **Skill ใน harness (ไม่ใช่ของ repo)** — superpowers ติดตั้งแล้ว และ `to-prd` / `to-issues` / `setup-matt-pocock-skills` ถูกเปิดให้ model เรียกได้ในเครื่องนี้ (upstream ตั้ง `disable-model-invocation: true` ไว้) สถานะนี้ไม่ติดไปกับ repo

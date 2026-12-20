@@ -40,6 +40,16 @@ repo นี้เป็น public อยู่ใต้ org `Slow-Inc` และ
 
 required approval เป็น **0** ตั้งใจ: repo นี้ agent เป็นผู้พัฒนาและยังไม่มี reviewer มนุษย์คนที่สอง
 การบังคับ approval ที่ agent ให้ตัวเองคือพิธีกรรม · เพิ่มเป็น 1 ทันทีที่มีคนที่สองบน repo
+(2026-12-20, #79: ค่านี้ยังเป็น 0 ตามที่อ่านกลับ `required_approving_review_count: 0` แต่ PR ที่แตะ path ใน
+`.github/CODEOWNERS` ต้องได้ approve จาก code owner เพราะเปิด `require_code_owner_reviews: true` แล้ว
+PR อื่นยังไม่ต้องมี approval)
+
+**Update 2026-12-20 (#75):** เพิ่ม context `opencode-gate` (job ใน `.github/workflows/opencode-review.yml`)
+เข้าทั้ง ruleset `29153481` และ classic branch protection ชุด context จึงเป็น `docs`, `guards`, `opencode-gate`
+ทั้งสองที่ (อ่านกลับด้วย `gh api repos/Slow-Inc/Kyron/rulesets/29153481` และ
+`gh api repos/Slow-Inc/Kyron/branches/main/protection` แล้ว) · ข้อจำกัด: workflow บน `pull_request` อ่านจาก PR
+เอง collaborator ที่ push ได้จึงแก้ job ให้ผ่านได้ (ดู `docs/agents/workflow.md` → Limits) จึงเปิด
+`require_code_owner_reviews` บน classic branch protection คู่กับ `.github/CODEOWNERS` ที่ครอบ `.github/`, `.claude/` และไฟล์ที่ required check รันหรืออ่าน (#79)
 
 ## Alternatives considered (ทางเลือกที่พิจารณาแล้ว)
 
@@ -53,7 +63,7 @@ required approval เป็น **0** ตั้งใจ: repo นี้ agent �
 
 ## Consequences (ผลที่ตามมา)
 
-- merge เข้า `main` ต้องผ่าน PR และ check `docs` + `guards` ต้องเขียวบน head ที่ up-to-date;
+- merge เข้า `main` ต้องผ่าน PR และ check `docs` + `guards` + `opencode-gate` (ตั้งแต่ #75) ต้องเขียวบน head ที่ up-to-date;
   push ตรง, force-push และการลบ `main` ถูกปฏิเสธ (ยืนยันด้วย `gh api .../branches/main/protection`
   แล้ว ไม่ใช่สันนิษฐาน)
 - ใครจะเพิ่ม required check ของโค้ด (`lint` / `typecheck` / `test` / `build`) ต้องเพิ่มใน **ทั้งสองที่**

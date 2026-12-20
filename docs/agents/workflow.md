@@ -34,7 +34,7 @@ Hard ordering: **PRD → issues → PR**. Never open a PR without a referenced i
 
 No application packages exist yet (`apps/` and `packages/` land in Phase 1). In `package.json`, `bun run verify` runs `docs:lint` and the six Phase 0 spike suites (`test:opencode`, `test:discord`, `test:voice`, `test:github`, `test:calendar`, `test:providers`), while `.claude/t4.json` keeps the fast local ship gate at `bun install --frozen-lockfile --silent && bun run docs:lint` until application code lands. The install step is not optional: `t4-gate` runs in a freshly created worktree that has no `node_modules`.
 
-**The required status checks on `main` are `docs` (markdown lint) and `guards` (`check-issue-ref`, `check-gate-ledger`).** `t4-verify.yml` runs both on every pull request; the ruleset that requires them is created once this PR's checks have run green once, because GitHub cannot require a check it has never seen. When the first code lands, add `lint` / `typecheck` / `test` / `build` as separate jobs, require them in the ruleset, and set `verify` in `.claude/t4.json` to a fast local command that matches them. Do not add a job that runs a script the repo does not have — a permanently red check teaches everyone to ignore red. `check-tree-budget` runs only in the local pre-push hook: a CI checkout is always clean, so there it could never fail.
+**The required status checks on `main` are `docs` (markdown lint), `guards` (`check-issue-ref`, `check-gate-ledger`, `tests/ci` unit tests) and `opencode-gate` (the OpenCode merge gate, #75).** `t4-verify.yml` runs `docs` and `guards`, and `opencode-review.yml` runs `opencode-gate`, on every pull request; ruleset `T4 main gate` (`29153481`) and the classic branch protection require all three (ADR 0001). A new check can be required only after it has run once, because GitHub cannot require a check it has never seen. When the first code lands, add `lint` / `typecheck` / `test` / `build` as separate jobs, require them in the ruleset, and set `verify` in `.claude/t4.json` to a fast local command that matches them. Do not add a job that runs a script the repo does not have — a permanently red check teaches everyone to ignore red. `check-tree-budget` runs only in the local pre-push hook: a CI checkout is always clean, so there it could never fail.
 
 So for a docs change, the honest report is: `bun run docs:lint` → the counts it printed. Not "verified", not "tested", not "works".
 
@@ -71,7 +71,7 @@ Each job runs the shared OpenCode action:
 
 **Which skills run is computed, not chosen by the model.** `post.py` reads `conditionalSkills` from `.github/opencode/config.json`: `code-review`, `scrutinize` and `simplify` run on every review, `t4-gates` runs last, `security-review` runs when a changed path matches the security pattern (`.env`, `.github/`, `.claude/`, `.opencode/`, `.githooks/`), `test-quality` runs on code changes, and `architecture-audit` runs in the weekly audit only. The prompt names the skills to run and the ones to skip with their reason. `karpathy-guidelines` is applied by the prompt and by `simplify`.
 
-The summary ends with **`Verdict: <n> blocker, <n> major`**, computed by `post.py` — it counts every `[blocker]`/`[major]` tag in the summary and inline bodies, overcounting rather than undercounting. A review missing a section for a skill that ran, or the `Skipped:` line, is not posted. The merge gate parses that line: do not change the format without changing `.claude/hooks/t4-opencode-gate`.
+The summary ends with **`Verdict: <n> blocker, <n> major`**, computed by `post.py` — it counts every `[blocker]`/`[major]` tag in the summary and inline bodies, overcounting rather than undercounting. A review missing a section for a skill that ran, or the `Skipped:` line, is not posted. The merge gate parses that line, in the hook and in the `opencode-gate` CI job that runs the hook: do not change the format without changing `.claude/hooks/t4-opencode-gate`.
 
 ### When OpenCode is unavailable
 
@@ -94,6 +94,8 @@ The idle budget is the margin over one silent model turn. Free models are refuse
 This is the before-merge review policy. It supersedes any wording that calls the OpenCode review advisory only. **The gate is ON**: `"requireOpenCodeReview": true` in `.claude/t4.json` (enabled in #2 after `opencode-agent[bot]` posted real reviews at head SHAs; see `docs/agents/opencode-setup.md`). Merging requires a clean review (`Verdict: 0 blocker, 0 major`) at the final head SHA.
 
 **The hook is the real gate.** `t4-opencode-gate` runs on Bash, PowerShell and Monitor commands and on GitHub MCP merge tools. It is on when `"requireOpenCodeReview": true` is set in the working-tree `.claude/t4.json` **or** in the default branch's copy, which it reads with `gh api`. When the default branch has it on, that copy's settings win (bot login, `riskPaths`, round cap), so an uncommitted edit or an old worktree cannot switch it off. The config is read from the repo the merge **targets** (`--repo`, `-R`, a PR URL), not only the one the project directory resolves to. An HTTP 404 for that config means the gate is off there; every other read error denies.
+
+**CI runs the same gate (issue #75).** The `opencode-gate` job in `opencode-review.yml` runs `t4-opencode-gate` from the PR base revision on a synthetic `gh pr merge` of the PR at its head SHA, through `.github/opencode/merge-gate-check.sh`, and is red whenever the hook would deny. It is a required status check on `main`, in both the ruleset and the classic branch protection (ADR 0001, added 2026-12-20), so a merge on the web meets the same rules as a merge by Claude. A PR opened before this job existed waits as "Expected" until its next event (a push, reopen or ready-for-review) runs the workflow, which on `pull_request` is read from the merge commit and so already contains the job. The loop is: OpenCode reports a finding, the check goes red, you push a fix, the new head gets a new review, and the check reruns, until it is green. It runs after `review` whatever that job's result. Thread replies, resolutions and marker comments do not start a run: re-run only this job with `gh run rerun --job <job-id>` (`--failed` would also re-run a failed `review` and call OpenCode again).
 
 ### Who reviews
 
@@ -150,14 +152,15 @@ With the gate on, `code-review=ran` and `scrutinize=ran` mean OpenCode reviewed 
 
 ### Limits
 
-- **It binds Claude only.** A human merging on the web is not seen by the hook. Server-side required checks are the backstop: today they are `docs` and `guards`.
+- **The hook binds Claude only.** A human merging on the web is not seen by the hook. Server-side required checks are the backstop: `docs`, `guards` and `opencode-gate`, which runs this hook in CI (#75).
+- **A required check is only as strong as who can edit workflows.** On `pull_request` the workflow file comes from the PR itself, so anyone whose PR gets a workflow run (a collaborator, or a fork author once the run is approved) can change the `opencode-gate` job, or add another job with that name, and make it pass. The same holds for `docs` and `guards`. `pull_request_target` does not close this: the PR can still add a `pull_request` job with the same name. It holds against honest mistakes and web merges, not against a PR that edits CI on purpose, which is why a change to `.github/workflows/**` is a risk path that needs the independent review; so `.github/CODEOWNERS` makes the repo admins owners of `.github/`, `.claude/` and every file a required check runs or reads (`.githooks/`, `tests/ci/`, `package.json`, `bun.lock`, `.markdownlint-cli2.jsonc`), and the branch protection on `main` requires a code-owner approval from someone other than the author (#79).
 - **How it blocks.** A PreToolUse `deny` JSON on stdout with exit 0, like `t4-gate`, never an exit code: on Windows `run-hook.cmd` runs `exit /b %ERRORLEVEL%` inside a `( … )` block, which expands to 0 at parse time. Allow = exit 0 with empty stdout.
 - **Fail closed:** a `gh` or API error, GraphQL `errors`, a checker crash, output that is not one deny object, an unexpected exit or signal, perl missing while the switch is on locally, the 100 s `gh` budget, and a hook timeout (`timeout: 150`, `onFailure: "block"`).
 - **"Trusted" is identity-based.** The agent posts as the OWNER account too, so a trusted reply does not prove a human wrote it.
 - **A text hook cannot see indirect forms:** `$(…)`, a variable holding the command, encoded commands, a script written in one call and run in another. The ruleset is the backstop.
 - `run-hook.cmd` exits 0 when bash is missing (fail-open), one more reason the gate relies on the deny JSON.
 - More than 100 review threads on a PR is blocked: the gate does not page them.
-- Dependabot PRs get no OpenCode review (bot authors are skipped): use the fallback.
+- Dependabot PRs get no OpenCode review (bot authors are skipped), and `opencode-gate` is required for them too, so they stay red until a trusted person posts the fallback marker `<!-- t4:opencode-fallback head=<sha> reason="dependabot" -->` and, when the bump touches `.github/workflows/**`, the independent-review marker, then re-runs the `opencode-gate` job.
 
 ## Docs language
 
@@ -202,7 +205,7 @@ With the gate on, `code-review=ran` and `scrutinize=ran` mean OpenCode reviewed 
 
 ยังไม่มีโค้ดแอปพลิเคชัน (`apps/` และ `packages/` จะเริ่มใน Phase 1) ใน `package.json` คำสั่ง `bun run verify` รัน `docs:lint` และชุดทดสอบ Phase 0 spikes ทั้ง 6 ชุด (`test:opencode`, `test:discord`, `test:voice`, `test:github`, `test:calendar`, `test:providers`) ขณะที่ `.claude/t4.json` คง local ship gate แบบเร็วไว้ที่ `bun install --frozen-lockfile --silent && bun run docs:lint` จนกว่าโค้ดแอปพลิเคชันจะลง ขั้นติดตั้งข้ามไม่ได้เพราะ `t4-gate` รันใน worktree ใหม่ที่ยังไม่มี `node_modules`
 
-**required status check บน `main` วันนี้คือ `docs` (markdown lint) และ `guards` (`check-issue-ref`, `check-gate-ledger`)** `t4-verify.yml` รันทั้งสองตัวบนทุก pull request · ruleset ที่บังคับสอง check นี้ถูกสร้างหลัง check รันเขียวครั้งแรกใน PR นี้ เพราะ GitHub บังคับ check ที่มันยังไม่เคยเห็นไม่ได้ เมื่อโค้ดลงครั้งแรก ให้เพิ่ม `lint` / `typecheck` / `test` / `build` เป็น job แยก ตั้งเป็น required ใน ruleset และตั้ง `verify` ใน `.claude/t4.json` ให้เป็นคำสั่งเร็วที่ตรงกับ job พวกนั้น ห้ามเพิ่ม job ที่รัน script ที่ repo ยังไม่มี — check ที่แดงตลอดสอนให้ทุกคนชินกับสีแดง · `check-tree-budget` รันเฉพาะใน pre-push hook บนเครื่อง เพราะ CI checkout สะอาดเสมอ มันจึงแดงใน CI ไม่ได้
+**required status check บน `main` วันนี้คือ `docs` (markdown lint), `guards` (`check-issue-ref`, `check-gate-ledger`, unit test ใน `tests/ci`) และ `opencode-gate` (OpenCode merge gate, #75)** `t4-verify.yml` รัน `docs` กับ `guards` และ `opencode-review.yml` รัน `opencode-gate` บนทุก pull request · ruleset `T4 main gate` (`29153481`) และ classic branch protection บังคับทั้งสาม check (ADR 0001) check ใหม่จะบังคับได้ก็ต่อเมื่อเคยรันมาแล้วอย่างน้อยหนึ่งครั้ง เพราะ GitHub บังคับ check ที่มันยังไม่เคยเห็นไม่ได้ เมื่อโค้ดลงครั้งแรก ให้เพิ่ม `lint` / `typecheck` / `test` / `build` เป็น job แยก ตั้งเป็น required ใน ruleset และตั้ง `verify` ใน `.claude/t4.json` ให้เป็นคำสั่งเร็วที่ตรงกับ job พวกนั้น ห้ามเพิ่ม job ที่รัน script ที่ repo ยังไม่มี — check ที่แดงตลอดสอนให้ทุกคนชินกับสีแดง · `check-tree-budget` รันเฉพาะใน pre-push hook บนเครื่อง เพราะ CI checkout สะอาดเสมอ มันจึงแดงใน CI ไม่ได้
 
 ดังนั้นสำหรับการแก้ docs รายงานที่ซื่อตรงคือ: `bun run docs:lint` → ตัวเลขที่นับได้ ไม่ใช่ "verified", ไม่ใช่ "tested", ไม่ใช่ "works"
 
@@ -239,7 +242,7 @@ layer นี้ถูกติดตั้งใน PR bootstrap: workflow อ�
 
 **skill ที่จะรันถูกคำนวณไว้ ไม่ใช่ model เลือกเอง** `post.py` อ่าน `conditionalSkills` จาก `.github/opencode/config.json`: `code-review`, `scrutinize` และ `simplify` รันทุก review, `t4-gates` รันสุดท้าย, `security-review` รันเมื่อ path ที่เปลี่ยนตรง pattern ความปลอดภัย (`.env`, `.github/`, `.claude/`, `.opencode/`, `.githooks/`), `test-quality` รันเมื่อมีการเปลี่ยนโค้ด และ `architecture-audit` รันเฉพาะ audit รายสัปดาห์ prompt ระบุ skill ที่ต้องรันและ skill ที่ถูกข้ามพร้อมเหตุผล `karpathy-guidelines` ถูกใช้ผ่าน prompt และผ่าน `simplify`
 
-summary จบด้วย **`Verdict: <n> blocker, <n> major`** ซึ่ง `post.py` คำนวณ (นับทุก tag `[blocker]`/`[major]` ใน summary และ body ของ inline นับเกินดีกว่านับขาด) review ที่ขาด section ของ skill ที่รัน หรือขาดบรรทัด `Skipped:` จะไม่ถูกโพสต์ · merge gate อ่านบรรทัดนี้ อย่าเปลี่ยนรูปแบบโดยไม่แก้ `.claude/hooks/t4-opencode-gate` ด้วย
+summary จบด้วย **`Verdict: <n> blocker, <n> major`** ซึ่ง `post.py` คำนวณ (นับทุก tag `[blocker]`/`[major]` ใน summary และ body ของ inline นับเกินดีกว่านับขาด) review ที่ขาด section ของ skill ที่รัน หรือขาดบรรทัด `Skipped:` จะไม่ถูกโพสต์ · merge gate อ่านบรรทัดนี้ ทั้งใน hook และใน job CI `opencode-gate` ที่รัน hook ตัวนั้น อย่าเปลี่ยนรูปแบบโดยไม่แก้ `.claude/hooks/t4-opencode-gate` ด้วย
 
 ### เมื่อ OpenCode ใช้งานไม่ได้
 
@@ -262,6 +265,8 @@ idle budget คือระยะเผื่อเหนือ model turn ห�
 หัวข้อนี้คือ policy การ review ก่อน merge และมีผลเหนือข้อความใดที่บอกว่า review ของ OpenCode เป็นแค่คำแนะนำ **gate เปิดอยู่แล้ว**: `"requireOpenCodeReview": true` ใน `.claude/t4.json` (เปิดใน #2 หลัง `opencode-agent[bot]` โพสต์ review จริงที่ head SHA แล้ว — หลักฐานอยู่ใน `docs/agents/opencode-setup.md`) การ merge ต้องมี review ที่สะอาด (`Verdict: 0 blocker, 0 major`) ที่ head SHA สุดท้าย
 
 **ด่านจริงคือ hook** `t4-opencode-gate` ทำงานกับคำสั่งของ Bash, PowerShell และ Monitor และกับ tool merge ของ GitHub MCP มันเปิดเมื่อ `"requireOpenCodeReview": true` อยู่ใน `.claude/t4.json` ของ working tree **หรือ** ในสำเนาของ default branch ซึ่ง hook อ่านด้วย `gh api` ถ้า default branch เปิดไว้ ค่าในสำเนานั้นชนะ (bot login, `riskPaths`, เพดานรอบ) การแก้ที่ยังไม่ commit หรือ worktree เก่าจึงปิดมันไม่ได้ config อ่านจาก repo ที่ merge **เข้าไป** (`--repo`, `-R`, URL ของ PR) ไม่ใช่แค่ repo ที่ project directory ชี้อยู่ HTTP 404 ตอนอ่าน config นั้นแปลว่า gate ปิดอยู่ที่ repo นั้น error ตอนอ่านแบบอื่นทั้งหมดจะปฏิเสธ
+
+**CI รัน gate ตัวเดียวกัน (issue #75)** job `opencode-gate` ใน `opencode-review.yml` รัน `t4-opencode-gate` จาก base revision ของ PR กับคำสั่ง `gh pr merge` จำลองของ PR นั้นที่ head SHA ผ่าน `.github/opencode/merge-gate-check.sh` และเป็นสีแดงทุกครั้งที่ hook จะปฏิเสธ มันเป็น required status check บน `main` ทั้งใน ruleset และ classic branch protection (ADR 0001, เพิ่มเมื่อ 2026-12-20) การ merge บนเว็บจึงเจอกฎชุดเดียวกับการ merge โดย Claude PR ที่เปิดก่อนมี job นี้จะค้างที่สถานะ "Expected" จนกว่า event ถัดไป (push, reopen หรือ ready-for-review) จะรัน workflow ซึ่งบน `pull_request` อ่านจาก merge commit จึงมี job นี้อยู่แล้ว รอบการทำงานคือ: OpenCode รายงาน finding, check เป็นสีแดง, push การแก้, head ใหม่ได้ review ใหม่ และ check รันใหม่ จนกว่าจะเป็นสีเขียว job นี้รันหลัง `review` ไม่ว่า job นั้นจะจบแบบไหน การตอบ thread, การ resolve และ marker comment ไม่ได้สั่งให้รันใหม่: ให้ re-run เฉพาะ job นี้ด้วย `gh run rerun --job <job-id>` (`--failed` จะ re-run `review` ที่ล้มด้วยและเรียก OpenCode อีกรอบ)
 
 ### ใคร review
 
@@ -318,14 +323,15 @@ Independent review (subagent: code-review + scrutinize) of <sha>:
 
 ### ข้อจำกัด
 
-- **ผูกได้แค่ Claude** คนที่ merge บนเว็บไม่ถูก hook เห็น required check ฝั่ง server คือด่านสำรอง: วันนี้มี `docs` และ `guards`
+- **hook ผูกได้แค่ Claude** คนที่ merge บนเว็บไม่ถูก hook เห็น required check ฝั่ง server คือด่านสำรอง: `docs`, `guards` และ `opencode-gate` ซึ่งรัน hook ตัวนี้ใน CI (#75)
+- **required check แข็งแรงได้เท่ากับคนที่แก้ workflow ได้** บน `pull_request` ไฟล์ workflow มาจากตัว PR เอง ใครก็ตามที่ PR ของเขาได้รัน workflow (collaborator หรือคนที่ fork มาเมื่อ run ได้รับอนุมัติ) จึงแก้ job `opencode-gate` หรือเพิ่ม job อื่นที่ชื่อเดียวกันให้ผ่านได้ `docs` และ `guards` ก็เป็นแบบเดียวกัน `pull_request_target` ปิดช่องนี้ไม่ได้ เพราะ PR ยังเพิ่ม job บน `pull_request` ที่ชื่อเดียวกันได้ gate นี้กันความผิดพลาดโดยสุจริตและการ merge บนเว็บได้ แต่กัน PR ที่ตั้งใจแก้ CI ไม่ได้ การแก้ `.github/workflows/**` จึงเป็น risk path ที่ต้องมี independent review `.github/CODEOWNERS` จึงให้ admin ของ repo เป็นเจ้าของ `.github/`, `.claude/` และทุกไฟล์ที่ required check รันหรืออ่าน (`.githooks/`, `tests/ci/`, `package.json`, `bun.lock`, `.markdownlint-cli2.jsonc`) และ branch protection บน `main` บังคับให้ได้ approve จาก code owner ที่ไม่ใช่ผู้เขียน (#79)
 - **วิธี block** คือ JSON `deny` ของ PreToolUse บน stdout แล้ว exit 0 เหมือน `t4-gate` ไม่ใช้ exit code เพราะบน Windows `run-hook.cmd` รัน `exit /b %ERRORLEVEL%` อยู่ใน block `( … )` ซึ่งถูกขยายเป็น 0 ตั้งแต่ตอน parse การอนุญาต = exit 0 และ stdout ว่าง
 - **Fail closed:** `gh` หรือ API error, GraphQL `errors`, ตัวตรวจ crash, output ที่ไม่ใช่ deny object ตัวเดียว, exit หรือ signal ที่ไม่คาดคิด, ไม่มี perl ขณะที่สวิตช์ในเครื่องเปิดอยู่, งบเวลา `gh` 100 วินาที และ hook timeout (`timeout: 150`, `onFailure: "block"`)
 - **"เชื่อถือได้" ดูจากตัวตน** agent ก็โพสต์ในชื่อบัญชี OWNER คำตอบที่เชื่อถือได้จึงไม่ได้พิสูจน์ว่าคนเป็นคนเขียน
 - **hook ที่อ่านข้อความมองไม่เห็นรูปแบบทางอ้อม:** `$(…)`, ตัวแปรที่เก็บคำสั่ง, คำสั่งที่ encode ไว้, script ที่เขียนใน call หนึ่งแล้วรันในอีก call ruleset เป็นด่านสำรอง
 - `run-hook.cmd` exit 0 เมื่อไม่มี bash (fail-open) อีกเหตุผลที่ gate พึ่ง deny JSON
 - PR ที่มี review thread เกิน 100 ถูก block เพราะ gate ไม่ได้อ่านหลายหน้า
-- PR จาก Dependabot ไม่ได้รับ review ของ OpenCode (ผู้เขียนที่เป็น bot ถูกข้าม) ให้ใช้ทางสำรอง
+- PR จาก Dependabot ไม่ได้รับ review ของ OpenCode (ผู้เขียนที่เป็น bot ถูกข้าม) และ `opencode-gate` ก็บังคับกับ PR เหล่านี้ด้วย จึงแดงอยู่จนกว่าคนที่เชื่อถือได้จะโพสต์ fallback marker `<!-- t4:opencode-fallback head=<sha> reason="dependabot" -->` และถ้าการ bump แตะ `.github/workflows/**` ก็ต้องมี independent-review marker ด้วย แล้ว re-run job `opencode-gate`
 
 ## ภาษาของเอกสาร
 

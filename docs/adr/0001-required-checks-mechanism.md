@@ -54,13 +54,13 @@ PR อื่นยังไม่ต้องมี approval)
 `require_code_owner_reviews` บน classic branch protection คู่กับ `.github/CODEOWNERS` ที่ครอบ `.github/`, `.claude/` และไฟล์ที่ required check รันหรืออ่าน (#79)
 
 **Update 2026-12-21 (#81):** owner ตัดสินใจว่า OpenCode review gate (`opencode-gate`) คือการ review ที่ใช้
-(บันทึกไว้ที่ https://github.com/Slow-Inc/Kyron/issues/81#issuecomment-7892992756) และแทนที่กฎ "เพิ่ม approval เป็น 1 ทันทีที่มีคนที่สอง" ด้านบน
+(บันทึกไว้ที่ <https://github.com/Slow-Inc/Kyron/issues/81#issuecomment-7892992756>) และแทนที่กฎ "เพิ่ม approval เป็น 1 ทันทีที่มีคนที่สอง" ด้านบน
 จึงปิด `require_code_owner_reviews` บน classic branch protection แล้ว (อ่านกลับเมื่อ 2026-12-21 ด้วย
 `gh api repos/Slow-Inc/Kyron/branches/main/protection/required_pull_request_reviews` ได้
 `require_code_owner_reviews: false`, `required_approving_review_count: 0`) · ลบ `.github/CODEOWNERS` ออก
 เพราะ workflow ที่ออกแบบไว้ให้ OpenCode agent review คนเดียว ไม่มีการขอ review จากคน (ไฟล์เดิมขอ review จากบัญชีที่ไม่ได้พัฒนา repo นี้)
 · ข้อจำกัดที่ยอมรับ: PR ที่ตั้งใจแก้ required check ให้ผ่านเองยังทำได้ สิ่งที่จับได้คือ OpenCode review และสำหรับ path ใน
-`riskPaths` (`.github/workflows/**`, `.github/opencode/**`, `.claude/**`, `.githooks/**`) คือ independent review ใน hook ด้วย
+`riskPaths` ของ `.claude/t4.json` (เช่น `.github/workflows/**`, `.github/opencode/**`, `.claude/**`, `.githooks/**`) คือ independent review ใน hook ด้วย
 
 ## Alternatives considered (ทางเลือกที่พิจารณาแล้ว)
 

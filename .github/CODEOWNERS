@@ -1,0 +1,6 @@
+# Changes to CI and to the agent hooks need an approval from a code owner who is
+# not the PR author (issue #79). A pull_request workflow is read from the PR
+# itself, so without this a PR could rewrite the required checks that judge it.
+# Several owners, because GitHub does not let an author approve their own PR.
+/.github/  @ThanathornZDev @akkanop-x @xenodeve @CableMoMo2027
+/.claude/  @ThanathornZDev @akkanop-x @xenodeve @CableMoMo2027

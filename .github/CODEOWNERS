@@ -1,9 +1,9 @@
 # Changes to CI, to the agent hooks, and to every file a required check runs or
-# reads need an approval from a code owner who is not the PR author (issue #79).
-# A pull_request workflow is read from the PR itself, so without this a PR could
-# rewrite the required checks that judge it. The owners are the project's two
-# developers, so each can approve the other's PR (GitHub does not let an author
-# approve their own PR).
+# reads are routed for review to the project's two developers (issues #79, #81).
+# A code-owner approval is NOT required: on 2026-12-21 the owner decided that the
+# OpenCode review gate (required check opencode-gate) is the review. A
+# pull_request workflow is read from the PR itself, so a PR can still rewrite the
+# required checks that judge it; these paths are riskPaths in .claude/t4.json.
 #
 # What each required check depends on (keep in step with t4-verify.yml and
 # opencode-review.yml):

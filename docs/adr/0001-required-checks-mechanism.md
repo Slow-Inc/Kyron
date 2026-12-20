@@ -51,6 +51,12 @@ PR อื่นยังไม่ต้องมี approval)
 เอง collaborator ที่ push ได้จึงแก้ job ให้ผ่านได้ (ดู `docs/agents/workflow.md` → Limits) จึงเปิด
 `require_code_owner_reviews` บน classic branch protection คู่กับ `.github/CODEOWNERS` ที่ครอบ `.github/`, `.claude/` และไฟล์ที่ required check รันหรืออ่าน (#79)
 
+**Update 2026-12-21 (#81):** owner ตัดสินใจว่า OpenCode review gate (`opencode-gate`) คือการ review ที่ใช้
+จึงปิด `require_code_owner_reviews` บน classic branch protection แล้ว (อ่านกลับได้ `require_code_owner_reviews: false`,
+`required_approving_review_count: 0`) · `.github/CODEOWNERS` เหลือ owner แค่ `@xenodeve @CableMoMo2027`
+ซึ่งเป็น developer สองคนของโปรเจกต์ และทำหน้าที่แค่ส่งคำขอ review · ข้อจำกัดที่ยอมรับ: PR ที่ตั้งใจแก้ required check
+ให้ผ่านเองยังทำได้ สิ่งที่จับได้คือ OpenCode review และ independent review ของ riskPaths ใน hook
+
 ## Alternatives considered (ทางเลือกที่พิจารณาแล้ว)
 
 - **ruleset เดียวครบทุก rule.** Rejected — API ปฏิเสธ rule `pull_request` บน repo นี้ด้วย 422 ทั้งสี่

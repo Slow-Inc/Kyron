@@ -78,7 +78,7 @@ DONE.md                   # ship log
 | `bun run verify` | gate เร็วฝั่ง local — `bun install --frozen-lockfile` แล้วรัน `docs:lint` (ต้องใช้ได้ใน worktree เปล่าที่ไม่มี `node_modules`) |
 | `git config core.hooksPath .githooks` | เปิด guard ของ git ครั้งเดียวต่อ clone |
 | `gh pr checks <n> --watch` | รอ CI |
-| `python3 -m unittest discover -s tests/ci -p "test_*.py"` | test ของ script ใน CI (รันใน `guards`) |
+| `python3 -I -m unittest discover -s tests/ci -p "test_*.py"` | test ของ script ใน CI (รันใน `guards`) |
 
 ยังไม่มี `test` / `lint` / `typecheck` / `build` ของโค้ด เพราะยังไม่มีโค้ด — **ห้ามเพิ่ม job ที่รัน script ที่ไม่มีอยู่** check ที่แดงตลอดสอนให้ทุกคนมองข้าม check ที่แดง
 

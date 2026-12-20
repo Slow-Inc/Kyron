@@ -6,7 +6,7 @@
 #
 # What each required check depends on (keep in step with t4-verify.yml and
 # opencode-review.yml):
-#   docs          - package.json, bun.lock, .markdownlint-cli2.jsonc
+#   docs          - package.json, bun.lock, .markdownlint-cli2.jsonc, bunfig.toml (read by bun if present)
 #   guards        - .githooks/check-issue-ref, .githooks/check-gate-ledger, tests/ci/
 #   opencode-gate - .claude/ (hook and t4.json), .github/opencode/
 /.github/                  @ThanathornZDev @akkanop-x @xenodeve @CableMoMo2027
@@ -16,3 +16,4 @@
 /package.json              @ThanathornZDev @akkanop-x @xenodeve @CableMoMo2027
 /bun.lock                  @ThanathornZDev @akkanop-x @xenodeve @CableMoMo2027
 /.markdownlint-cli2.jsonc  @ThanathornZDev @akkanop-x @xenodeve @CableMoMo2027
+/bunfig.toml              @ThanathornZDev @akkanop-x @xenodeve @CableMoMo2027

@@ -40,6 +40,9 @@ repo นี้เป็น public อยู่ใต้ org `Slow-Inc` และ
 
 required approval เป็น **0** ตั้งใจ: repo นี้ agent เป็นผู้พัฒนาและยังไม่มี reviewer มนุษย์คนที่สอง
 การบังคับ approval ที่ agent ให้ตัวเองคือพิธีกรรม · เพิ่มเป็น 1 ทันทีที่มีคนที่สองบน repo
+(2026-12-20, #79: ค่านี้ยังเป็น 0 ตามที่อ่านกลับ `required_approving_review_count: 0` แต่ PR ที่แตะ path ใน
+`.github/CODEOWNERS` ต้องได้ approve จาก code owner เพราะเปิด `require_code_owner_reviews: true` แล้ว
+PR อื่นยังไม่ต้องมี approval)
 
 **Update 2026-12-20 (#75):** เพิ่ม context `opencode-gate` (job ใน `.github/workflows/opencode-review.yml`)
 เข้าทั้ง ruleset `29153481` และ classic branch protection ชุด context จึงเป็น `docs`, `guards`, `opencode-gate`

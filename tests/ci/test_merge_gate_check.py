@@ -65,6 +65,12 @@ class MergeGateCheckTest(unittest.TestCase):
         self.assertIn("::error::", result.stdout)
         self.assertIn("the deny reason could not be decoded", result.stdout)
 
+    def test_missing_hook_is_red(self):
+        result = self.run_check(self.tmp / "no-such-hook")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("::error::", result.stdout)
+        self.assertIn("exited with 127", result.stdout)
+
     def test_hook_that_crashes_is_red(self):
         result = self.run_check(self.stub("exit 3"))
         self.assertEqual(result.returncode, 1)
@@ -118,7 +124,20 @@ class MergeGateCheckTest(unittest.TestCase):
         self.assertNotIn("not a decision", result.stdout)
 
     def test_bad_arguments_are_red_without_calling_the_hook(self):
-        for args in (("7x", HEAD, "Slow-Inc/Kyron"), ("7", "nothex", "Slow-Inc/Kyron"), ("7", HEAD, "bad repo")):
+        cases = (
+            ("7x", HEAD, "Slow-Inc/Kyron"),
+            ("", HEAD, "Slow-Inc/Kyron"),
+            ("7", "nothex", "Slow-Inc/Kyron"),
+            ("7", HEAD[:39], "Slow-Inc/Kyron"),
+            ("7", HEAD + "0", "Slow-Inc/Kyron"),
+            ("7", "", "Slow-Inc/Kyron"),
+            ("7", HEAD, "bad repo"),
+            ("7", HEAD, "Slow-Inc/Kyron/extra"),
+            ("7", HEAD, "/Kyron"),
+            ("7", HEAD, "Slow-Inc/"),
+            ("7", HEAD, ""),
+        )
+        for args in cases:
             with self.subTest(args=args):
                 result = self.run_check(self.stub("exit 0"), *args)
                 self.assertEqual(result.returncode, 1)

@@ -201,8 +201,11 @@ jobs:
             .github/opencode
           persist-credentials: false
       - name: Checkout PR head gate script (bootstrap fallback)
-        # Used only while the base lacks the script; a failed fetch must not
-        # turn the job red before the hook decides.
+        # Used only while the base lacks the script (the bootstrap PR, #75). Deleting
+        # the script later is a .github/ change, so it needs a code-owner approval
+        # (CODEOWNERS, #79). A failed fetch must not turn the job red before the hook
+        # decides.
+        if: ${{ hashFiles('_trusted-base/.github/opencode/merge-gate-check.sh') == '' }}
         continue-on-error: true
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:

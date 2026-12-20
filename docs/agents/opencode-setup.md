@@ -44,21 +44,21 @@ gh variable set OPENCODE_AUTOMATION_CLIENT_ID --repo Slow-Inc/Team-Knowledge --b
 |---|---|
 | Reviewer files (`.github/opencode/`, `.github/actions/opencode-run/`, `.github/workflows/opencode-*.yml`) | installed by #3, byte-identical to the `xeno-skills` bundle **except one documented local patch**: `.github/workflows/opencode-review.yml` also accepts `author_association: CONTRIBUTOR`, because that is what this repo's PR events report for the owner (debug run `48441288056`). Re-running `setup-opencode.sh --force` would overwrite it — upstreaming the change is tracked in the ledger |
 | `.github/opencode/config.json` | written: `components` = `ci`, `docs`; security-review paths cover `.github/`, `.claude/`, `.githooks/`, `.env*` |
-| `.claude/t4.json` | `requireOpenCodeReview: false`, `opencodeBotLogin: opencode-agent[bot]`, `opencodeMaxRounds: 5`, `riskPaths` set |
+| `.claude/t4.json` | `requireOpenCodeReview: true` (enabled in #2), `opencodeBotLogin: opencode-agent[bot]`, `opencodeMaxRounds: 5`, `riskPaths` set |
 | GitHub App | installed and covering this repository — proven indirectly but conclusively: a review posted as `opencode-agent[bot]` can only be created with the App's installation token (run `48441582113`) |
 | Console service accounts | created 2026-12-10: `Team-Knowledge PR Review` (Runs from **Pull requests**) and `Team-Knowledge Automation` (Runs from branch `main`), both pinned to repo id `1490569026`, permissions **Models · Request** |
 | `OPENCODE_PR_CLIENT_ID` / `OPENCODE_AUTOMATION_CLIENT_ID` | set 2026-12-10 (`gh variable list` shows both `sk_…` values; they are credential IDs, not secrets, and are not written into the repo) |
 | First review by `opencode-agent[bot]` | **posted**: `86e81cc` in run `48441582113` (`Verdict: 1 blocker, 18 major`); second at `b20381d` in run `48442710493` (`0 blocker, 7 major`). A run can still end in `OpenCode stalled` and post an "unavailable" notice instead — re-running the job is the fix |
 
-The `opencode-*` workflows are **not** required checks, so a stalled or unavailable run never blocks a merge. The only remaining step is (5): flipping `requireOpenCodeReview` in its own PR, after a clean review at that PR's final head.
+The `opencode-*` workflows are **not** required checks, so a stalled or unavailable run never blocks CI; the local `t4-opencode-gate` hook enforces the gate (`requireOpenCodeReview: true`, enabled in #2) with the documented fallback procedure when OpenCode is unavailable.
 
 ## 4. Verify
 
 | What | How | When |
 |---|---|---|
-| PR review | Open the next PR. `gh pr checks <n> --watch`, then `gh api repos/Slow-Inc/Team-Knowledge/pulls/<n>/reviews`. The author must be `opencode-agent[bot]`, the `commit_id` the head SHA, and the summary must end with `Verdict: <n> blocker, <n> major`. | Before enabling the gate |
-| No secret leaks | The job log shows the OIDC token, the Console key and the App token only as `***`. | Before enabling the gate |
-| The gate itself | Only after a real review posted at the head SHA: set `"requireOpenCodeReview": true` in `.claude/t4.json`, in its own PR. | After the proof |
+| PR review | Open the next PR. `gh pr checks <n> --watch`, then `gh api repos/Slow-Inc/Kyron/pulls/<n>/reviews`. The author must be `opencode-agent[bot]`, the `commit_id` the head SHA, and the summary must end with `Verdict: <n> blocker, <n> major`. | Completed (ongoing on every PR) |
+| No secret leaks | The job log shows the OIDC token, the Console key and the App token only as `***`. | Completed (ongoing) |
+| The gate itself | Enabled in #2: `"requireOpenCodeReview": true` in `.claude/t4.json` (confirm on the next PR that merging without a clean review is denied by `t4-opencode-gate`). | Enabled in PR #71 |
 
 Troubleshooting table: the `xeno-skills` repository, `docs/agents/opencode-setup.md`.
 
@@ -109,21 +109,21 @@ gh variable set OPENCODE_AUTOMATION_CLIENT_ID --repo Slow-Inc/Team-Knowledge --b
 |---|---|
 | ไฟล์ของ reviewer (`.github/opencode/`, `.github/actions/opencode-run/`, `.github/workflows/opencode-*.yml`) | ติดตั้งแล้วโดย #3 ตรงกับ bundle ของ `xeno-skills` ทุกไบต์ **ยกเว้น local patch หนึ่งจุดที่บันทึกไว้**: `.github/workflows/opencode-review.yml` รับ `author_association: CONTRIBUTOR` เพิ่ม เพราะ event ของ PR ใน repo นี้รายงานค่านี้ให้ owner (debug run `48441288056`) · ถ้ารัน `setup-opencode.sh --force` จะทับ — การ upstream เปลี่ยนแปลงนี้ติดตามอยู่ใน ledger |
 | `.github/opencode/config.json` | เขียนแล้ว: `components` = `ci`, `docs`; path ของ security-review ครอบ `.github/`, `.claude/`, `.githooks/`, `.env*` |
-| `.claude/t4.json` | `requireOpenCodeReview: false`, `opencodeBotLogin: opencode-agent[bot]`, `opencodeMaxRounds: 5`, ตั้ง `riskPaths` แล้ว |
+| `.claude/t4.json` | `requireOpenCodeReview: true` (เปิดใน #2), `opencodeBotLogin: opencode-agent[bot]`, `opencodeMaxRounds: 5`, ตั้ง `riskPaths` แล้ว |
 | GitHub App | ติดตั้งและครอบ repo นี้แล้ว — พิสูจน์ทางอ้อมแต่ชัดเจน: review ที่โพสต์ในชื่อ `opencode-agent[bot]` สร้างได้ด้วย installation token ของ App เท่านั้น (run `48441582113`) |
 | Console service account | สร้างแล้ว 2026-12-10: `Team-Knowledge PR Review` (Runs from **Pull requests**) และ `Team-Knowledge Automation` (Runs from branch `main`) ผูกกับ repo id `1490569026` ทั้งคู่, permissions **Models · Request** |
 | `OPENCODE_PR_CLIENT_ID` / `OPENCODE_AUTOMATION_CLIENT_ID` | ตั้งแล้ว 2026-12-10 (`gh variable list` แสดงค่า `sk_…` ทั้งคู่ เป็น credential ID ไม่ใช่ secret และไม่ได้เขียนลง repo) |
 | review แรกจาก `opencode-agent[bot]` | **โพสต์แล้ว**: `86e81cc` ใน run `48441582113` (`Verdict: 1 blocker, 18 major`) และรอบสองที่ `b20381d` ใน run `48442710493` (`0 blocker, 7 major`) · run ยังจบด้วย `OpenCode stalled` และโพสต์ notice "unavailable" แทน review ได้ — วิธีแก้คือ re-run job |
 
-workflow `opencode-*` **ไม่ใช่** required check run ที่ stall หรือ unavailable จึงไม่บล็อก merge · เหลือขั้นเดียวคือ (5): พลิก `requireOpenCodeReview` ใน PR ของมันเอง หลัง review ที่ head สุดท้ายของ PR นั้นสะอาด
+workflow `opencode-*` **ไม่ใช่** required check run ที่ stall หรือ unavailable จึงไม่บล็อก CI; ด่าน `t4-opencode-gate` ในเครื่องเป็นผู้บังคับ gate (`requireOpenCodeReview: true` เปิดใน #2) โดยมีขั้นตอน fallback รองรับเมื่อ OpenCode ใช้งานไม่ได้
 
 ## 4. ตรวจ
 
 | อะไร | วิธี | เมื่อไหร่ |
 |---|---|---|
-| PR review | เปิด PR ถัดไป แล้ว `gh pr checks <n> --watch` จากนั้น `gh api repos/Slow-Inc/Team-Knowledge/pulls/<n>/reviews` author ต้องเป็น `opencode-agent[bot]`, `commit_id` ต้องเป็น head SHA และ summary ต้องลงท้ายด้วย `Verdict: <n> blocker, <n> major` | ก่อนเปิด gate |
-| ไม่มี secret leak | log ของ job ต้องแสดง OIDC token, Console key และ App token เป็น `***` เท่านั้น | ก่อนเปิด gate |
-| ตัว gate เอง | หลังมี review จริงที่ head SHA แล้วเท่านั้น: ตั้ง `"requireOpenCodeReview": true` ใน `.claude/t4.json` ใน PR ของมันเอง | หลังมีหลักฐาน |
+| PR review | เปิด PR ถัดไป แล้ว `gh pr checks <n> --watch` จากนั้น `gh api repos/Slow-Inc/Kyron/pulls/<n>/reviews` author ต้องเป็น `opencode-agent[bot]`, `commit_id` ต้องเป็น head SHA และ summary ต้องลงท้ายด้วย `Verdict: <n> blocker, <n> major` | พิสูจน์แล้ว (ตรวจต่อทุก PR) |
+| ไม่มี secret leak | log ของ job ต้องแสดง OIDC token, Console key และ App token เป็น `***` เท่านั้น | พิสูจน์แล้ว (ตรวจต่อเนื่อง) |
+| ตัว gate เอง | เปิดใช้งานใน #2: ตั้ง `"requireOpenCodeReview": true` ใน `.claude/t4.json` (และยืนยันบน PR ถัดไปว่า `t4-opencode-gate` ปฏิเสธการ merge เมื่อไม่มี review ที่สะอาด) | เปิดใน PR #71 |
 
 ตาราง troubleshooting: repo `xeno-skills`, `docs/agents/opencode-setup.md`
 <!-- lang:end -->

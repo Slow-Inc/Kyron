@@ -56,9 +56,9 @@ The `opencode-*` workflows are **not** required checks, so a stalled or unavaila
 
 | What | How | When |
 |---|---|---|
-| PR review | Open the next PR. `gh pr checks <n> --watch`, then `gh api repos/Slow-Inc/Team-Knowledge/pulls/<n>/reviews`. The author must be `opencode-agent[bot]`, the `commit_id` the head SHA, and the summary must end with `Verdict: <n> blocker, <n> major`. | Before enabling the gate |
-| No secret leaks | The job log shows the OIDC token, the Console key and the App token only as `***`. | Before enabling the gate |
-| The gate itself | Verified and enabled in #2: `"requireOpenCodeReview": true` in `.claude/t4.json`. | Completed |
+| PR review | Open the next PR. `gh pr checks <n> --watch`, then `gh api repos/Slow-Inc/Kyron/pulls/<n>/reviews`. The author must be `opencode-agent[bot]`, the `commit_id` the head SHA, and the summary must end with `Verdict: <n> blocker, <n> major`. | Completed (ongoing on every PR) |
+| No secret leaks | The job log shows the OIDC token, the Console key and the App token only as `***`. | Completed (ongoing) |
+| The gate itself | Enabled in #2: `"requireOpenCodeReview": true` in `.claude/t4.json` (confirm on the next PR that merging without a clean review is denied by `t4-opencode-gate`). | Enabled in PR #71 |
 
 Troubleshooting table: the `xeno-skills` repository, `docs/agents/opencode-setup.md`.
 
@@ -121,9 +121,9 @@ workflow `opencode-*` **ไม่ใช่** required check run ที่ stall 
 
 | อะไร | วิธี | เมื่อไหร่ |
 |---|---|---|
-| PR review | เปิด PR ถัดไป แล้ว `gh pr checks <n> --watch` จากนั้น `gh api repos/Slow-Inc/Team-Knowledge/pulls/<n>/reviews` author ต้องเป็น `opencode-agent[bot]`, `commit_id` ต้องเป็น head SHA และ summary ต้องลงท้ายด้วย `Verdict: <n> blocker, <n> major` | ก่อนเปิด gate |
-| ไม่มี secret leak | log ของ job ต้องแสดง OIDC token, Console key และ App token เป็น `***` เท่านั้น | ก่อนเปิด gate |
-| ตัว gate เอง | พิสูจน์และเปิดใช้งานแล้วใน #2: `"requireOpenCodeReview": true` ใน `.claude/t4.json` | เสร็จแล้ว |
+| PR review | เปิด PR ถัดไป แล้ว `gh pr checks <n> --watch` จากนั้น `gh api repos/Slow-Inc/Kyron/pulls/<n>/reviews` author ต้องเป็น `opencode-agent[bot]`, `commit_id` ต้องเป็น head SHA และ summary ต้องลงท้ายด้วย `Verdict: <n> blocker, <n> major` | พิสูจน์แล้ว (ตรวจต่อทุก PR) |
+| ไม่มี secret leak | log ของ job ต้องแสดง OIDC token, Console key และ App token เป็น `***` เท่านั้น | พิสูจน์แล้ว (ตรวจต่อเนื่อง) |
+| ตัว gate เอง | เปิดใช้งานใน #2: ตั้ง `"requireOpenCodeReview": true` ใน `.claude/t4.json` (และยืนยันบน PR ถัดไปว่า `t4-opencode-gate` ปฏิเสธการ merge เมื่อไม่มี review ที่สะอาด) | เปิดใน PR #71 |
 
 ตาราง troubleshooting: repo `xeno-skills`, `docs/agents/opencode-setup.md`
 <!-- lang:end -->

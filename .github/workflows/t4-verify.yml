@@ -77,3 +77,6 @@ jobs:
         env:
           BASE_REF: origin/${{ github.base_ref }}
         run: sh .githooks/check-gate-ledger
+      - name: CI script tests (tests/ci)
+        # merge-gate-check.sh, the opencode-gate check's wrapper (issue #75).
+        run: python3 -I -m unittest discover -s tests/ci -p "test_*.py" -v

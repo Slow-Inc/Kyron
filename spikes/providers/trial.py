@@ -38,7 +38,10 @@ def go_report(model, revision, approved, limit=None, variant=None):
                 raise RuntimeError("OpenCode Go trial stopped before completion")
             return json.loads(line)
 
-        return report("llm", model, revision, generate, limit=limit)
+        result = report("llm", model, revision, generate, limit=limit)
+        if variant:
+            result["variant"] = variant
+        return result
 
 
 def embedding(directory, e5):

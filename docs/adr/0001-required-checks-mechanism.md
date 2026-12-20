@@ -57,9 +57,10 @@ PR อื่นยังไม่ต้องมี approval)
 (บันทึกไว้ที่ https://github.com/Slow-Inc/Kyron/issues/81#issuecomment-7892992756) และแทนที่กฎ "เพิ่ม approval เป็น 1 ทันทีที่มีคนที่สอง" ด้านบน
 จึงปิด `require_code_owner_reviews` บน classic branch protection แล้ว (อ่านกลับเมื่อ 2026-12-21 ด้วย
 `gh api repos/Slow-Inc/Kyron/branches/main/protection/required_pull_request_reviews` ได้
-`require_code_owner_reviews: false`, `required_approving_review_count: 0`) · `.github/CODEOWNERS` เหลือ owner แค่ `@xenodeve @CableMoMo2027`
-ซึ่งเป็น developer สองคนของโปรเจกต์ และทำหน้าที่แค่ส่งคำขอ review · ข้อจำกัดที่ยอมรับ: PR ที่ตั้งใจแก้ required check
-ให้ผ่านเองยังทำได้ สิ่งที่จับได้คือ OpenCode review และสำหรับ path ใน `riskPaths` (`.github/workflows/**`, `.github/opencode/**`, `.claude/**`, `.githooks/**`) คือ independent review ใน hook ด้วย ส่วน `tests/ci/`, `package.json`, `bun.lock`, `.markdownlint-cli2.jsonc`, `bunfig.toml` และ `.github/CODEOWNERS` มีแค่ OpenCode review
+`require_code_owner_reviews: false`, `required_approving_review_count: 0`) · ลบ `.github/CODEOWNERS` ออก
+เพราะ workflow ที่ออกแบบไว้ให้ OpenCode agent review คนเดียว ไม่มีการขอ review จากคน (ไฟล์เดิมขอ review จากบัญชีที่ไม่ได้พัฒนา repo นี้)
+· ข้อจำกัดที่ยอมรับ: PR ที่ตั้งใจแก้ required check ให้ผ่านเองยังทำได้ สิ่งที่จับได้คือ OpenCode review และสำหรับ path ใน
+`riskPaths` (`.github/workflows/**`, `.github/opencode/**`, `.claude/**`, `.githooks/**`) คือ independent review ใน hook ด้วย
 
 ## Alternatives considered (ทางเลือกที่พิจารณาแล้ว)
 

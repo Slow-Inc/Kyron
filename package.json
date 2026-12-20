@@ -5,9 +5,26 @@
   "description": "Agentic Team Knowledge Assistant — shared knowledge and decision memory for a software team",
   "scripts": {
     "docs:lint": "markdownlint-cli2",
-    "verify": "bun run docs:lint"
+    "test:opencode": "node --test spikes/opencode/runtime.test.mjs spikes/opencode/authorization.test.mjs",
+    "test:discord": "node --test spikes/discord/sandbox.test.mjs",
+    "discord:sandbox": "node --env-file-if-exists=.env.discord.local spikes/discord/live.mjs",
+    "test:voice": "node --test spikes/voice/round.test.mjs spikes/voice/live.test.mjs",
+    "discord:voice": "node --env-file=.env.discord.local spikes/voice/live.mjs",
+    "github:sandbox": "node --env-file=.env.github.local spikes/github/live.mjs",
+    "test:github": "node --test spikes/github/webhook.test.mjs spikes/github/installation.test.mjs spikes/github/live.test.mjs",
+    "calendar:sandbox": "node --env-file=.env.calendar.local spikes/calendar/live.mjs",
+    "test:calendar": "node --test spikes/calendar/calendar.test.mjs spikes/calendar/oauth.test.mjs spikes/calendar/live.test.mjs",
+    "test:providers": "python -B -m unittest discover -s spikes/providers && node --test spikes/providers/go.test.mjs",
+    "verify": "bun run docs:lint && bun run test:opencode && bun run test:discord && bun run test:voice && bun run test:github && bun run test:calendar && bun run test:providers"
   },
   "devDependencies": {
-    "markdownlint-cli2": "^0.18.1"
+    "@discordjs/voice": "0.19.2",
+    "@modelcontextprotocol/sdk": "1.32.0",
+    "@opencode-ai/sdk": "1.18.15",
+    "@snazzah/davey": "0.1.12",
+    "discord.js": "14.28.1",
+    "markdownlint-cli2": "^0.18.1",
+    "opencode-ai": "1.18.15",
+    "zod": "4.6.6"
   }
 }

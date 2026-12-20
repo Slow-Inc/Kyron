@@ -1,0 +1,44 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { runPrompt } from './runtime.mjs'
+import { startFixture } from './fixture.mjs'
+
+test('rejects an already cancelled run before creating a session', async () => {
+  await assert.rejects(runPrompt(null, 'cancel', AbortSignal.abort()), { name: 'AbortError' })
+})
+
+test('OpenCode server and SDK', { timeout: 60000 }, async t => {
+  const { client, requests, stream, baseUrl } = await startFixture(t)
+  const { data } = await client.global.health()
+  assert.equal(data.version, '1.18.15')
+  await t.test('denies unauthenticated session access', async () => {
+    assert.equal((await fetch(baseUrl + '/session')).status, 401)
+  })
+  await t.test('isolates concurrent history and removes completed sessions', async () => {
+    const markers = ['marker-a-794', 'marker-b-208']
+    const replies = await Promise.all(markers.map(text => runPrompt(client, text, AbortSignal.timeout(15000))))
+    assert.deepEqual(replies, ['fixture reply', 'fixture reply'])
+    for (const marker of markers) assert.ok(requests.some(body => body.includes(marker)))
+    assert.ok(!requests.some(body => markers.every(marker => body.includes(marker))))
+    assert.deepEqual((await client.session.list()).data, [])
+  })
+  await t.test('rejects provider errors', async () => {
+    await assert.rejects(runPrompt(client, 'test-bad-model'), /APIError/)
+    assert.deepEqual((await client.session.list()).data, [])
+  })
+  for (const name of ['AbortError', 'TimeoutError']) {
+    await t.test(name + ' stops the active provider stream', { timeout: 8000 }, async () => {
+      const controller = new AbortController()
+      const signal = name === 'TimeoutError' ? AbortSignal.timeout(1500) : controller.signal
+      const stopped = once(stream, 'stopped')
+      const started = once(stream, 'started')
+      const run = runPrompt(client, 'test-hang', signal)
+      await Promise.race([started, run])
+      if (name === 'AbortError') controller.abort()
+      await assert.rejects(run, { name })
+      await stopped
+      assert.deepEqual((await client.session.list()).data, [])
+    })
+  }
+})

@@ -3,6 +3,13 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 
+function runTool(bin, args, extraOptions = {}) {
+  if (process.platform === "win32") {
+    return spawnSync("cmd.exe", ["/d", "/s", "/c", [bin, ...args].join(" ")], extraOptions);
+  }
+  return spawnSync(bin, args, extraOptions);
+}
+
 export function checkPrerequisites(options = {}) {
   const cwd = options.cwd ?? process.cwd();
   const nodeVersion = options.nodeVersion ?? process.versions.node;
@@ -10,10 +17,7 @@ export function checkPrerequisites(options = {}) {
     options.bunVersion !== undefined
       ? { ok: Boolean(options.bunVersion), version: options.bunVersion }
       : (() => {
-          const res = spawnSync("bun", ["--version"], {
-            encoding: "utf8",
-            shell: process.platform === "win32",
-          });
+          const res = runTool("bun", ["--version"], { encoding: "utf8" });
           return {
             ok: res.status === 0 && Boolean(res.stdout?.trim()),
             version: res.stdout?.trim() || null,
@@ -92,7 +96,7 @@ function main() {
 
   if (args.has("--smoke")) {
     console.log("\nRunning seeded API + security + restore smoke tests...");
-    const smoke = spawnSync(
+    const smoke = runTool(
       "bunx",
       [
         "vitest",
@@ -101,7 +105,7 @@ function main() {
         "apps/api/src/security-boundaries.test.ts",
         "apps/api/src/restore-drill.test.ts",
       ],
-      { stdio: "inherit", shell: process.platform === "win32" },
+      { stdio: "inherit" },
     );
     if (smoke.status !== 0) {
       console.error("\nSmoke test failed. Inspect test output above and rerun `bun run verify`.");

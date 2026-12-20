@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { EventEmitter, once } from 'node:events'
+import { existsSync, readdirSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -93,9 +94,20 @@ export async function startRuntime(config, onCleanup, options = {}) {
   })
   const windows = process.platform === 'win32'
   const platform = windows ? 'windows' : process.platform
-  const executable = join('node_modules', 'opencode-' + platform + '-' + process.arch,
-    'bin', windows ? 'opencode.exe' : 'opencode')
-  child = spawn(join(process.cwd(), executable), ['serve', '--pure', '--hostname=127.0.0.1', '--port=0'], {
+  const binName = windows ? 'opencode.exe' : 'opencode'
+  const pkgName = 'opencode-' + platform + '-' + process.arch
+  let binaryPath = join(process.cwd(), 'node_modules', pkgName, 'bin', binName)
+  if (!existsSync(binaryPath)) {
+    const bunStore = join(process.cwd(), 'node_modules', '.bun')
+    if (existsSync(bunStore)) {
+      const match = readdirSync(bunStore).find(entry => entry.startsWith(pkgName + '@'))
+      if (match) {
+        const candidate = join(bunStore, match, 'node_modules', pkgName, 'bin', binName)
+        if (existsSync(candidate)) binaryPath = candidate
+      }
+    }
+  }
+  child = spawn(binaryPath, ['serve', '--pure', '--hostname=127.0.0.1', '--port=0'], {
     cwd: home, windowsHide: true,
     env: runtimeEnv(home, config, password, options),
   })

@@ -1,9 +1,12 @@
 # Changes to CI, to the agent hooks, and to every file a required check runs or
 # reads are routed for review to the project's two developers (issues #79, #81).
 # A code-owner approval is NOT required: on 2026-12-21 the owner decided that the
-# OpenCode review gate (required check opencode-gate) is the review. A
-# pull_request workflow is read from the PR itself, so a PR can still rewrite the
-# required checks that judge it; these paths are riskPaths in .claude/t4.json.
+# OpenCode review gate (required check opencode-gate) is the review (decision
+# recorded on #81). A pull_request workflow is read from the PR itself, so a PR
+# can still rewrite the required checks that judge it. Of the paths below, only
+# .github/workflows/, .github/opencode/, .claude/ and .githooks/ are riskPaths
+# in .claude/t4.json (independent review); tests/ci/, package.json, bun.lock,
+# .markdownlint-cli2.jsonc, bunfig.toml and this file get the OpenCode review only.
 #
 # What each required check depends on (keep in step with t4-verify.yml and
 # opencode-review.yml):
@@ -17,4 +20,4 @@
 /package.json              @xenodeve @CableMoMo2027
 /bun.lock                  @xenodeve @CableMoMo2027
 /.markdownlint-cli2.jsonc  @xenodeve @CableMoMo2027
-/bunfig.toml              @xenodeve @CableMoMo2027
+/bunfig.toml               @xenodeve @CableMoMo2027

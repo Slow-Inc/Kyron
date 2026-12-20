@@ -38,6 +38,8 @@ repo นี้เป็น public อยู่ใต้ org `Slow-Inc` และ
 ชื่อ job ต้องอัปเดตทั้ง ruleset และ branch protection พร้อมกัน ไม่งั้น required check จะค้าง
 "Expected — waiting for status"
 
+(ย่อหน้านี้ถูกแทนที่ด้วย Update 2026-12-21 (#81) ด้านล่าง: กฎ "เพิ่มเป็น 1 ทันทีที่มีคนที่สอง" และ
+`require_code_owner_reviews: true` ไม่ใช้แล้ว)
 required approval เป็น **0** ตั้งใจ: repo นี้ agent เป็นผู้พัฒนาและยังไม่มี reviewer มนุษย์คนที่สอง
 การบังคับ approval ที่ agent ให้ตัวเองคือพิธีกรรม · เพิ่มเป็น 1 ทันทีที่มีคนที่สองบน repo
 (2026-12-20, #79: ค่านี้ยังเป็น 0 ตามที่อ่านกลับ `required_approving_review_count: 0` แต่ PR ที่แตะ path ใน
@@ -52,10 +54,12 @@ PR อื่นยังไม่ต้องมี approval)
 `require_code_owner_reviews` บน classic branch protection คู่กับ `.github/CODEOWNERS` ที่ครอบ `.github/`, `.claude/` และไฟล์ที่ required check รันหรืออ่าน (#79)
 
 **Update 2026-12-21 (#81):** owner ตัดสินใจว่า OpenCode review gate (`opencode-gate`) คือการ review ที่ใช้
-จึงปิด `require_code_owner_reviews` บน classic branch protection แล้ว (อ่านกลับได้ `require_code_owner_reviews: false`,
-`required_approving_review_count: 0`) · `.github/CODEOWNERS` เหลือ owner แค่ `@xenodeve @CableMoMo2027`
+(บันทึกไว้ที่ https://github.com/Slow-Inc/Kyron/issues/81#issuecomment-7892992756) และแทนที่กฎ "เพิ่ม approval เป็น 1 ทันทีที่มีคนที่สอง" ด้านบน
+จึงปิด `require_code_owner_reviews` บน classic branch protection แล้ว (อ่านกลับเมื่อ 2026-12-21 ด้วย
+`gh api repos/Slow-Inc/Kyron/branches/main/protection/required_pull_request_reviews` ได้
+`require_code_owner_reviews: false`, `required_approving_review_count: 0`) · `.github/CODEOWNERS` เหลือ owner แค่ `@xenodeve @CableMoMo2027`
 ซึ่งเป็น developer สองคนของโปรเจกต์ และทำหน้าที่แค่ส่งคำขอ review · ข้อจำกัดที่ยอมรับ: PR ที่ตั้งใจแก้ required check
-ให้ผ่านเองยังทำได้ สิ่งที่จับได้คือ OpenCode review และ independent review ของ riskPaths ใน hook
+ให้ผ่านเองยังทำได้ สิ่งที่จับได้คือ OpenCode review และสำหรับ path ใน `riskPaths` (`.github/workflows/**`, `.github/opencode/**`, `.claude/**`, `.githooks/**`) คือ independent review ใน hook ด้วย ส่วน `tests/ci/`, `package.json`, `bun.lock`, `.markdownlint-cli2.jsonc`, `bunfig.toml` และ `.github/CODEOWNERS` มีแค่ OpenCode review
 
 ## Alternatives considered (ทางเลือกที่พิจารณาแล้ว)
 

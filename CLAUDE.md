@@ -73,13 +73,13 @@ DONE.md                   # ship log
 
 | คำสั่ง | ทำอะไร |
 |---|---|
-| `bun install` | ติดตั้ง toolchain ของ repo (วันนี้มีแค่ markdownlint) |
+| `bun install` | ติดตั้ง toolchain ของ repo (markdownlint และ dependency ของ Phase 0 spikes) |
 | `bun run docs:lint` | markdown lint ทั้ง repo ตาม `.markdownlint-cli2.jsonc` |
-| `bun run verify` | gate เร็วฝั่ง local — `bun install --frozen-lockfile` แล้วรัน `docs:lint` (ต้องใช้ได้ใน worktree เปล่าที่ไม่มี `node_modules`) |
+| `bun run verify` | รัน `docs:lint` และชุดทดสอบ Phase 0 spikes ทั้ง 6 ชุด (`test:opencode`, `test:discord`, `test:voice`, `test:github`, `test:calendar`, `test:providers`) |
 | `git config core.hooksPath .githooks` | เปิด guard ของ git ครั้งเดียวต่อ clone |
 | `gh pr checks <n> --watch` | รอ CI |
 
-ยังไม่มี `test` / `lint` / `typecheck` / `build` ของโค้ด เพราะยังไม่มีโค้ด — **ห้ามเพิ่ม job ที่รัน script ที่ไม่มีอยู่** check ที่แดงตลอดสอนให้ทุกคนมองข้าม check ที่แดง
+ยังไม่มี `lint` / `typecheck` / `test` / `build` ของแอปพลิเคชัน (จะเพิ่มใน Phase 1 เมื่อสร้าง package แรก) — **ห้ามเพิ่ม CI job ที่รัน script ที่ไม่มีอยู่** check ที่แดงตลอดสอนให้ทุกคนมองข้าม check ที่แดง
 
 ## อะไรถูกบังคับจริง เทียบกับอะไรเป็นวินัย
 

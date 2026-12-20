@@ -31,7 +31,7 @@ export async function startFixture(t, { gateway, calls = [] } = {}) {
       res.write(event({ role: 'assistant', tool_calls: [
         { index: 0, id: 'call_' + requests.length, type: 'function', function: fn },
       ] }, null))
-      return res.end(event({}, 'tool_calls') + 'data: [DONE]\\n\\n')
+      return res.end(event({}, 'tool_calls') + 'data: [DONE]\n\n')
     }
     res.write(event({ role: 'assistant', content: 'fixture reply' }, null))
     if (body.includes('test-hang')) {

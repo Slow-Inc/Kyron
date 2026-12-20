@@ -48,7 +48,7 @@ T4-Gates: simplify=ran code-review=ran scrutinize=not-run security-review=n-a ve
 
 ## OpenCode (read-only reviewer)
 
-OpenCode is a second-model **reviewer and assistant** for this repo (issue #1). It **never changes code**: no job holds `contents: write`, and nothing commits, pushes, opens a PR or edits a file. Claude is the developer. The reviewer posts on this repo now: the GitHub App, the two Console service accounts and the two repo variables exist, and bot reviews have posted at head SHAs (evidence in `docs/agents/opencode-setup.md`). It stays **advisory** until [the merge gate](#review-gates--opencode-merge-gate) is switched on.
+OpenCode is a second-model **reviewer and assistant** for this repo (issue #1). It **never changes code**: no job holds `contents: write`, and nothing commits, pushes, opens a PR or edits a file. Claude is the developer. The reviewer posts on this repo now: the GitHub App, the two Console service accounts and the two repo variables exist, and bot reviews have posted at head SHAs (evidence in `docs/agents/opencode-setup.md`). [The merge gate](#review-gates--opencode-merge-gate) is **ON** (`requireOpenCodeReview: true`); it becomes advisory only if the gate is switched off.
 
 The layer is installed by the bootstrap PR: workflows under `.github/workflows/`, the shared action `.github/actions/opencode-run/action.yml`, the posting and token scripts under `.github/opencode/`, and the reviewer skills under `.github/opencode/skills/`. The design comes from `Slow-Inc/OrionFX` (PRs #144, #148, #163) by way of xeno-skills.
 
@@ -216,7 +216,7 @@ T4-Gates: simplify=ran code-review=ran scrutinize=not-run security-review=n-a ve
 
 ## OpenCode (reviewer แบบอ่านอย่างเดียว)
 
-OpenCode เป็น **reviewer และผู้ช่วย** จาก model ตัวที่สองของ repo นี้ (issue #1) มัน **ไม่เปลี่ยนโค้ดเลย**: ไม่มี job ไหนถือ `contents: write` และไม่มีอะไร commit, push, เปิด PR หรือแก้ไฟล์ Claude คือ developer · review โพสต์บน repo นี้ได้แล้ว: GitHub App, Console service account 2 ตัว และ repo variable 2 ตัวมีอยู่จริง และ review จาก bot เคยโพสต์ที่ head SHA แล้ว (หลักฐานใน `docs/agents/opencode-setup.md`) · มันยังเป็น **advisory** จนกว่าจะเปิด [merge gate](#review-gates--opencode-merge-gate)
+OpenCode เป็น **reviewer และผู้ช่วย** จาก model ตัวที่สองของ repo นี้ (issue #1) มัน **ไม่เปลี่ยนโค้ดเลย**: ไม่มี job ไหนถือ `contents: write` และไม่มีอะไร commit, push, เปิด PR หรือแก้ไฟล์ Claude คือ developer · review โพสต์บน repo นี้ได้แล้ว: GitHub App, Console service account 2 ตัว และ repo variable 2 ตัวมีอยู่จริง และ review จาก bot เคยโพสต์ที่ head SHA แล้ว (หลักฐานใน `docs/agents/opencode-setup.md`) · [merge gate](#review-gates--opencode-merge-gate) **เปิดใช้งานแล้ว** (`requireOpenCodeReview: true`) และจะเป็นแค่ advisory ก็ต่อเมื่อปิด gate เท่านั้น
 
 layer นี้ถูกติดตั้งใน PR bootstrap: workflow อยู่ใต้ `.github/workflows/`, action ที่ใช้ร่วมกันคือ `.github/actions/opencode-run/action.yml`, script สำหรับ post และ token อยู่ใต้ `.github/opencode/` และ reviewer skill อยู่ใต้ `.github/opencode/skills/` การออกแบบมาจาก `Slow-Inc/OrionFX` (PR #144, #148, #163) ผ่าน xeno-skills
 

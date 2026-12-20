@@ -10,7 +10,7 @@
 ## project — เป้าหมาย / ข้อจำกัดที่ยังดำเนินอยู่ และอ่านจากโค้ดเอาไม่ได้
 
 - [[project-bootstrap-tier]] — tier Seed: memory มีตั้งแต่วันแรก, governance doc สร้างแบบ lazy
-- [[project-opencode-gate-rollout]] — OpenCode review gate ติดตั้งแบบปิด และเปิดเมื่อมี bot review จริงที่ head SHA เท่านั้น
+- [[project-opencode-gate-rollout]] — OpenCode review gate เปิดใช้งานแล้ว (`requireOpenCodeReview: true`) หลังมี bot review จริงที่ head SHA
 - [[project-superpowers-model-invocable]] — skill ของ Matt Pocock สามตัวเรียกได้โดย model บนเครื่องนี้เท่านั้น ไม่ใช่ใน repository
 
 ## reference — pointer ไปยังแหล่งภายนอก

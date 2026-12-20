@@ -22,5 +22,5 @@ repo นี้เป็น **agent-primary**: coding agent คือนักพ
 - อ่าน `CLAUDE.md` ก่อน — เป็นที่มาของ session-start protocol
 - `bun install` ติดตั้ง toolchain สำหรับตรวจเอกสาร
 - `git config core.hooksPath .githooks` เปิด guard ของ git ครั้งเดียวต่อ clone (ตั้งใจให้เป็นแบบ opt-in)
-- `bun run verify` คือ gate เร็วฝั่ง local วันนี้คือ `docs:lint` (markdown lint) และจะโตขึ้นเมื่อมีโค้ดชุดแรก
+- `bun run verify` ตรวจ Markdown และรันการทดสอบ OpenCode ใน `spikes/opencode/` ดู[เวอร์ชันและวิธีทดสอบ P0-01](docs/VERSIONS.md)
 - ทุกการเปลี่ยนแปลงผูกกับ GitHub issue และทุก PR ต้องอ้าง issue นั้น

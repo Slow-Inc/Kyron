@@ -22,5 +22,5 @@ This repo is **agent-primary**: the coding agent is the main developer, so the d
 - Read `CLAUDE.md` first — it defines the session-start protocol.
 - `bun install` installs the docs toolchain.
 - `git config core.hooksPath .githooks` enables the git guards once per clone (they are opt-in by design).
-- `bun run verify` is the fast local gate. Today it is `docs:lint` (markdown lint); it grows with the first code.
+- `bun run verify` runs Markdown lint and the OpenCode tests in `spikes/opencode/`. See [P0-01 versions and setup](docs/VERSIONS.md).
 - Every change maps to a GitHub issue, and every PR references one.

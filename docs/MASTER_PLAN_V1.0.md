@@ -107,7 +107,7 @@ flowchart TD
   A --> O[OpenCode Runtime: isolated sessions]
   O --> M[Private MCP Gateway]
   M --> A
-  O --> L[Approved LLM provider]
+  O --> L[OpenCode Go]
   A --> GH[GitHub API]
   A --> C[Google Calendar API]
   Q --> J[Background workers]
@@ -120,7 +120,7 @@ flowchart TD
 - API เป็น authority ของ business rules, ACL, approvals และ workflow state; MCP Gateway เรียกเฉพาะ bounded application services ไม่เปิด SQL, shell หรือ arbitrary HTTP tool
 - GitHub เป็น source of truth ของ PR/issue/commit; DB เป็น source of truth ของ feature plan, ownership, approvals และ decision history; Calendar เป็น source of truth ของ availability/event
 - Dashboard อ่าน projection ที่คำนวณจาก DB; OpenCode ไม่เป็นเจ้าของ persistent shared memory
-- OpenCode runtime เรียก LLM ที่ได้รับอนุมัติ; provider credentials แยกจาก GitHub/Calendar/DB credentials
+- KYRON ใช้ OpenCode runtime ผ่าน SDK โดยให้ **OpenCode Go** เป็นผู้ให้บริการ LLM สำหรับผลิตภัณฑ์ เลือกโมเดลด้วย `opencode-go/<model-id>` ไม่ต้องดาวน์โหลดน้ำหนักหรือเปิดเซิร์ฟเวอร์โมเดลเอง แยกข้อมูลรับรองจาก CI, GitHub, Calendar และ DB
 - Workers ดูแล sync, recording finalization, STT, indexing, retries; object storage เก็บไฟล์ private เท่านั้น
 - Future extension: ใช้ interface ขนาดเล็ก เช่น `ChatPort`, `MeetingSourcePort`, `CalendarPort`; สร้าง implementation ของ Discord/Google เท่านั้น ไม่ทำ Teams adapter, Graph authentication หรือ generic platform framework ตอนนี้
 
@@ -481,7 +481,7 @@ Proposed configurable defaults for demo only: raw audio 7 days after processing;
 - GitHub downtime: show last snapshot with stale mark; no false latest claim. Calendar downtime: no availability assertion/booking. STT failure: retain consented audio only within policy, allow retry/manual import. LLM failure: return deterministic facts where possible. DB outage: fail closed on permission checks.
 - Structured logs and trace IDs across API, Discord, jobs, MCP and runtime; metrics include queue lag, sync lag, provider error/latency, recording gap rate, token cost and authorization denials. Health checks separate liveness/readiness.
 - Backup DB and private artifacts as policy permits; test restoration before release. Proposed demo recovery objectives: RPO <= 24h, RTO <= 4h, not guaranteed until measured. Rollback via previous image + compatible migration plan; destructive migrations require reviewed backup and restore rehearsal.
-- Initial budget limits: configurable max concurrent recordings/runs, per-run token ceiling and monthly provider quota; no paid provider selection or hard budget confirmed. Track per-job usage and disable new jobs safely when quota exhausted.
+- Initial budget limits: configurable max concurrent recordings/runs, per-run token ceiling and monthly provider quota. OpenCode Go is selected for LLM inference. Model IDs, spending limits, STT and embedding providers remain open. Track per-job usage and disable new jobs safely when quota is exhausted.
 
 ### Environment variables (names only)
 
@@ -503,7 +503,7 @@ OPENCODE_BASE_URL=
 OPENCODE_SERVICE_AUTH=
 MCP_GATEWAY_URL=
 MCP_SERVICE_AUTH=
-LLM_PROVIDER_API_KEY=
+OPENCODE_GO_API_KEY=
 STT_API_KEY=
 EMBEDDING_API_KEY=
 TOKEN_ENCRYPTION_KEY_REF=
@@ -573,7 +573,7 @@ All tasks are **not started / unverified** in this document; mark complete only 
 | P0-03 | Discord bot sandbox | Mention/command and button interaction work without administrator permission |
 | P0-04 | Voice receive + DAVE spike | Two consenting test users, overlapping speech, join/leave, stop/reconnect and known gap evidence; no capture before consent |
 | P0-05 | GitHub App and Calendar sandbox credentials | Read PR/issue, signed webhook, authorized free/busy and test event creation with explicit consent; denied cases |
-| P0-06 | Provider/data policy and environment decision | Model/STT/embedding comparison sample, cost/latency notes, approved test data, version matrix, go/no-go register |
+| P0-06 | Provider/data policy and environment decision | Compare hosted OpenCode Go models, evaluate STT and embedding separately, record cost/latency, approved test data, version matrix and go/no-go register |
 
 G0: do not mark complete unless OpenCode+MCP isolation and core bot verified. Voice/calendar issues may block full PoC while allowing explicitly scoped core MVP to proceed. Record fallback and revised acceptance; manual transcript is not voice success.
 
@@ -787,7 +787,7 @@ Open decisions before implementation (do not silently choose production settings
 
 - Exact OpenCode version/distribution and compatible SDK/API; session authentication and MCP context binding mechanism.
 - Actual Discord voice receive/DAVE reliability and ability to enforce consent with membership races.
-- LLM/STT/embedding provider, approved model, quality/cost budget and handling of private repository/audio data.
+- OpenCode Go model selection, STT/embedding providers, quality/cost budget and handling of private repository/audio data.
 - Hosting and access to Supabase, GitHub App, Discord application, Google Cloud OAuth test project/accounts; provider quotas/terms and organization policies.
 - Team/project roles, retention, decision reviewers, allowed recording channels, document visibility, API evidence source and required environment.
 - Delivery timeline, team capacity, expected load and target performance after feasibility results.

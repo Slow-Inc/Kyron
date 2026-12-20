@@ -83,16 +83,15 @@ export async function resolveUserByIdentity(
   provider: ProviderId,
   externalId: string,
 ): Promise<{ id: string; email: string; displayName: string } | null> {
-  const result = await db.query<{ id: string; email: string; display_name: string }>(
-    `SELECT u.id, u.email, u.display_name
-     FROM user_identities ui
-     JOIN users u ON u.id = ui.user_id
-     WHERE ui.provider = $1 AND ui.external_id = $2`,
-    [provider, externalId],
-  );
-  const row = result.rows[0];
-  if (!row) return null;
-  return { id: row.id, email: row.email, displayName: row.display_name };
+  return withUserContext(db, null, async (tx) => {
+    const result = await tx.query<{ id: string; email: string; display_name: string }>(
+      `SELECT id, email, display_name FROM kyron_resolve_user_by_identity($1, $2)`,
+      [provider, externalId],
+    );
+    const row = result.rows[0];
+    if (!row) return null;
+    return { id: row.id, email: row.email, displayName: row.display_name };
+  });
 }
 
 export async function findUserByEmail(

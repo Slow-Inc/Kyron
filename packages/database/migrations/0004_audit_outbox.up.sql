@@ -55,3 +55,64 @@ CREATE POLICY outbox_events_editor_write ON outbox_events
   FOR ALL TO kyron_app
   USING (kyron_is_project_editor(project_id))
   WITH CHECK (kyron_is_project_editor(project_id));
+
+CREATE OR REPLACE FUNCTION kyron_list_pending_outbox()
+RETURNS TABLE (
+  id text,
+  event_id text,
+  project_id text,
+  topic text,
+  payload jsonb,
+  status text,
+  attempts integer
+)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT o.id, o.event_id, o.project_id, o.topic, o.payload, o.status, o.attempts
+  FROM outbox_events o
+  WHERE o.status = 'pending'
+  ORDER BY o.created_at, o.id;
+$$;
+
+CREATE OR REPLACE FUNCTION kyron_mark_outbox_delivered(p_id text)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  updated_id text;
+BEGIN
+  UPDATE outbox_events
+  SET status = 'delivered',
+      attempts = attempts + 1,
+      delivered_at = now()
+  WHERE id = p_id AND status = 'pending'
+  RETURNING id INTO updated_id;
+  RETURN updated_id IS NOT NULL;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION kyron_record_outbox_attempt(p_id text)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  updated_id text;
+BEGIN
+  UPDATE outbox_events
+  SET attempts = attempts + 1
+  WHERE id = p_id AND status = 'pending'
+  RETURNING id INTO updated_id;
+  RETURN updated_id IS NOT NULL;
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION kyron_list_pending_outbox() TO kyron_app;
+GRANT EXECUTE ON FUNCTION kyron_mark_outbox_delivered(text) TO kyron_app;
+GRANT EXECUTE ON FUNCTION kyron_record_outbox_attempt(text) TO kyron_app;

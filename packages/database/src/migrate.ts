@@ -4,6 +4,16 @@ import { fileURLToPath } from "node:url";
 export interface SqlExecutor {
   exec(sql: string): Promise<unknown>;
   query<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<{ rows: T[] }>;
+  /**
+   * Optional connection checkout for pooled executors (e.g. pg.Pool).
+   * When present, withUserContext pins a single connection for the full
+   * BEGIN -> SET LOCAL ROLE -> set_config -> run -> COMMIT/ROLLBACK lifecycle.
+   */
+  connect?(): Promise<SqlConnection>;
+}
+
+export interface SqlConnection extends SqlExecutor {
+  release(): void;
 }
 
 const MIGRATIONS = [
@@ -36,15 +46,19 @@ export async function withUserContext<T>(
   userId: string | null,
   run: (tx: SqlExecutor) => Promise<T>,
 ): Promise<T> {
-  await executor.exec("BEGIN");
+  const conn = executor.connect ? await executor.connect() : null;
+  const target: SqlExecutor = conn ?? executor;
+  await target.exec("BEGIN");
   try {
-    await executor.exec("SET LOCAL ROLE kyron_app");
-    await executor.query("SELECT set_config('app.current_user_id', $1, true)", [userId ?? ""]);
-    const result = await run(executor);
-    await executor.exec("COMMIT");
+    await target.exec("SET LOCAL ROLE kyron_app");
+    await target.query("SELECT set_config('app.current_user_id', $1, true)", [userId ?? ""]);
+    const result = await run(target);
+    await target.exec("COMMIT");
     return result;
   } catch (error) {
-    await executor.exec("ROLLBACK");
+    await target.exec("ROLLBACK");
     throw error;
+  } finally {
+    conn?.release();
   }
 }

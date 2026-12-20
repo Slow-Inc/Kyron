@@ -116,6 +116,23 @@ AS $$
   );
 $$;
 
+CREATE OR REPLACE FUNCTION kyron_resolve_user_by_identity(
+  p_provider text,
+  p_external_id text
+) RETURNS TABLE (id text, email text, display_name text)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT u.id, u.email, u.display_name
+  FROM user_identities ui
+  JOIN users u ON u.id = ui.user_id
+  WHERE ui.provider = p_provider AND ui.external_id = p_external_id;
+$$;
+
+GRANT EXECUTE ON FUNCTION kyron_resolve_user_by_identity(text, text) TO kyron_app;
+
 -- Enable and force RLS on all tenant/project-scoped tables.
 ALTER TABLE projects ENABLE ROW LEVEL SECURITY;
 ALTER TABLE projects FORCE ROW LEVEL SECURITY;

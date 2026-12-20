@@ -141,4 +141,57 @@ describe("@kyron/database PostgreSQL RLS & migrations (#26)", () => {
       await db.close();
     }
   });
+
+  it("pins a single checked-out connection in withUserContext and releases it on commit and rollback", async () => {
+    const db = new PGlite();
+    try {
+      await applyMigrations(db);
+      await seedTwoProjects(db);
+
+      let connectCalls = 0;
+      let releaseCalls = 0;
+      let poolDirectCalls = 0;
+
+      const pooled = {
+        async exec(sql: string) {
+          poolDirectCalls += 1;
+          return db.exec(sql);
+        },
+        async query<T = Record<string, unknown>>(sql: string, params?: unknown[]) {
+          poolDirectCalls += 1;
+          return db.query<T>(sql, params);
+        },
+        async connect() {
+          connectCalls += 1;
+          return {
+            exec: (sql: string) => db.exec(sql),
+            query: <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
+              db.query<T>(sql, params),
+            release: () => {
+              releaseCalls += 1;
+            },
+          };
+        },
+      };
+
+      const rows = await withUserContext(pooled, "user-mina", (tx) =>
+        tx.query<{ id: string }>("SELECT id FROM projects"),
+      );
+      expect(rows.rows.map((r) => r.id)).toEqual(["proj-alpha"]);
+      expect(connectCalls).toBe(1);
+      expect(releaseCalls).toBe(1);
+      expect(poolDirectCalls).toBe(0);
+
+      await expect(
+        withUserContext(pooled, "user-mina", async () => {
+          throw new Error("boom");
+        }),
+      ).rejects.toThrow("boom");
+      expect(connectCalls).toBe(2);
+      expect(releaseCalls).toBe(2);
+      expect(poolDirectCalls).toBe(0);
+    } finally {
+      await db.close();
+    }
+  });
 });

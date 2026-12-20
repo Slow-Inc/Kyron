@@ -122,11 +122,11 @@ export async function deliverPendingOutbox(
   db: SqlExecutor,
   deliver: (event: OutboxEvent) => Promise<void>,
 ): Promise<{ delivered: number; failed: number }> {
-  const pending = await db.query<OutboxRow>(
-    `SELECT id, event_id, project_id, topic, payload, status, attempts
-     FROM outbox_events
-     WHERE status = 'pending'
-     ORDER BY created_at, id`,
+  const pending = await withUserContext(db, null, (tx) =>
+    tx.query<OutboxRow>(
+      `SELECT id, event_id, project_id, topic, payload, status, attempts
+       FROM kyron_list_pending_outbox()`,
+    ),
   );
 
   let delivered = 0;
@@ -145,21 +145,17 @@ export async function deliverPendingOutbox(
 
     try {
       await deliver(event);
-      await db.query(
-        `UPDATE outbox_events
-         SET status = 'delivered',
-             attempts = attempts + 1,
-             delivered_at = now()
-         WHERE id = $1 AND status = 'pending'`,
-        [event.id],
+      const marked = await withUserContext(db, null, (tx) =>
+        tx.query<{ marked: boolean }>(`SELECT kyron_mark_outbox_delivered($1) AS marked`, [
+          event.id,
+        ]),
       );
-      delivered += 1;
+      if (marked.rows[0]?.marked) {
+        delivered += 1;
+      }
     } catch {
-      await db.query(
-        `UPDATE outbox_events
-         SET attempts = attempts + 1
-         WHERE id = $1 AND status = 'pending'`,
-        [event.id],
+      await withUserContext(db, null, (tx) =>
+        tx.query(`SELECT kyron_record_outbox_attempt($1)`, [event.id]),
       );
       failed += 1;
     }

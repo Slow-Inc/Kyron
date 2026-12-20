@@ -1,19 +1,20 @@
 # Changes to CI, to the agent hooks, and to every file a required check runs or
 # reads need an approval from a code owner who is not the PR author (issue #79).
 # A pull_request workflow is read from the PR itself, so without this a PR could
-# rewrite the required checks that judge it. Several owners, because GitHub does
-# not let an author approve their own PR.
+# rewrite the required checks that judge it. The owners are the project's two
+# developers, so each can approve the other's PR (GitHub does not let an author
+# approve their own PR).
 #
 # What each required check depends on (keep in step with t4-verify.yml and
 # opencode-review.yml):
 #   docs          - package.json, bun.lock, .markdownlint-cli2.jsonc, bunfig.toml (read by bun if present)
 #   guards        - .githooks/check-issue-ref, .githooks/check-gate-ledger, tests/ci/
 #   opencode-gate - .claude/ (hook and t4.json), .github/opencode/
-/.github/                  @ThanathornZDev @akkanop-x @xenodeve @CableMoMo2027
-/.claude/                  @ThanathornZDev @akkanop-x @xenodeve @CableMoMo2027
-/.githooks/                @ThanathornZDev @akkanop-x @xenodeve @CableMoMo2027
-/tests/ci/                 @ThanathornZDev @akkanop-x @xenodeve @CableMoMo2027
-/package.json              @ThanathornZDev @akkanop-x @xenodeve @CableMoMo2027
-/bun.lock                  @ThanathornZDev @akkanop-x @xenodeve @CableMoMo2027
-/.markdownlint-cli2.jsonc  @ThanathornZDev @akkanop-x @xenodeve @CableMoMo2027
-/bunfig.toml              @ThanathornZDev @akkanop-x @xenodeve @CableMoMo2027
+/.github/                  @xenodeve @CableMoMo2027
+/.claude/                  @xenodeve @CableMoMo2027
+/.githooks/                @xenodeve @CableMoMo2027
+/tests/ci/                 @xenodeve @CableMoMo2027
+/package.json              @xenodeve @CableMoMo2027
+/bun.lock                  @xenodeve @CableMoMo2027
+/.markdownlint-cli2.jsonc  @xenodeve @CableMoMo2027
+/bunfig.toml              @xenodeve @CableMoMo2027

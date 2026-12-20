@@ -31,9 +31,9 @@ async function createSeededDb() {
 describe("P1-03 (#27): Auth, multi-provider identity linking, integrations, and revocation", () => {
   it("reveals granted projects after login + Discord link, manages integrations, and blocks both channels immediately on revoke", async () => {
     const db = await createSeededDb();
-    const config = parseApiConfig({ KYRON_ENV: "test" });
-    const sessionSecret = "test-session-secret-0123456789";
-    const app = buildApp(config, { db, sessionSecret });
+    const sessionSecret = "test-session-secret-0123456789abcdef";
+    const config = parseApiConfig({ KYRON_ENV: "test", KYRON_SESSION_SECRET: sessionSecret });
+    const app = buildApp(config, { db });
     const discordHeaders = {
       "x-kyron-provider": "discord",
       "x-kyron-external-id": "discord-arun-123",
@@ -86,7 +86,16 @@ describe("P1-03 (#27): Auth, multi-provider identity linking, integrations, and 
       });
       expect(linkRes.statusCode).toBe(201);
 
-      // 5. Lead connects Discord + GitHub integrations to proj-alpha; Dev (member) cannot mutate.
+      // Linking an already-linked external identity to another user returns 409.
+      const dupLinkRes = await app.inject({
+        method: "POST",
+        url: "/api/v1/identities/link",
+        headers: { authorization: `Bearer ${leadToken}` },
+        payload: { provider: "discord", externalId: "discord-arun-123" },
+      });
+      expect(dupLinkRes.statusCode).toBe(409);
+
+      // 5. Lead connects and updates Discord integration on proj-alpha; Dev (member) cannot mutate.
       const leadConnect = await app.inject({
         method: "PUT",
         url: "/api/v1/projects/proj-alpha/integrations",
@@ -99,6 +108,40 @@ describe("P1-03 (#27): Auth, multi-provider identity linking, integrations, and 
         },
       });
       expect(leadConnect.statusCode).toBe(200);
+
+      // Updating an existing integration (ON CONFLICT DO UPDATE) preserves project scope and updates config/status.
+      const leadUpdate = await app.inject({
+        method: "PUT",
+        url: "/api/v1/projects/proj-alpha/integrations",
+        headers: { authorization: `Bearer ${leadToken}` },
+        payload: {
+          provider: "discord",
+          capabilities: ["chat_qa"],
+          status: "disconnected",
+          config: { guildId: "guild-2" },
+        },
+      });
+      expect(leadUpdate.statusCode).toBe(200);
+      expect(leadUpdate.json()).toMatchObject({
+        integration: {
+          provider: "discord",
+          status: "disconnected",
+          config: { guildId: "guild-2" },
+        },
+      });
+
+      const leadReconnect = await app.inject({
+        method: "PUT",
+        url: "/api/v1/projects/proj-alpha/integrations",
+        headers: { authorization: `Bearer ${leadToken}` },
+        payload: {
+          provider: "discord",
+          capabilities: ["chat_qa"],
+          status: "connected",
+          config: { guildId: "guild-1" },
+        },
+      });
+      expect(leadReconnect.statusCode).toBe(200);
 
       const devMutate = await app.inject({
         method: "PUT",
@@ -216,10 +259,13 @@ describe("P1-03 (#27): Auth, multi-provider identity linking, integrations, and 
     }
   });
 
-  it("blocks seeded email-only login in production mode (403)", async () => {
+  it("blocks seeded email-only login by default when KYRON_ENV is omitted or set to production (403)", async () => {
     const db = await createSeededDb();
-    const config = parseApiConfig({ KYRON_ENV: "production" });
-    const app = buildApp(config, { db, sessionSecret: "prod-session-secret-0123456789" });
+    const config = parseApiConfig({
+      KYRON_SESSION_SECRET: "prod-session-secret-0123456789abcdef",
+    });
+    expect(config.KYRON_ENV).toBe("production");
+    const app = buildApp(config, { db });
 
     try {
       const res = await app.inject({

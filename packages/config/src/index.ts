@@ -17,7 +17,8 @@ const PostgresUrlSchema = z
 const KyronEnvSchema = z.enum(["development", "test", "production"]);
 
 export const ApiConfigSchema = z.object({
-  KYRON_ENV: KyronEnvSchema.default("development"),
+  KYRON_ENV: KyronEnvSchema.default("production"),
+  KYRON_SESSION_SECRET: z.string().trim().min(32, "must be at least 32 characters"),
   API_HOST: z.string().trim().min(1, "must not be empty").default("127.0.0.1"),
   API_PORT: z.coerce
     .number()
@@ -39,7 +40,7 @@ export const ApiConfigSchema = z.object({
 });
 
 export const WebConfigSchema = z.object({
-  KYRON_ENV: KyronEnvSchema.default("development"),
+  KYRON_ENV: KyronEnvSchema.default("production"),
   API_BASE_URL: HttpUrlSchema.default("http://127.0.0.1:4000"),
 });
 

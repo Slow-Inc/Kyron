@@ -5,7 +5,11 @@ import { buildApp } from "./app.ts";
 
 describe("@kyron/api", () => {
   it("returns validated health and seeded workspace payloads", async () => {
-    const config = parseApiConfig({ KYRON_ENV: "test", WEB_ORIGIN: "http://127.0.0.1:3000" });
+    const config = parseApiConfig({
+      KYRON_ENV: "test",
+      KYRON_SESSION_SECRET: "test-app-session-secret-0123456789ab",
+      WEB_ORIGIN: "http://127.0.0.1:3000",
+    });
     const app = buildApp(config);
 
     try {

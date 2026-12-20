@@ -32,8 +32,11 @@ async function createSeededDb() {
 describe("P1-04a (#29): Scoped features, tasks, 1-level subtasks, version conflicts & foreign owners", () => {
   it("supports feature/task/subtask CRUD and rejects stale edits, 2nd-level subtasks, foreign owners, and viewers", async () => {
     const db = await createSeededDb();
-    const config = parseApiConfig({ KYRON_ENV: "test" });
-    const app = buildApp(config, { db, sessionSecret: "test-work-items-secret-012345" });
+    const config = parseApiConfig({
+      KYRON_ENV: "test",
+      KYRON_SESSION_SECRET: "test-work-items-secret-0123456789ab",
+    });
+    const app = buildApp(config, { db });
 
     async function login(email: string): Promise<string> {
       const res = await app.inject({
@@ -70,7 +73,7 @@ describe("P1-04a (#29): Scoped features, tasks, 1-level subtasks, version confli
       });
       expect(foreignOwnerRes.statusCode).toBe(400);
 
-      // 3. Viewer cannot create features (403 under RLS).
+      // 3. Viewer cannot create, update, or delete features (403, never 409/404).
       const viewerCreateRes = await app.inject({
         method: "POST",
         url: "/api/v1/projects/proj-alpha/features",
@@ -78,6 +81,21 @@ describe("P1-04a (#29): Scoped features, tasks, 1-level subtasks, version confli
         payload: { title: "Viewer Attempt" },
       });
       expect(viewerCreateRes.statusCode).toBe(403);
+
+      const viewerPatchFeatRes = await app.inject({
+        method: "PATCH",
+        url: `/api/v1/projects/proj-alpha/features/${feature.id}`,
+        headers: { authorization: `Bearer ${viewerToken}` },
+        payload: { version: 1, title: "Viewer Edit Attempt" },
+      });
+      expect(viewerPatchFeatRes.statusCode).toBe(403);
+
+      const viewerDeleteFeatRes = await app.inject({
+        method: "DELETE",
+        url: `/api/v1/projects/proj-alpha/features/${feature.id}`,
+        headers: { authorization: `Bearer ${viewerToken}` },
+      });
+      expect(viewerDeleteFeatRes.statusCode).toBe(403);
 
       // 4. Update feature increments version to 2; stale edit with version 1 returns 409.
       const updateFeatRes = await app.inject({
@@ -160,6 +178,22 @@ describe("P1-04a (#29): Scoped features, tasks, 1-level subtasks, version confli
         payload: { version: 2, ownerId: "user-other" },
       });
       expect(badTaskOwnerRes.statusCode).toBe(400);
+
+      // Viewer cannot PATCH or DELETE tasks (403, never 409/404).
+      const viewerPatchTaskRes = await app.inject({
+        method: "PATCH",
+        url: `/api/v1/projects/proj-alpha/tasks/${subTask.id}`,
+        headers: { authorization: `Bearer ${viewerToken}` },
+        payload: { version: 2, status: "todo" },
+      });
+      expect(viewerPatchTaskRes.statusCode).toBe(403);
+
+      const viewerDeleteTaskRes = await app.inject({
+        method: "DELETE",
+        url: `/api/v1/projects/proj-alpha/tasks/${subTask.id}`,
+        headers: { authorization: `Bearer ${viewerToken}` },
+      });
+      expect(viewerDeleteTaskRes.statusCode).toBe(403);
 
       // 8. Cross-project user cannot list features or tasks in proj-alpha (403).
       const crossList = await app.inject({

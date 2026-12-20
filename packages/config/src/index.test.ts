@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { ConfigError, parseApiConfig, parseWebConfig } from "./index.ts";
 
+const TEST_SESSION_SECRET = "test-session-secret-must-be-at-least-32-chars";
+
 describe("@kyron/config", () => {
-  it("parses safe local defaults when env is empty", () => {
-    expect(parseApiConfig({})).toEqual({
-      KYRON_ENV: "development",
+  it("fails closed to production when KYRON_ENV is omitted and requires KYRON_SESSION_SECRET", () => {
+    expect(parseApiConfig({ KYRON_SESSION_SECRET: TEST_SESSION_SECRET })).toEqual({
+      KYRON_ENV: "production",
+      KYRON_SESSION_SECRET: TEST_SESSION_SECRET,
       API_HOST: "127.0.0.1",
       API_PORT: 4000,
       WEB_ORIGIN: "http://127.0.0.1:3000",
@@ -12,18 +15,21 @@ describe("@kyron/config", () => {
       OPENCODE_GO_API_KEY: undefined,
     });
     expect(parseWebConfig({})).toEqual({
-      KYRON_ENV: "development",
+      KYRON_ENV: "production",
       API_BASE_URL: "http://127.0.0.1:4000",
     });
+    expect(() => parseApiConfig({})).toThrow(ConfigError);
   });
 
   it("rejects invalid config with a safe diagnostic that never leaks secret values", () => {
     const fakeSecret = "super-secret-db-password-9999";
     const fakeKey = "oc_sk_top_secret_value";
+    const shortSessionSecret = "too-short-secret-123";
 
     let caught: unknown;
     try {
       parseApiConfig({
+        KYRON_SESSION_SECRET: shortSessionSecret,
         API_PORT: "not-a-port",
         DATABASE_URL: `mysql://admin:${fakeSecret}@db.internal/prod`,
         OPENCODE_GO_API_KEY: fakeKey,
@@ -34,11 +40,17 @@ describe("@kyron/config", () => {
 
     expect(caught).toBeInstanceOf(ConfigError);
     const configError = caught as ConfigError;
+    expect(configError.message).toContain("KYRON_SESSION_SECRET");
     expect(configError.message).toContain("API_PORT");
     expect(configError.message).toContain("DATABASE_URL");
+    expect(configError.message).not.toContain(shortSessionSecret);
     expect(configError.message).not.toContain(fakeSecret);
     expect(configError.message).not.toContain(fakeKey);
-    expect(configError.issues.map((issue) => issue.field)).toEqual(["API_PORT", "DATABASE_URL"]);
+    expect(configError.issues.map((issue) => issue.field)).toEqual([
+      "KYRON_SESSION_SECRET",
+      "API_PORT",
+      "DATABASE_URL",
+    ]);
   });
 
   it("rejects non-http API_BASE_URL for web config without leaking the input", () => {

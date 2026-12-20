@@ -8,6 +8,11 @@ import {
 import { AccessDeniedError, ConflictError, ValidationError } from "./access.ts";
 import { recordAuditAndOutbox } from "./audit-outbox.ts";
 import { type SqlExecutor, withUserContext } from "./migrate.ts";
+import {
+  assertActiveProjectOwner,
+  requireProjectEditor,
+  requireProjectWorkspace,
+} from "./project-helpers.ts";
 
 interface ApiPlanRow {
   id: string;
@@ -33,32 +38,6 @@ function mapApiPlan(row: ApiPlanRow): ApiEndpointPlan {
     readiness: row.readiness,
     version: row.version,
   });
-}
-
-async function requireProjectWorkspace(tx: SqlExecutor, projectId: string): Promise<string> {
-  const result = await tx.query<{ workspace_id: string }>(
-    `SELECT workspace_id FROM projects WHERE id = $1`,
-    [projectId],
-  );
-  const project = result.rows[0];
-  if (!project) throw new AccessDeniedError("Project not found or not accessible");
-  return project.workspace_id;
-}
-
-async function assertActiveProjectOwner(
-  tx: SqlExecutor,
-  projectId: string,
-  ownerId: string | null | undefined,
-): Promise<void> {
-  if (!ownerId) return;
-  const check = await tx.query<{ id: string }>(
-    `SELECT id FROM project_memberships
-     WHERE project_id = $1 AND user_id = $2 AND revoked_at IS NULL`,
-    [projectId, ownerId],
-  );
-  if (check.rows.length === 0) {
-    throw new ValidationError("Owner must be an active member of this project");
-  }
 }
 
 async function assertProjectFeature(
@@ -143,6 +122,7 @@ export async function createApiPlan(
   try {
     return await withUserContext(db, userId, async (tx) => {
       const workspaceId = await requireProjectWorkspace(tx, projectId);
+      await requireProjectEditor(tx, projectId);
       await assertActiveProjectOwner(tx, projectId, input.ownerId);
       await assertProjectFeature(tx, projectId, input.featureId);
 
@@ -182,6 +162,7 @@ export async function updateApiPlan(
   try {
     return await withUserContext(db, userId, async (tx) => {
       const workspaceId = await requireProjectWorkspace(tx, projectId);
+      await requireProjectEditor(tx, projectId);
       const existing = await tx.query<ApiPlanRow>(
         `SELECT id, project_id, feature_id, method, path, environment, owner_id, readiness, version
          FROM api_plans
@@ -256,6 +237,7 @@ export async function deleteApiPlan(
   try {
     return await withUserContext(db, userId, async (tx) => {
       await requireProjectWorkspace(tx, projectId);
+      await requireProjectEditor(tx, projectId);
       const result = await tx.query<{ id: string }>(
         `DELETE FROM api_plans WHERE id = $1 AND project_id = $2 RETURNING id`,
         [planId, projectId],

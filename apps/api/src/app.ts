@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import type { ApiConfig } from "@kyron/config";
 import {
   CreateApiPlanRequestSchema,
@@ -51,7 +50,7 @@ export interface BuildAppOptions {
 export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): FastifyInstance {
   const app = Fastify({ logger: false });
   const db = options.db;
-  const sessionSecret = options.sessionSecret ?? randomBytes(32).toString("hex");
+  const sessionSecret = options.sessionSecret ?? config.KYRON_SESSION_SECRET;
 
   app.addHook("onSend", async (_request, reply, payload) => {
     reply.header("access-control-allow-origin", config.WEB_ORIGIN);
@@ -88,7 +87,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.post("/api/v1/auth/session", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    if (config.KYRON_ENV === "production") {
+    if (config.KYRON_ENV !== "development" && config.KYRON_ENV !== "test") {
       return reply.code(403).send({ error: "Seeded email login is disabled in production" });
     }
     const body = request.body as { email?: unknown } | null;

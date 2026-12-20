@@ -13,6 +13,7 @@ async function createSeededDb() {
     INSERT INTO users (id, email, display_name) VALUES
       ('user-lead', 'lead@example.com', 'Mina Lead'),
       ('user-dev', 'dev@example.com', 'Arun Dev'),
+      ('user-viewer', 'viewer@example.com', 'Noi Viewer'),
       ('user-other', 'other@example.com', 'Jane Other');
 
     INSERT INTO projects (id, workspace_id, slug, name, summary) VALUES
@@ -22,7 +23,8 @@ async function createSeededDb() {
     INSERT INTO project_memberships (id, workspace_id, project_id, user_id, role) VALUES
       ('mem-1', 'ws-1', 'proj-alpha', 'user-lead', 'owner'),
       ('mem-2', 'ws-1', 'proj-alpha', 'user-dev', 'member'),
-      ('mem-3', 'ws-1', 'proj-beta', 'user-other', 'owner');
+      ('mem-3', 'ws-1', 'proj-alpha', 'user-viewer', 'viewer'),
+      ('mem-4', 'ws-1', 'proj-beta', 'user-other', 'owner');
 
     INSERT INTO features (id, workspace_id, project_id, title, owner_id, status) VALUES
       ('feat-alpha', 'ws-1', 'proj-alpha', 'Alpha Payments', 'user-dev', 'in_progress'),
@@ -34,8 +36,11 @@ async function createSeededDb() {
 describe("P1-04b (#30): Scoped API plans with environment, owner, cross-project & conflict checks", () => {
   it("saves and reopens endpoint/environment/owner and rejects cross-project refs and conflicting edits", async () => {
     const db = await createSeededDb();
-    const config = parseApiConfig({ KYRON_ENV: "test" });
-    const app = buildApp(config, { db, sessionSecret: "test-api-plans-secret-012345" });
+    const config = parseApiConfig({
+      KYRON_ENV: "test",
+      KYRON_SESSION_SECRET: "test-api-plans-secret-0123456789ab",
+    });
+    const app = buildApp(config, { db });
 
     async function login(email: string): Promise<string> {
       const res = await app.inject({
@@ -49,6 +54,7 @@ describe("P1-04b (#30): Scoped API plans with environment, owner, cross-project 
 
     try {
       const leadToken = await login("lead@example.com");
+      const viewerToken = await login("viewer@example.com");
       const otherToken = await login("other@example.com");
 
       // 1. Save an API plan with endpoint, environment, owner, and in-project feature.
@@ -147,13 +153,28 @@ describe("P1-04b (#30): Scoped API plans with environment, owner, cross-project 
       });
       expect(conflictRes.statusCode).toBe(409);
 
-      // 6. Cross-project user cannot reopen proj-alpha API plans (403).
+      // 6. Cross-project user cannot reopen proj-alpha API plans (403); viewer cannot PATCH/DELETE (403).
       const crossRead = await app.inject({
         method: "GET",
         url: `/api/v1/projects/proj-alpha/api-plans/${plan.id}`,
         headers: { authorization: `Bearer ${otherToken}` },
       });
       expect(crossRead.statusCode).toBe(403);
+
+      const viewerPatch = await app.inject({
+        method: "PATCH",
+        url: `/api/v1/projects/proj-alpha/api-plans/${plan.id}`,
+        headers: { authorization: `Bearer ${viewerToken}` },
+        payload: { version: 2, readiness: "blocked" },
+      });
+      expect(viewerPatch.statusCode).toBe(403);
+
+      const viewerDelete = await app.inject({
+        method: "DELETE",
+        url: `/api/v1/projects/proj-alpha/api-plans/${plan.id}`,
+        headers: { authorization: `Bearer ${viewerToken}` },
+      });
+      expect(viewerDelete.statusCode).toBe(403);
 
       // 7. Deleting the linked feature detaches featureId to null without failing on NOT NULL project_id.
       const deleteFeatureRes = await app.inject({

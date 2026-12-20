@@ -32,7 +32,7 @@ async function createLocalSeededDb() {
 async function main() {
   const config = parseApiConfig(process.env);
   const db = await createLocalSeededDb();
-  const app = buildApp(config, { db });
+  const app = buildApp(config, { db, sessionSecret: config.KYRON_SESSION_SECRET });
   await app.listen({ host: config.API_HOST, port: config.API_PORT });
   console.log(`kyron-api listening on http://${config.API_HOST}:${config.API_PORT}`);
 }

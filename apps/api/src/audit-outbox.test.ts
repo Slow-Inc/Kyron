@@ -36,8 +36,11 @@ async function createSeededDb() {
 describe("P1-05 (#31): Audit trail and transactional outbox deduplication", () => {
   it("records one visible audit event per valid assignment edit, none on invalid edits, and deduplicates across retries and restarts", async () => {
     const db = await createSeededDb();
-    const config = parseApiConfig({ KYRON_ENV: "test" });
-    const app = buildApp(config, { db, sessionSecret: "test-audit-secret-0123456789" });
+    const config = parseApiConfig({
+      KYRON_ENV: "test",
+      KYRON_SESSION_SECRET: "test-audit-secret-0123456789abcdef",
+    });
+    const app = buildApp(config, { db });
 
     async function login(email: string): Promise<string> {
       const res = await app.inject({
@@ -125,20 +128,35 @@ describe("P1-05 (#31): Audit trail and transactional outbox deduplication", () =
       });
       expect(crossAudit.statusCode).toBe(403);
 
-      // 3. Outbox delivery: first attempt fails transiently, retry after simulated restart delivers ONCE,
-      //    and subsequent retries/restarts deliver ZERO duplicates.
+      // 3. Outbox delivery: two transient failures increment attempts to 2 while staying pending,
+      //    retry after simulated restart delivers ONCE, and subsequent retries deliver ZERO duplicates.
       const deliveredIds: string[] = [];
-      let failOnce = true;
+      let remainingFailures = 2;
 
       const firstAttempt = await deliverPendingOutbox(db, async (event) => {
-        if (failOnce) {
-          failOnce = false;
+        if (remainingFailures > 0) {
+          remainingFailures -= 1;
           throw new Error("Transient transport outage");
         }
         deliveredIds.push(event.eventId);
       });
       expect(firstAttempt).toEqual({ delivered: 0, failed: 1 });
       expect(deliveredIds).toEqual([]);
+
+      const secondFailure = await deliverPendingOutbox(db, async (event) => {
+        if (remainingFailures > 0) {
+          remainingFailures -= 1;
+          throw new Error("Transient transport outage 2");
+        }
+        deliveredIds.push(event.eventId);
+      });
+      expect(secondFailure).toEqual({ delivered: 0, failed: 1 });
+
+      const outboxState = await db.query<{ status: string; attempts: number }>(
+        `SELECT status, attempts FROM outbox_events WHERE event_id = $1`,
+        ["task:task-1:v2:updated"],
+      );
+      expect(outboxState.rows[0]).toEqual({ status: "pending", attempts: 2 });
 
       // Simulated worker restart picks up the pending event and delivers it once.
       const afterRestart = await deliverPendingOutbox(db, async (event) => {

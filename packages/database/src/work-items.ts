@@ -12,6 +12,11 @@ import {
 import { AccessDeniedError, ConflictError, ValidationError } from "./access.ts";
 import { recordAuditAndOutbox } from "./audit-outbox.ts";
 import { type SqlExecutor, withUserContext } from "./migrate.ts";
+import {
+  assertActiveProjectOwner,
+  requireProjectEditor,
+  requireProjectWorkspace,
+} from "./project-helpers.ts";
 
 interface FeatureRow {
   id: string;
@@ -59,32 +64,6 @@ function mapTask(row: TaskRow): Task {
   });
 }
 
-async function assertActiveProjectOwner(
-  tx: SqlExecutor,
-  projectId: string,
-  ownerId: string | null | undefined,
-): Promise<void> {
-  if (!ownerId) return;
-  const check = await tx.query<{ id: string }>(
-    `SELECT id FROM project_memberships
-     WHERE project_id = $1 AND user_id = $2 AND revoked_at IS NULL`,
-    [projectId, ownerId],
-  );
-  if (check.rows.length === 0) {
-    throw new ValidationError("Owner must be an active member of this project");
-  }
-}
-
-async function requireProjectWorkspace(tx: SqlExecutor, projectId: string): Promise<string> {
-  const result = await tx.query<{ workspace_id: string }>(
-    `SELECT workspace_id FROM projects WHERE id = $1`,
-    [projectId],
-  );
-  const project = result.rows[0];
-  if (!project) throw new AccessDeniedError("Project not found or not accessible");
-  return project.workspace_id;
-}
-
 function mapDbError(error: unknown): never {
   if (
     error instanceof AccessDeniedError ||
@@ -130,6 +109,7 @@ export async function createFeature(
   try {
     return await withUserContext(db, userId, async (tx) => {
       const workspaceId = await requireProjectWorkspace(tx, projectId);
+      await requireProjectEditor(tx, projectId);
       await assertActiveProjectOwner(tx, projectId, input.ownerId);
       const id = `feat-${randomUUID()}`;
       const result = await tx.query<FeatureRow>(
@@ -165,6 +145,7 @@ export async function updateFeature(
   try {
     return await withUserContext(db, userId, async (tx) => {
       const workspaceId = await requireProjectWorkspace(tx, projectId);
+      await requireProjectEditor(tx, projectId);
       const existing = await tx.query<FeatureRow>(
         `SELECT id, project_id, title, description, owner_id, status, version
          FROM features
@@ -233,6 +214,7 @@ export async function deleteFeature(
   try {
     return await withUserContext(db, userId, async (tx) => {
       await requireProjectWorkspace(tx, projectId);
+      await requireProjectEditor(tx, projectId);
       const result = await tx.query<{ id: string }>(
         `DELETE FROM features WHERE id = $1 AND project_id = $2 RETURNING id`,
         [featureId, projectId],
@@ -271,6 +253,7 @@ export async function createTask(
   try {
     return await withUserContext(db, userId, async (tx) => {
       const workspaceId = await requireProjectWorkspace(tx, projectId);
+      await requireProjectEditor(tx, projectId);
       await assertActiveProjectOwner(tx, projectId, input.ownerId);
       const id = `task-${randomUUID()}`;
       const result = await tx.query<TaskRow>(
@@ -307,6 +290,7 @@ export async function updateTask(
   try {
     return await withUserContext(db, userId, async (tx) => {
       const workspaceId = await requireProjectWorkspace(tx, projectId);
+      await requireProjectEditor(tx, projectId);
       const existing = await tx.query<TaskRow>(
         `SELECT id, project_id, feature_id, parent_task_id, title, owner_id, status, version
          FROM tasks
@@ -373,6 +357,7 @@ export async function deleteTask(
   try {
     return await withUserContext(db, userId, async (tx) => {
       await requireProjectWorkspace(tx, projectId);
+      await requireProjectEditor(tx, projectId);
       const result = await tx.query<{ id: string }>(
         `DELETE FROM tasks WHERE id = $1 AND project_id = $2 RETURNING id`,
         [taskId, projectId],

@@ -4,12 +4,9 @@
 # Usage: merge-gate-check.sh <pr-number> <head-sha> <owner/repo>
 #
 # Runs the LOCAL merge gate, .claude/hooks/t4-opencode-gate (xeno-skills #441), on a
-# synthetic `gh pr merge` of this PR at this head, so CI applies exactly the rules the
-# hook applies to Claude: a clean `Verdict: 0 blocker, 0 major` review by the bot at the
-# head SHA, every bot thread resolved and answered or outdated, the independent-review
-# record on risk paths, the fallback markers when OpenCode is down, and the round cap.
-# One rule set, two enforcement points; this script only turns the decision into an
-# exit code: empty hook output = 0 (green), a deny or anything else = 1 (red).
+# synthetic merge command for this PR at this head, so CI applies exactly the hook's
+# rules (listed in the hook and in docs/agents/workflow.md). This script only turns
+# the decision into an exit code: empty hook output = 0 (green), anything else = 1 (red).
 #
 # T4OC_HOOK overrides the hook path (tests); CLAUDE_PROJECT_DIR is where the hook reads
 # .claude/t4.json. GH_TOKEN must be set for the hook's gh calls.

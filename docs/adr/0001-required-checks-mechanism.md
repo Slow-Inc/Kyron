@@ -60,7 +60,7 @@ required approval เป็น **0** ตั้งใจ: repo นี้ agent �
 
 ## Consequences (ผลที่ตามมา)
 
-- merge เข้า `main` ต้องผ่าน PR และ check `docs` + `guards` ต้องเขียวบน head ที่ up-to-date;
+- merge เข้า `main` ต้องผ่าน PR และ check `docs` + `guards` + `opencode-gate` (ตั้งแต่ #75) ต้องเขียวบน head ที่ up-to-date;
   push ตรง, force-push และการลบ `main` ถูกปฏิเสธ (ยืนยันด้วย `gh api .../branches/main/protection`
   แล้ว ไม่ใช่สันนิษฐาน)
 - ใครจะเพิ่ม required check ของโค้ด (`lint` / `typecheck` / `test` / `build`) ต้องเพิ่มใน **ทั้งสองที่**

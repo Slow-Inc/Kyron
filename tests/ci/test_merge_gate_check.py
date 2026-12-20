@@ -70,15 +70,19 @@ class MergeGateCheckTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("exited with 3", result.stdout)
 
+    def assert_line_is_inert(self, stdout, line):
+        """`line` appears only between ::stop-commands::<token> and ::<token>::."""
+        lines = stdout.splitlines()
+        stop = next(i for i, l in enumerate(lines) if l.startswith("::stop-commands::"))
+        token = lines[stop].split("::")[2]
+        self.assertLess(stop, lines.index(line))
+        self.assertLess(lines.index(line), lines.index(f"::{token}::"))
+
     def test_unexpected_output_is_red_and_cannot_run_workflow_commands(self):
         result = self.run_check(self.stub("printf 'hello\\n::add-mask::secret\\n'"))
         self.assertEqual(result.returncode, 1)
         self.assertIn("not a decision", result.stdout)
-        lines = result.stdout.splitlines()
-        stop = next(i for i, l in enumerate(lines) if l.startswith("::stop-commands::"))
-        token = lines[stop].split("::")[2]
-        self.assertLess(stop, lines.index("::add-mask::secret"))
-        self.assertLess(lines.index("::add-mask::secret"), lines.index(f"::{token}::"))
+        self.assert_line_is_inert(result.stdout, "::add-mask::secret")
 
     def test_hook_receives_a_merge_of_this_pr_at_this_head(self):
         self.run_check(self.stub("exit 0"))
@@ -90,13 +94,7 @@ class MergeGateCheckTest(unittest.TestCase):
         evil = DENY.replace("finding(s).", "finding(s).\\n::add-mask::secret")
         result = self.run_check(self.stub(f"printf '%s\\n' '{evil}'"))
         self.assertEqual(result.returncode, 1)
-        lines = result.stdout.splitlines()
-        stop = next(i for i, l in enumerate(lines) if l.startswith("::stop-commands::"))
-        token = lines[stop].split("::")[2]
-        inject = lines.index("::add-mask::secret")
-        resume = lines.index(f"::{token}::")
-        self.assertLess(stop, inject)
-        self.assertLess(inject, resume)
+        self.assert_line_is_inert(result.stdout, "::add-mask::secret")
 
     def test_real_hook_accepts_the_synthetic_merge_command(self):
         # The real hook with a gh that always fails: it must get past its command parser
@@ -115,6 +113,9 @@ class MergeGateCheckTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("so the review state is unknown", result.stdout)
+        # A decoded deny, not the not-a-decision fallback (which also prints the raw text).
+        self.assertIn("the OpenCode merge gate says no", result.stdout)
+        self.assertNotIn("not a decision", result.stdout)
 
     def test_bad_arguments_are_red_without_calling_the_hook(self):
         for args in (("7x", HEAD, "Slow-Inc/Kyron"), ("7", "nothex", "Slow-Inc/Kyron"), ("7", HEAD, "bad repo")):

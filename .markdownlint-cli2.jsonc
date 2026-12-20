@@ -5,7 +5,7 @@
   // the next upstream re-run, so it is excluded from this repo's lint instead.
   "globs": [
     "**/*.md",
-    "!**/node_modules/**",
+    "!node_modules/**",
     "!.git/**",
     "!.github/opencode/**"
   ],

@@ -8,6 +8,19 @@ test('rejects an already cancelled run before creating a session', async () => {
   await assert.rejects(runPrompt(null, 'cancel', AbortSignal.abort()), { name: 'AbortError' })
 })
 
+test('fixture tool-call SSE frame terminates with real newlines', { timeout: 60000 }, async t => {
+  const { modelUrl } = await startFixture(t, { calls: [{ name: 'test_tool', args: { id: 'p1' } }] })
+  const res = await fetch(modelUrl + '/chat/completions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: 'fixture', messages: [{ role: 'user', content: 'hi' }] }),
+  })
+  assert.equal(res.status, 200)
+  const text = await res.text()
+  assert.ok(text.endsWith('data: [DONE]\n\n'))
+  assert.ok(!text.includes('data: [DONE]\\n\\n'))
+})
+
 test('OpenCode server and SDK', { timeout: 60000 }, async t => {
   const { client, requests, stream, baseUrl } = await startFixture(t)
   const { data } = await client.global.health()

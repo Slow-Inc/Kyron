@@ -58,6 +58,13 @@ class MergeGateCheckTest(unittest.TestCase):
         self.assertIn("0 blocker and 3 major", result.stdout)
         self.assertIn("\n- the latest OpenCode review", result.stdout)
 
+    def test_deny_with_undecodable_json_is_red_and_says_so(self):
+        broken = DENY[: DENY.index('"permissionDecisionReason":"') + 28] + 'bad \\x escape"}}'
+        result = self.run_check(self.stub(f"printf '%s\\n' '{broken}'"))
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("::error::", result.stdout)
+        self.assertIn("the deny reason could not be decoded", result.stdout)
+
     def test_hook_that_crashes_is_red(self):
         result = self.run_check(self.stub("exit 3"))
         self.assertEqual(result.returncode, 1)

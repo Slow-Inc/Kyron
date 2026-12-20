@@ -41,6 +41,11 @@ repo นี้เป็น public อยู่ใต้ org `Slow-Inc` และ
 required approval เป็น **0** ตั้งใจ: repo นี้ agent เป็นผู้พัฒนาและยังไม่มี reviewer มนุษย์คนที่สอง
 การบังคับ approval ที่ agent ให้ตัวเองคือพิธีกรรม · เพิ่มเป็น 1 ทันทีที่มีคนที่สองบน repo
 
+**Update 2026-12-20 (#75):** เพิ่ม context `opencode-gate` (job ใน `.github/workflows/opencode-review.yml`)
+เข้าทั้ง ruleset `29153481` และ classic branch protection ชุด context จึงเป็น `docs`, `guards`, `opencode-gate`
+ทั้งสองที่ (อ่านกลับด้วย `gh api repos/Slow-Inc/Kyron/rulesets/29153481` และ
+`gh api repos/Slow-Inc/Kyron/branches/main/protection` แล้ว)
+
 ## Alternatives considered (ทางเลือกที่พิจารณาแล้ว)
 
 - **ruleset เดียวครบทุก rule.** Rejected — API ปฏิเสธ rule `pull_request` บน repo นี้ด้วย 422 ทั้งสี่

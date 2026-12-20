@@ -1,5 +1,19 @@
 # Node / Bun dependency tree
 node_modules/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+dist/
+coverage/
+.env
+.env.local
+.env.discord.local
+.env.github.local
+.env.calendar.local
+.env.opencode.local
+.kyron-calendar-attempt.json
+client_secret_*.json
+*.private-key.pem
 
 # Python bytecode (the OpenCode bundle's post-processing scripts are Python)
 __pycache__/

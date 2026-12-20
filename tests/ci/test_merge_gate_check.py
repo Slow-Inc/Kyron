@@ -70,10 +70,15 @@ class MergeGateCheckTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("exited with 3", result.stdout)
 
-    def test_unexpected_output_is_red(self):
-        result = self.run_check(self.stub("echo hello"))
+    def test_unexpected_output_is_red_and_cannot_run_workflow_commands(self):
+        result = self.run_check(self.stub("printf 'hello\\n::add-mask::secret\\n'"))
         self.assertEqual(result.returncode, 1)
         self.assertIn("not a decision", result.stdout)
+        lines = result.stdout.splitlines()
+        stop = next(i for i, l in enumerate(lines) if l.startswith("::stop-commands::"))
+        token = lines[stop].split("::")[2]
+        self.assertLess(stop, lines.index("::add-mask::secret"))
+        self.assertLess(lines.index("::add-mask::secret"), lines.index(f"::{token}::"))
 
     def test_hook_receives_a_merge_of_this_pr_at_this_head(self):
         self.run_check(self.stub("exit 0"))

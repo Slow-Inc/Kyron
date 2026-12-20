@@ -30,6 +30,14 @@ if [ "$rc" != 0 ]; then
   echo "::error::the merge gate hook exited with $rc. Blocking (fail closed)."
   exit 1
 fi
+# Print PR-controlled text (file paths, gh stderr) so that a line in it starting
+# with `::` cannot run as a workflow command.
+emit_untrusted() {
+  local token="t4oc-$RANDOM$RANDOM$RANDOM"
+  echo "::stop-commands::$token"
+  printf '%s\n' "$1"
+  echo "::$token::"
+}
 prefix='{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"'
 case "$out" in
   "")
@@ -39,12 +47,7 @@ case "$out" in
     reason=$(printf '%s' "$out" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["hookSpecificOutput"]["permissionDecisionReason"])' 2>/dev/null) \
       || reason="(the deny reason could not be decoded) $out"
     echo "::error::PR #$pr cannot merge yet: the OpenCode merge gate says no."
-    # The reason quotes PR-controlled text (file paths, gh stderr): a line in it that
-    # starts with `::` must not run as a workflow command.
-    token="t4oc-$RANDOM$RANDOM$RANDOM"
-    echo "::stop-commands::$token"
-    printf '%s\n' "$reason"
-    echo "::$token::"
+    emit_untrusted "$reason"
     echo
     echo "Fix the findings and push: the new head gets a new OpenCode review and this check reruns."
     echo "After resolving or answering threads, or posting a marker comment, re-run only this job:"
@@ -52,9 +55,5 @@ case "$out" in
     exit 1 ;;
 esac
 echo "::error::the merge gate hook printed something that is not a decision. Blocking (fail closed)."
-token="t4oc-$RANDOM$RANDOM$RANDOM"
-echo "::stop-commands::$token"
-printf '%s\n' "$out" | head -c 2000
-echo
-echo "::$token::"
+emit_untrusted "$(printf '%s' "$out" | head -c 2000)"
 exit 1

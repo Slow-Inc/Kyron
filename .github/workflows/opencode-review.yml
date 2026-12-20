@@ -179,7 +179,7 @@ jobs:
   # It runs after `review` unless the run was cancelled (a newer push), including skipped (Dependabot, fork,
   # draft): with no review at the head it is red until the fallback markers exist,
   # as the hook requires. Thread replies and marker comments do not trigger a run:
-  # re-run it with `gh run rerun <run-id> --failed`.
+  # re-run only this job with `gh run rerun --job <job-id>`.
   opencode-gate:
     needs: review
     if: ${{ !cancelled() }}

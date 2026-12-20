@@ -49,7 +49,7 @@ bun run test:opencode
 
 ทดสอบเมื่อ 14 ธันวาคม 2026 ในสภาพแวดล้อมเดียวกับ P0-01 เดิมใช้ `@modelcontextprotocol/sdk` 1.29.0
 และ `zod` 4.3.6 ต่อมาเมื่อ 20 ธันวาคม 2026 อัปเกรดเป็น `@modelcontextprotocol/sdk` 1.32.0 และ `zod` 4.6.6
-เพื่อปิด CVE และทดสอบซ้ำครบทั้ง 6 ชุดใน `spikes/` ผ่าน 66/66 กรณี ใช้คำสั่งด้านบนเพื่อรันทั้งสองชุด
+เพื่อปิด CVE (`CVE-2023-54404` สำหรับ `zod`, `CVE-2026-104850`/`111767`/`111769`/`111771` สำหรับ `@modelcontextprotocol/sdk`) และทดสอบซ้ำครบทั้ง 6 ชุดใน `spikes/` ผ่าน 68/68 กรณี (รันเฉพาะ OpenCode/MCP ด้วย `bun run test:opencode` หรือรันครบทุกชุดด้วย `bun run test:spikes`)
 
 [Gateway จำลอง](../spikes/opencode/gateway.mjs) ให้สิทธิ์หนึ่งชุดต่อหนึ่ง OpenCode process สำหรับงานเดียว
 โดยผูก token สุ่มกับ tenant, project, actor, conversation และ policy version บนเซิร์ฟเวอร์
@@ -140,7 +140,7 @@ Gateway รับ mention จากบัญชีทดสอบและข้
 
 ## P0-05a GitHub webhook sandbox
 
-ใช้ Node.js 26.1.0 และ Zod (เดิม 4.3.6, อัปเกรดและทดสอบซ้ำบน 4.6.6 เมื่อ 20 ธันวาคม 2026 ผ่าน 16/16) ทดสอบด้วย `bun run test:github` โดยไม่เปิดพอร์ต
+ใช้ Node.js 26.1.0 และ Zod (เดิม 4.3.6, อัปเกรดเป็น 4.6.6 เมื่อ 20 ธันวาคม 2026) ทดสอบด้วย `bun run test:github` ผ่านรวม 16/16 กรณีโดยไม่เปิดพอร์ต
 และไม่ใช้ข้อมูลรับรอง GitHub จริง ดู [งาน #20](https://github.com/Slow-Inc/Team-Knowledge/issues/20)
 และ [ชุดทดสอบ](../spikes/github/webhook.test.mjs)
 

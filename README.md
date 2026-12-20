@@ -2,7 +2,7 @@
 
 คลังความรู้และความจำการตัดสินใจของทีมพัฒนา ในรูปผู้ช่วยแบบ agentic ที่เข้าไปอยู่ในเครื่องมือที่ทีมใช้อยู่แล้ว (Discord, GitHub, Google Calendar, เอกสารประชุม) แทนที่จะขอให้ใครเปลี่ยนวิธีทำงาน
 
-**สถานะ: ยังอยู่ขั้นวางแผน — ยังไม่มีโค้ดแอปพลิเคชัน** repo นี้มีนิยามผลิตภัณฑ์, master plan และ operating layer ของ agent ที่กำกับการทำงานใน repo
+**สถานะ: Phase 1 (G1 Core Foundation) — มีโครงสร้าง monorepo (`apps/api`, `apps/web`, `packages/{config,contracts,database}`) พร้อม PostgreSQL RLS และ CI ครบ 7 checks**
 
 ## เอกสาร
 
@@ -20,7 +20,7 @@
 repo นี้เป็น **agent-primary**: coding agent คือนักพัฒนาหลัก เอกสารข้างบนจึงเป็นคู่มือการทำงานของ agent ไม่ใช่เอกสารธุรการของทีม
 
 - อ่าน `CLAUDE.md` ก่อน — เป็นที่มาของ session-start protocol
-- `bun install` ติดตั้ง toolchain สำหรับตรวจเอกสาร
+- `bun install` ติดตั้ง toolchain ของ monorepo (`apps/`, `packages/`, `spikes/` และ markdownlint)
 - `git config core.hooksPath .githooks` เปิด guard ของ git ครั้งเดียวต่อ clone (ตั้งใจให้เป็นแบบ opt-in)
-- `bun run verify` ตรวจ Markdown (`docs:lint`), Biome (`lint`), TypeScript (`typecheck`) และ Vitest (`test`) — สำหรับชุดทดสอบ Phase 0 spikes ดู[เวอร์ชันและวิธีทดสอบ Phase 0](docs/VERSIONS.md)
+- `bun run verify` ตรวจ Markdown (`docs:lint`), Biome (`lint`), TypeScript (`typecheck`) และ Vitest (`test`) — สำหรับชุดทดสอบ Phase 0 spikes ใช้ `bun run test:spikes` ดู[เวอร์ชันและวิธีทดสอบ Phase 0](docs/VERSIONS.md)
 - ทุกการเปลี่ยนแปลงผูกกับ GitHub issue และทุก PR ต้องอ้าง issue นั้น

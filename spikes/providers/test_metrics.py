@@ -116,3 +116,24 @@ class Metrics(unittest.TestCase):
         self.assertIn("--env-file-if-exists=.env.opencode.local", cmd)
         self.assertEqual(cmd[-1], "deepseek-v4-flash")
         self.assertEqual(go_command("deepseek-v4.1-flash", "low")[-2:], ["deepseek-v4.1-flash", "low"])
+
+    def test_go_report_records_variant_only_when_specified(self):
+        import io
+        import json
+        from unittest import mock
+        from trial import go_report
+
+        class FakeProc:
+            def __init__(self, *_args, **_kwargs):
+                self.stdin = io.StringIO()
+                self.stdout = io.StringIO(json.dumps("MERGED [P1]") + "\n")
+            def __enter__(self):
+                return self
+            def __exit__(self, *_exc):
+                return False
+
+        with mock.patch("trial.subprocess.Popen", FakeProc):
+            with_variant = go_report("opencode-go/deepseek-v4.1-flash", "rev1", True, limit=1, variant="low")
+            without_variant = go_report("opencode-go/deepseek-v4.1-flash", "rev1", True, limit=1, variant=None)
+        self.assertEqual(with_variant.get("variant"), "low")
+        self.assertNotIn("variant", without_variant)

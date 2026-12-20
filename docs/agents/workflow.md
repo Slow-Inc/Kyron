@@ -91,7 +91,7 @@ The idle budget is the margin over one silent model turn. Free models are refuse
 
 ## Review gates — OpenCode merge gate
 
-This is the before-merge review policy. It supersedes any wording that calls the OpenCode review advisory only. **The gate is OFF in this PR**: `"requireOpenCodeReview": false` in `.claude/t4.json`. Reviews have posted (see the evidence in `docs/agents/opencode-setup.md`), but the gate stays off until a review at the **final head SHA** of the PR being merged is clean — until then a review is evidence, not a gate, and `/code-review` plus `/scrutinize` remain the agent's own work.
+This is the before-merge review policy. It supersedes any wording that calls the OpenCode review advisory only. **The gate is ON**: `"requireOpenCodeReview": true` in `.claude/t4.json` (enabled in #2 after `opencode-agent[bot]` posted real reviews at head SHAs; see `docs/agents/opencode-setup.md`). Merging requires a clean review (`Verdict: 0 blocker, 0 major`) at the final head SHA.
 
 **The hook is the real gate.** `t4-opencode-gate` runs on Bash, PowerShell and Monitor commands and on GitHub MCP merge tools. It is on when `"requireOpenCodeReview": true` is set in the working-tree `.claude/t4.json` **or** in the default branch's copy, which it reads with `gh api`. When the default branch has it on, that copy's settings win (bot login, `riskPaths`, round cap), so an uncommitted edit or an old worktree cannot switch it off. The config is read from the repo the merge **targets** (`--repo`, `-R`, a PR URL), not only the one the project directory resolves to. An HTTP 404 for that config means the gate is off there; every other read error denies.
 
@@ -103,7 +103,7 @@ This is the before-merge review policy. It supersedes any wording that calls the
 | A changed file (or a rename's old path) matches `riskPaths` | OpenCode **plus** one independent subagent review | A PR comment whose first line is `<!-- t4:independent-review head=<sha> -->`, followed by the findings and how each was handled |
 | OpenCode is down — model 429, App-token failure, timeout, or the `review` check finished without a review for an infra reason | Fallback self-review with subagents: `code-review`, `scrutinize`, `simplify`, plus `security-review` when relevant | A PR comment whose first line is `<!-- t4:opencode-fallback head=<sha> reason="<cause>" -->`, **and** the independent-review comment, both at the head SHA. A **completed** `review` check at the head is also required, so the fallback cannot be used while OpenCode is still running |
 
-With the gate on, the OpenCode review **is** the `code-review` + `scrutinize` gate, and outside these cases the agent does not spawn subagents to review its own work. TDD, `verify`, and the in-session `simplify` / `security-review` triggers stay the agent's own work. With the gate off — today — the table at the top of this file applies unchanged.
+With the gate on (active today), the OpenCode review **is** the `code-review` + `scrutinize` gate, and outside these cases the agent does not spawn subagents to review its own work. TDD, `verify`, and the in-session `simplify` / `security-review` triggers stay the agent's own work. If the gate is ever turned off, the table at the top of this file applies unchanged.
 
 ### The only merge command that passes
 
@@ -259,7 +259,7 @@ idle budget คือระยะเผื่อเหนือ model turn ห�
 
 ## Review gates — ด่านก่อน merge ของ OpenCode
 
-หัวข้อนี้คือ policy การ review ก่อน merge และมีผลเหนือข้อความใดที่บอกว่า review ของ OpenCode เป็นแค่คำแนะนำ **gate ปิดอยู่ใน PR นี้**: `"requireOpenCodeReview": false` ใน `.claude/t4.json` · review โพสต์แล้ว (หลักฐานอยู่ใน `docs/agents/opencode-setup.md`) แต่ gate ยังปิดจนกว่า review ที่ **head SHA สุดท้าย** ของ PR ที่จะ merge จะสะอาด — ระหว่างนี้ review เป็นแค่ evidence และ `/code-review` กับ `/scrutinize` ยังเป็นงานที่ agent ต้องทำเอง
+หัวข้อนี้คือ policy การ review ก่อน merge และมีผลเหนือข้อความใดที่บอกว่า review ของ OpenCode เป็นแค่คำแนะนำ **gate เปิดอยู่แล้ว**: `"requireOpenCodeReview": true` ใน `.claude/t4.json` (เปิดใน #2 หลัง `opencode-agent[bot]` โพสต์ review จริงที่ head SHA แล้ว — หลักฐานอยู่ใน `docs/agents/opencode-setup.md`) การ merge ต้องมี review ที่สะอาด (`Verdict: 0 blocker, 0 major`) ที่ head SHA สุดท้าย
 
 **ด่านจริงคือ hook** `t4-opencode-gate` ทำงานกับคำสั่งของ Bash, PowerShell และ Monitor และกับ tool merge ของ GitHub MCP มันเปิดเมื่อ `"requireOpenCodeReview": true` อยู่ใน `.claude/t4.json` ของ working tree **หรือ** ในสำเนาของ default branch ซึ่ง hook อ่านด้วย `gh api` ถ้า default branch เปิดไว้ ค่าในสำเนานั้นชนะ (bot login, `riskPaths`, เพดานรอบ) การแก้ที่ยังไม่ commit หรือ worktree เก่าจึงปิดมันไม่ได้ config อ่านจาก repo ที่ merge **เข้าไป** (`--repo`, `-R`, URL ของ PR) ไม่ใช่แค่ repo ที่ project directory ชี้อยู่ HTTP 404 ตอนอ่าน config นั้นแปลว่า gate ปิดอยู่ที่ repo นั้น error ตอนอ่านแบบอื่นทั้งหมดจะปฏิเสธ
 
@@ -271,7 +271,7 @@ idle budget คือระยะเผื่อเหนือ model turn ห�
 | ไฟล์ที่เปลี่ยน (หรือ path เดิมของไฟล์ที่ rename) ตรงกับ `riskPaths` | OpenCode **บวก** review อิสระจาก subagent อีกหนึ่งครั้ง | comment ใน PR ที่บรรทัดแรกคือ `<!-- t4:independent-review head=<sha> -->` ตามด้วยสิ่งที่พบและวิธีจัดการแต่ละข้อ |
 | OpenCode ใช้ไม่ได้ — model ตอบ 429, App token ล้ม, timeout หรือ check `review` จบโดยไม่มี review เพราะเหตุด้าน infra | review ตัวเองแบบสำรองด้วย subagent: `code-review`, `scrutinize`, `simplify` บวก `security-review` เมื่อเกี่ยวข้อง | comment ใน PR ที่บรรทัดแรกคือ `<!-- t4:opencode-fallback head=<sha> reason="<cause>" -->` **และ** comment independent-review ทั้งคู่ที่ head SHA ต้องมี check run `review` ที่ head ซึ่ง **จบแล้ว** ด้วย จึงใช้ทางสำรองระหว่างที่ OpenCode ยังทำงานอยู่ไม่ได้ |
 
-เมื่อเปิด gate review ของ OpenCode **คือ** ด่าน `code-review` + `scrutinize` และนอกจากกรณีข้างบน agent จะไม่ spawn subagent มา review งานของตัวเอง TDD, `verify` และ trigger `simplify` / `security-review` ระหว่าง session ยังเป็นงานของ agent เอง ถ้า gate ปิด — วันนี้ — ตารางที่หัวไฟล์นี้ใช้ตามเดิม
+เมื่อเปิด gate (สถานะปัจจุบัน) review ของ OpenCode **คือ** ด่าน `code-review` + `scrutinize` และนอกจากกรณีข้างบน agent จะไม่ spawn subagent มา review งานของตัวเอง TDD, `verify` และ trigger `simplify` / `security-review` ระหว่าง session ยังเป็นงานของ agent เอง หากมีการปิด gate ตารางที่หัวไฟล์นี้จะกลับมาใช้ตามเดิม
 
 ### คำสั่ง merge แบบเดียวที่ผ่าน
 

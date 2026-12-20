@@ -25,6 +25,7 @@ export function createInitialSwitcherState(
 export function beginProjectSwitch(
   state: ProjectSwitcherState,
   nextProjectId: string,
+  explicitRequestId?: number,
 ): ProjectSwitcherState {
   return {
     status: "loading",
@@ -32,7 +33,7 @@ export function beginProjectSwitch(
     // Strictly clear previous project data so stale data is never shown during loading.
     activeProject: null,
     errorMessage: null,
-    requestId: state.requestId + 1,
+    requestId: explicitRequestId ?? state.requestId + 1,
   };
 }
 
@@ -89,6 +90,33 @@ export function resolveRetainedProjectId(
     return requestedId;
   }
   return projects[0]?.id ?? null;
+}
+
+export type ProjectFetchOutcome =
+  { kind: "ready"; project: AccessibleProject } | { kind: "denied" } | { kind: "error" };
+
+export async function executeProjectSwitch(options: {
+  projectId: string;
+  requestId: number;
+  dispatch: (updater: (prev: ProjectSwitcherState) => ProjectSwitcherState) => void;
+  fetchProject: () => Promise<ProjectFetchOutcome>;
+}): Promise<void> {
+  const { projectId, requestId, dispatch, fetchProject } = options;
+  dispatch((prev) => beginProjectSwitch(prev, projectId, requestId));
+  try {
+    const outcome = await fetchProject();
+    if (outcome.kind === "denied") {
+      dispatch((prev) => denyProjectSwitch(prev, requestId));
+      return;
+    }
+    if (outcome.kind === "error") {
+      dispatch((prev) => failProjectSwitch(prev, requestId));
+      return;
+    }
+    dispatch((prev) => completeProjectSwitch(prev, requestId, outcome.project));
+  } catch {
+    dispatch((prev) => failProjectSwitch(prev, requestId));
+  }
 }
 
 export function buildProjectTabHref(

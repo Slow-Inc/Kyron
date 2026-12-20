@@ -76,6 +76,10 @@ BEGIN
     IF parent_parent_id IS NOT NULL THEN
       RAISE EXCEPTION 'Only one subtask level is allowed';
     END IF;
+
+    IF EXISTS (SELECT 1 FROM tasks WHERE parent_task_id = NEW.id) THEN
+      RAISE EXCEPTION 'Only one subtask level is allowed';
+    END IF;
   END IF;
   RETURN NEW;
 END;

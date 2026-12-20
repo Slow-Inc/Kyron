@@ -6,7 +6,9 @@ import {
   completeProjectSwitch,
   createInitialSwitcherState,
   denyProjectSwitch,
+  executeProjectSwitch,
   failProjectSwitch,
+  type ProjectSwitcherState,
   resolveRetainedProjectId,
 } from "./project-switcher.ts";
 
@@ -83,5 +85,30 @@ describe("P1-06 (#28) project switcher state machine", () => {
       "/?tab=onboarding&project=proj-beta",
     );
     expect(buildProjectTabHref("overview", "proj-beta")).toBe("/?project=proj-beta");
+  });
+
+  it("reaches ready under deferred React-style state updaters when fetch resolves immediately", async () => {
+    let state = createInitialSwitcherState();
+    const queue: Array<(prev: ProjectSwitcherState) => ProjectSwitcherState> = [];
+    const flush = () => {
+      while (queue.length > 0) {
+        const updater = queue.shift();
+        if (updater) state = updater(state);
+      }
+    };
+
+    await executeProjectSwitch({
+      projectId: PROJECT_A.id,
+      requestId: 1,
+      dispatch: (updater) => {
+        queue.push(updater);
+      },
+      fetchProject: async () => ({ kind: "ready", project: PROJECT_A }),
+    });
+
+    flush();
+    expect(state.status).toBe("ready");
+    expect(state.activeProject?.id).toBe("proj-alpha");
+    expect(state.requestId).toBe(1);
   });
 });

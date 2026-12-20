@@ -8,14 +8,11 @@ import type {
   ReadinessState,
   SeededWorkspace,
 } from "@kyron/contracts";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  beginProjectSwitch,
   buildProjectTabHref,
-  completeProjectSwitch,
   createInitialSwitcherState,
-  denyProjectSwitch,
-  failProjectSwitch,
+  executeProjectSwitch,
   type ProjectSwitcherState,
   resolveRetainedProjectId,
 } from "../lib/project-switcher";
@@ -77,6 +74,7 @@ export function WorkspaceShell({
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [linkProvider, setLinkProvider] = useState<ProviderId>("discord");
   const [linkExternalId, setLinkExternalId] = useState("");
+  const switchRequestSeqRef = useRef(0);
 
   const syncUrl = useCallback((nextTab: ActiveTab, projectId: string | null) => {
     if (typeof window === "undefined") return;
@@ -85,32 +83,25 @@ export function WorkspaceShell({
 
   const loadSingleProject = useCallback(
     async (authToken: string, projectId: string) => {
-      let currentRequestId = 0;
-      setSwitcher((prev) => {
-        const next = beginProjectSwitch(prev, projectId);
-        currentRequestId = next.requestId;
-        return next;
-      });
+      switchRequestSeqRef.current += 1;
+      const requestId = switchRequestSeqRef.current;
       syncUrl(tab, projectId);
 
-      try {
-        const res = await fetch(new URL(`/api/v1/projects/${projectId}`, apiBaseUrl), {
-          headers: { authorization: `Bearer ${authToken}` },
-          cache: "no-store",
-        });
-        if (res.status === 401 || res.status === 403) {
-          setSwitcher((prev) => denyProjectSwitch(prev, currentRequestId));
-          return;
-        }
-        if (!res.ok) {
-          setSwitcher((prev) => failProjectSwitch(prev, currentRequestId));
-          return;
-        }
-        const data = (await res.json()) as { project: AccessibleProject };
-        setSwitcher((prev) => completeProjectSwitch(prev, currentRequestId, data.project));
-      } catch {
-        setSwitcher((prev) => failProjectSwitch(prev, currentRequestId));
-      }
+      await executeProjectSwitch({
+        projectId,
+        requestId,
+        dispatch: setSwitcher,
+        fetchProject: async () => {
+          const res = await fetch(new URL(`/api/v1/projects/${projectId}`, apiBaseUrl), {
+            headers: { authorization: `Bearer ${authToken}` },
+            cache: "no-store",
+          });
+          if (res.status === 401 || res.status === 403) return { kind: "denied" };
+          if (!res.ok) return { kind: "error" };
+          const data = (await res.json()) as { project: AccessibleProject };
+          return { kind: "ready", project: data.project };
+        },
+      });
     },
     [apiBaseUrl, syncUrl, tab],
   );

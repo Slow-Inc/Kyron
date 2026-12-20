@@ -58,7 +58,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     reply.header("access-control-allow-methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
     reply.header(
       "access-control-allow-headers",
-      "authorization, content-type, x-kyron-provider, x-kyron-external-id",
+      "authorization, content-type, x-kyron-provider, x-kyron-external-id, x-kyron-provider-signature",
     );
     reply.header("vary", "Origin");
     return payload;

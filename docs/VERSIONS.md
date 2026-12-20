@@ -16,7 +16,7 @@ bun install --frozen-lockfile --ignore-scripts
 bun run test:opencode
 ```
 
-`bun run verify` ตรวจ Markdown (`docs:lint`) แล้วรันชุดทดสอบ Phase 0 ทั้ง 6 ชุดใน `spikes/` (`test:opencode`, `test:discord`, `test:voice`, `test:github`, `test:calendar`, `test:providers`) เมื่อเปลี่ยนรุ่นให้ปรับทั้งสองแพ็กเกจ
+ใช้ `bun run test:spikes` เพื่อรันชุดทดสอบ Phase 0 spikes ทั้งหมด (ดูรายชื่อ script ล่าสุดใน `package.json`) ส่วน `bun run verify` ตรวจ `docs:lint`, `lint`, `typecheck` และ `test` ของ monorepo เมื่อเปลี่ยนรุ่นให้ปรับทั้งสองแพ็กเกจ
 และค่าที่ตรวจใน [runtime.test.mjs](../spikes/opencode/runtime.test.mjs) แล้วทดสอบซ้ำ
 
 [Fixture](../spikes/opencode/fixture.mjs) เรียก binary จาก `node_modules/opencode-windows-x64/bin/`

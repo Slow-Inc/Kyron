@@ -88,6 +88,9 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.post("/api/v1/auth/session", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
+    if (config.KYRON_ENV === "production") {
+      return reply.code(403).send({ error: "Seeded email login is disabled in production" });
+    }
     const body = request.body as { email?: unknown } | null;
     const email = typeof body?.email === "string" ? body.email.trim() : "";
     if (!email) return reply.code(400).send({ error: "Email is required" });

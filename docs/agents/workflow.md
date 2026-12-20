@@ -32,9 +32,9 @@ Hard ordering: **PRD → issues → PR**. Never open a PR without a referenced i
 
 ## Verification mandate
 
-The repo is docs-only today, so **`verify` contains no code check**: `bun run verify` installs dependencies from the lockfile and then runs the markdown lint (`bun run docs:lint`), and nothing else. The install step is not optional: `t4-gate` runs `verify` in a freshly created worktree that has no `node_modules`. Passing it says the Markdown parses; it says nothing about behaviour, and no behaviour exists yet to check.
+`bun run verify` runs `docs:lint`, `lint` (Biome), `typecheck` (tsc), and `test` (Vitest). `.claude/t4.json` runs `bun install --frozen-lockfile --silent && bun run verify` so `t4-gate` works in a freshly created worktree that has no `node_modules`.
 
-**The required status checks on `main` are `docs` (markdown lint) and `guards` (`check-issue-ref`, `check-gate-ledger`).** `t4-verify.yml` runs both on every pull request; the ruleset that requires them is created once this PR's checks have run green once, because GitHub cannot require a check it has never seen. When the first code lands, add `lint` / `typecheck` / `test` / `build` as separate jobs, require them in the ruleset, and set `verify` in `.claude/t4.json` to a fast local command that matches them. Do not add a job that runs a script the repo does not have — a permanently red check teaches everyone to ignore red. `check-tree-budget` runs only in the local pre-push hook: a CI checkout is always clean, so there it could never fail.
+**The CI checks in `t4-verify.yml` are `docs` (markdown lint), `guards` (`check-issue-ref`, `check-gate-ledger`), `lint`, `typecheck`, `test`, and `build`.** Every check runs a real script present in `package.json`; do not add a job that runs a missing script — a permanently red check teaches everyone to ignore red. `check-tree-budget` runs only in the local pre-push hook: a CI checkout is always clean, so there it could never fail.
 
 So for a docs change, the honest report is: `bun run docs:lint` → the counts it printed. Not "verified", not "tested", not "works".
 
@@ -200,9 +200,9 @@ With the gate on, `code-review=ran` and `scrutinize=ran` mean OpenCode reviewed 
 
 ## Verification mandate
 
-repo นี้มีแค่ docs ตอนนี้ **`verify` จึงไม่มีการตรวจโค้ด**: `bun run verify` ติดตั้ง dependency ตาม lockfile แล้วจึงรัน markdown lint (`bun run docs:lint`) อย่างเดียว ขั้นติดตั้งข้ามไม่ได้เพราะ `t4-gate` รัน `verify` ใน worktree ที่เพิ่งสร้างใหม่ซึ่งไม่มี `node_modules` ผ่านแล้วบอกได้แค่ว่า Markdown parse ได้ ไม่ได้บอกอะไรเรื่องพฤติกรรม และตอนนี้ยังไม่มีพฤติกรรมให้ตรวจ
+`bun run verify` รัน `docs:lint`, `lint` (Biome), `typecheck` (tsc) และ `test` (Vitest) โดย `.claude/t4.json` รัน `bun install --frozen-lockfile --silent && bun run verify` เพื่อให้ `t4-gate` ทำงานได้ใน worktree ใหม่ที่ยังไม่มี `node_modules`
 
-**required status check บน `main` วันนี้คือ `docs` (markdown lint) และ `guards` (`check-issue-ref`, `check-gate-ledger`)** `t4-verify.yml` รันทั้งสองตัวบนทุก pull request · ruleset ที่บังคับสอง check นี้ถูกสร้างหลัง check รันเขียวครั้งแรกใน PR นี้ เพราะ GitHub บังคับ check ที่มันยังไม่เคยเห็นไม่ได้ เมื่อโค้ดลงครั้งแรก ให้เพิ่ม `lint` / `typecheck` / `test` / `build` เป็น job แยก ตั้งเป็น required ใน ruleset และตั้ง `verify` ใน `.claude/t4.json` ให้เป็นคำสั่งเร็วที่ตรงกับ job พวกนั้น ห้ามเพิ่ม job ที่รัน script ที่ repo ยังไม่มี — check ที่แดงตลอดสอนให้ทุกคนชินกับสีแดง · `check-tree-budget` รันเฉพาะใน pre-push hook บนเครื่อง เพราะ CI checkout สะอาดเสมอ มันจึงแดงใน CI ไม่ได้
+**CI check ใน `t4-verify.yml` คือ `docs` (markdown lint), `guards` (`check-issue-ref`, `check-gate-ledger`), `lint`, `typecheck`, `test` และ `build`** ทุกตัวรัน script ที่มีอยู่จริงใน `package.json` ห้ามเพิ่ม job ที่รัน script ที่ยังไม่มี — check ที่แดงตลอดสอนให้ทุกคนชินกับสีแดง · `check-tree-budget` รันเฉพาะใน pre-push hook บนเครื่อง เพราะ CI checkout สะอาดเสมอ มันจึงแดงใน CI ไม่ได้
 
 ดังนั้นสำหรับการแก้ docs รายงานที่ซื่อตรงคือ: `bun run docs:lint` → ตัวเลขที่นับได้ ไม่ใช่ "verified", ไม่ใช่ "tested", ไม่ใช่ "works"
 

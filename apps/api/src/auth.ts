@@ -60,6 +60,31 @@ export function verifySessionToken(
   }
 }
 
+export function signProviderIdentity(
+  provider: ProviderId,
+  externalId: string,
+  secret: string,
+): string {
+  return sign(`provider:${provider}:${externalId}`, secret).toString("base64url");
+}
+
+export function verifyProviderSignature(
+  provider: ProviderId,
+  externalId: string,
+  signature: string,
+  secret: string,
+): boolean {
+  if (!signature) return false;
+  const expected = sign(`provider:${provider}:${externalId}`, secret);
+  let actual: Buffer;
+  try {
+    actual = Buffer.from(signature, "base64url");
+  } catch {
+    return false;
+  }
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
+}
+
 export async function resolveRequestActor(
   request: FastifyRequest,
   db: SqlExecutor,
@@ -75,10 +100,19 @@ export async function resolveRequestActor(
 
   const providerHeader = request.headers["x-kyron-provider"];
   const externalIdHeader = request.headers["x-kyron-external-id"];
-  if (typeof providerHeader === "string" && typeof externalIdHeader === "string") {
+  const signatureHeader = request.headers["x-kyron-provider-signature"];
+  if (
+    typeof providerHeader === "string" &&
+    typeof externalIdHeader === "string" &&
+    typeof signatureHeader === "string"
+  ) {
     const providerResult = ProviderIdSchema.safeParse(providerHeader);
     const externalId = externalIdHeader.trim();
-    if (!providerResult.success || !externalId) return null;
+    const signature = signatureHeader.trim();
+    if (!providerResult.success || !externalId || !signature) return null;
+    if (!verifyProviderSignature(providerResult.data, externalId, signature, secret)) {
+      return null;
+    }
     const user = await resolveUserByIdentity(db, providerResult.data, externalId);
     if (!user) return null;
     return { userId: user.id, channel: providerResult.data };

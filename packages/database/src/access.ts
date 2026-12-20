@@ -182,6 +182,11 @@ export async function upsertProjectIntegration(
   if (!catalogEntry) {
     throw new ValidationError(`Unknown provider: ${input.provider}`);
   }
+  if (catalogEntry.adapterStatus !== "available") {
+    throw new ValidationError(
+      `Provider ${input.provider} is not available yet (adapterStatus: ${catalogEntry.adapterStatus})`,
+    );
+  }
   const unsupported = input.capabilities.filter(
     (capability) => !catalogEntry.supportedCapabilities.includes(capability),
   );

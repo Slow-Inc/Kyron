@@ -3,6 +3,7 @@ import { parseApiConfig } from "@kyron/config";
 import { applyMigrations } from "@kyron/database";
 import { describe, expect, it } from "vitest";
 import { buildApp } from "./app.ts";
+import { signProviderIdentity } from "./auth.ts";
 
 async function createSeededDb() {
   const db = new PGlite();
@@ -31,7 +32,17 @@ describe("P1-03 (#27): Auth, multi-provider identity linking, integrations, and 
   it("reveals granted projects after login + Discord link, manages integrations, and blocks both channels immediately on revoke", async () => {
     const db = await createSeededDb();
     const config = parseApiConfig({ KYRON_ENV: "test" });
-    const app = buildApp(config, { db, sessionSecret: "test-session-secret-0123456789" });
+    const sessionSecret = "test-session-secret-0123456789";
+    const app = buildApp(config, { db, sessionSecret });
+    const discordHeaders = {
+      "x-kyron-provider": "discord",
+      "x-kyron-external-id": "discord-arun-123",
+      "x-kyron-provider-signature": signProviderIdentity(
+        "discord",
+        "discord-arun-123",
+        sessionSecret,
+      ),
+    };
 
     try {
       // 1. Provider catalog exposes available & coming_soon apps for standalone UI.
@@ -58,11 +69,11 @@ describe("P1-03 (#27): Auth, multi-provider identity linking, integrations, and 
       expect(leadLogin.statusCode).toBe(200);
       const { token: leadToken } = leadLogin.json() as { token: string };
 
-      // 3. Before linking Discord, Discord channel request is denied (401).
+      // 3. Before linking Discord, signed Discord channel request is denied (401).
       const unlinkedDiscord = await app.inject({
         method: "GET",
         url: "/api/v1/projects",
-        headers: { "x-kyron-provider": "discord", "x-kyron-external-id": "discord-arun-123" },
+        headers: discordHeaders,
       });
       expect(unlinkedDiscord.statusCode).toBe(401);
 
@@ -106,6 +117,15 @@ describe("P1-03 (#27): Auth, multi-provider identity linking, integrations, and 
       });
       expect(badCap.statusCode).toBe(400);
 
+      // ADR 0002: coming_soon provider without an adapter cannot be enabled (400).
+      const comingSoon = await app.inject({
+        method: "PUT",
+        url: "/api/v1/projects/proj-alpha/integrations",
+        headers: { authorization: `Bearer ${leadToken}` },
+        payload: { provider: "teams", capabilities: ["chat_qa"] },
+      });
+      expect(comingSoon.statusCode).toBe(400);
+
       // 6. Both Web and Discord now see proj-alpha (with connected Discord integration) and NOT proj-beta.
       const ownSingle = await app.inject({
         method: "GET",
@@ -132,10 +152,18 @@ describe("P1-03 (#27): Auth, multi-provider identity linking, integrations, and 
         projects: [{ id: "proj-alpha", integrations: [{ provider: "discord" }] }],
       });
 
-      const discordBefore = await app.inject({
+      // Unsigned provider headers are rejected even after linking (401).
+      const unsignedDiscord = await app.inject({
         method: "GET",
         url: "/api/v1/projects",
         headers: { "x-kyron-provider": "discord", "x-kyron-external-id": "discord-arun-123" },
+      });
+      expect(unsignedDiscord.statusCode).toBe(401);
+
+      const discordBefore = await app.inject({
+        method: "GET",
+        url: "/api/v1/projects",
+        headers: discordHeaders,
       });
       expect(discordBefore.statusCode).toBe(200);
       expect(discordBefore.json()).toMatchObject({
@@ -163,7 +191,7 @@ describe("P1-03 (#27): Auth, multi-provider identity linking, integrations, and 
       const discordAfter = await app.inject({
         method: "GET",
         url: "/api/v1/projects",
-        headers: { "x-kyron-provider": "discord", "x-kyron-external-id": "discord-arun-123" },
+        headers: discordHeaders,
       });
       expect(discordAfter.statusCode).toBe(200);
       expect(discordAfter.json()).toEqual({ channel: "discord", projects: [] });
@@ -179,9 +207,27 @@ describe("P1-03 (#27): Auth, multi-provider identity linking, integrations, and 
       const discordAfterUnlink = await app.inject({
         method: "GET",
         url: "/api/v1/projects",
-        headers: { "x-kyron-provider": "discord", "x-kyron-external-id": "discord-arun-123" },
+        headers: discordHeaders,
       });
       expect(discordAfterUnlink.statusCode).toBe(401);
+    } finally {
+      await app.close();
+      await db.close();
+    }
+  });
+
+  it("blocks seeded email-only login in production mode (403)", async () => {
+    const db = await createSeededDb();
+    const config = parseApiConfig({ KYRON_ENV: "production" });
+    const app = buildApp(config, { db, sessionSecret: "prod-session-secret-0123456789" });
+
+    try {
+      const res = await app.inject({
+        method: "POST",
+        url: "/api/v1/auth/session",
+        payload: { email: "lead@example.com" },
+      });
+      expect(res.statusCode).toBe(403);
     } finally {
       await app.close();
       await db.close();

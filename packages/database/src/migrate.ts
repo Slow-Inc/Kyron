@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 export interface SqlExecutor {
   exec(sql: string): Promise<unknown>;
   query<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<{ rows: T[] }>;
+  transaction?<T>(fn: (tx: SqlExecutor) => Promise<T>): Promise<T>;
 }
 
 const MIGRATIONS = [
@@ -50,6 +51,13 @@ export async function withUserContext<T>(
   userId: string | null,
   run: (tx: SqlExecutor) => Promise<T>,
 ): Promise<T> {
+  if (executor.transaction) {
+    return executor.transaction(async (tx) => {
+      await tx.exec("SET LOCAL ROLE kyron_app");
+      await tx.query("SELECT set_config('app.current_user_id', $1, true)", [userId ?? ""]);
+      return run(tx);
+    });
+  }
   await executor.exec("BEGIN");
   try {
     await executor.exec("SET LOCAL ROLE kyron_app");

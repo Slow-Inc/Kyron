@@ -44,7 +44,8 @@ required approval เป็น **0** ตั้งใจ: repo นี้ agent �
 **Update 2026-12-20 (#75):** เพิ่ม context `opencode-gate` (job ใน `.github/workflows/opencode-review.yml`)
 เข้าทั้ง ruleset `29153481` และ classic branch protection ชุด context จึงเป็น `docs`, `guards`, `opencode-gate`
 ทั้งสองที่ (อ่านกลับด้วย `gh api repos/Slow-Inc/Kyron/rulesets/29153481` และ
-`gh api repos/Slow-Inc/Kyron/branches/main/protection` แล้ว)
+`gh api repos/Slow-Inc/Kyron/branches/main/protection` แล้ว) · ข้อจำกัด: workflow บน `pull_request` อ่านจาก PR
+เอง collaborator ที่ push ได้จึงแก้ job ให้ผ่านได้ (ดู `docs/agents/workflow.md` → Limits)
 
 ## Alternatives considered (ทางเลือกที่พิจารณาแล้ว)
 

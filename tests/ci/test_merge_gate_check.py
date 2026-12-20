@@ -81,6 +81,36 @@ class MergeGateCheckTest(unittest.TestCase):
         self.assertIn('"tool_name":"Bash"', sent)
         self.assertIn(f"gh pr merge 7 --repo Slow-Inc/Kyron --squash --match-head-commit {HEAD}", sent)
 
+    def test_deny_reason_cannot_run_workflow_commands(self):
+        evil = DENY.replace("finding(s).", "finding(s).\\n::add-mask::secret")
+        result = self.run_check(self.stub(f"printf '%s\\n' '{evil}'"))
+        self.assertEqual(result.returncode, 1)
+        lines = result.stdout.splitlines()
+        stop = next(i for i, l in enumerate(lines) if l.startswith("::stop-commands::"))
+        token = lines[stop].split("::")[2]
+        inject = lines.index("::add-mask::secret")
+        resume = lines.index(f"::{token}::")
+        self.assertLess(stop, inject)
+        self.assertLess(inject, resume)
+
+    def test_real_hook_accepts_the_synthetic_merge_command(self):
+        # The real hook with a gh that always fails: it must get past its command parser
+        # and fail closed at the first API call. A parser change that refused the
+        # synthetic command would deny with a different reason, and this test would see it.
+        fake = self.tmp / "bin"
+        fake.mkdir()
+        gh = fake / "gh"
+        gh.write_text('#!/bin/bash\necho "fake gh: offline" >&2\nexit 1\n', encoding="utf-8", newline="\n")
+        gh.chmod(0o755)
+        env = dict(os.environ, CLAUDE_PROJECT_DIR=ROOT.as_posix(), PATH=f"{fake.as_posix()}{os.pathsep}{os.environ['PATH']}")
+        env.pop("T4OC_HOOK", None)
+        result = subprocess.run(
+            [BASH, SCRIPT.as_posix(), "7", HEAD, "Slow-Inc/Kyron"],
+            capture_output=True, text=True, env=env, check=False,
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("so the review state is unknown", result.stdout)
+
     def test_bad_arguments_are_red_without_calling_the_hook(self):
         for args in (("7x", HEAD, "Slow-Inc/Kyron"), ("7", "nothex", "Slow-Inc/Kyron"), ("7", HEAD, "bad repo")):
             with self.subTest(args=args):

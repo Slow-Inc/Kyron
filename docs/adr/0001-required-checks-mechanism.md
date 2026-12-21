@@ -40,6 +40,7 @@ repo นี้เป็น public อยู่ใต้ org `Slow-Inc` และ
 
 (ย่อหน้านี้ถูกแทนที่ด้วย Update 2026-12-21 (#81) ด้านล่าง: กฎ "เพิ่มเป็น 1 ทันทีที่มีคนที่สอง" และ
 `require_code_owner_reviews: true` ไม่ใช้แล้ว)
+
 required approval เป็น **0** ตั้งใจ: repo นี้ agent เป็นผู้พัฒนาและยังไม่มี reviewer มนุษย์คนที่สอง
 การบังคับ approval ที่ agent ให้ตัวเองคือพิธีกรรม · เพิ่มเป็น 1 ทันทีที่มีคนที่สองบน repo
 (2026-12-20, #79: ค่านี้ยังเป็น 0 ตามที่อ่านกลับ `required_approving_review_count: 0` แต่ PR ที่แตะ path ใน
@@ -59,8 +60,13 @@ PR อื่นยังไม่ต้องมี approval)
 `gh api repos/Slow-Inc/Kyron/branches/main/protection/required_pull_request_reviews` ได้
 `require_code_owner_reviews: false`, `required_approving_review_count: 0`) · ลบ `.github/CODEOWNERS` ออก
 เพราะ workflow ที่ออกแบบไว้ให้ OpenCode agent review คนเดียว ไม่มีการขอ review จากคน (ไฟล์เดิมขอ review จากบัญชีที่ไม่ได้พัฒนา repo นี้)
-· ข้อจำกัดที่ยอมรับ: PR ที่ตั้งใจแก้ required check ให้ผ่านเองยังทำได้ สิ่งที่จับได้คือ OpenCode review และสำหรับ path ใน
-`riskPaths` ของ `.claude/t4.json` (เช่น `.github/workflows/**`, `.github/opencode/**`, `.claude/**`, `.githooks/**`) คือ independent review ใน hook ด้วย
+· ข้อจำกัดที่ยอมรับ: บน server ไม่มีอะไรกัน PR ที่ตั้งใจแก้ required check ให้ผ่านเอง workflow บน `pull_request`
+อ่านจาก PR เอง จึงแก้หรือปลอม job `review`, `opencode-gate`, `docs`, `guards` ได้ และ marker independent review
+รับจาก comment ของ `OWNER`/`MEMBER`/`COLLABORATOR` คนไหนก็ได้ รวมถึงผู้เขียน PR เอง เมื่อไม่มี approval บังคับ
+คนที่มีสิทธิ์ write จึง merge PR แบบนั้นเข้า `main` ได้ OpenCode review และ independent review ใน hook
+(สำหรับ `riskPaths` ของ `.claude/t4.json`) จับความผิดพลาดที่ไม่ได้ตั้งใจได้ แต่ไม่กันคนที่ตั้งใจ สิ่งที่กันได้จริงคือ
+ความไว้ใจคนที่มีสิทธิ์ write ซึ่งวันที่ 2026-12-21 มี admin 4 บัญชี (อ่านจาก
+`gh api repos/Slow-Inc/Kyron/collaborators`) การลดสิทธิ์บัญชีที่ไม่ได้พัฒนา repo นี้จะลดความเสี่ยงนี้ได้ แต่เป็นการตัดสินใจของ owner
 
 ## Alternatives considered (ทางเลือกที่พิจารณาแล้ว)
 

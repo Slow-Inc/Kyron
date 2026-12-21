@@ -487,6 +487,15 @@ class GateOwnerTest(GateBase):
                 self.assertEqual(result.returncode, 1, result.stdout)
                 self.assertIn("gateOwners", result.stdout)
 
+    def test_malformed_gate_owner_paths_blocks(self):
+        for bad in ([], "x", [""], ["   "]):
+            with self.subTest(bad=bad):
+                self._set_cfg(gateOwnerPaths=bad)
+                self.write("files.json", [{"filename": "docs/x.md"}])
+                result = self.run_gate()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("gateOwnerPaths", result.stdout)
+
     def test_rule_off_when_both_keys_absent(self):
         cfg = json.loads((ROOT / ".claude" / "t4.json").read_text(encoding="utf-8"))
         cfg.pop("gateOwners"); cfg.pop("gateOwnerPaths")

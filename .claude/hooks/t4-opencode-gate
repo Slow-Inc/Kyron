@@ -3,6 +3,10 @@
 #       skills/t4/t4-project-bootstrap/references/hooks/t4-opencode-gate
 #       (tests/hooks/test-bootstrap-sync.sh). Edit here, then copy over -- the bootstrap
 #       ships its own copies so a repo installed without the plugin is self-contained.
+# LOCAL DIVERGENCE (Slow-Inc/Kyron): thread paging (#85), private-member/PR-author trust,
+#       blocker/major-only threads (#88) and gate owners (#91) are patched here first so
+#       the team can merge; the port upstream is xenodeve/xeno-skills#441. A re-bootstrap
+#       would revert them -- see docs/agents/opencode-setup.md.
 # T4 OpenCode merge gate: the OpenCode review at the PR head SHA (xeno-skills #441).
 #
 # Ported from Slow-Inc/OrionFX (issue #149, PR #150 at 116845f), where it is the

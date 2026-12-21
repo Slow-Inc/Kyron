@@ -55,21 +55,33 @@ FIRST_LINE_RE = re.compile(r"\A\s*\**OpenCode review of[^\n]*\n?", re.I)
 # A finding line opens with its tag (after an optional list/quote marker or bold). A tag
 # quoted later in a line, e.g. a [minor] finding about "[major] threads", is not a finding.
 SEVERITY_RE = re.compile(r"^\s*(?:[-*+>]\s*)*(?:\*\*|__)?\s*\[(blocker|major)\]", re.I)
+# Raw text that is not a finding list (an earlier or unparsable inline JSON block, where a
+# body sits inside "body": "..."): any tag anywhere counts, so nothing is undercounted.
+RAW_SEVERITY_RE = re.compile(r"\[(blocker|major)\]", re.I)
 FAIL_ROW_RE = re.compile(r"^\s*\|\s*(\d+)\s*\|.*\|\s*fail\s*\|", re.I)
 NEVER_LIST_GATE = "10"  # t4-gates item whose fail is a blocker (see its SKILL.md)
 MALFORMED = 5  # review() exit code: the answer lacks a required section; nothing posted
 
 
-def verdict_line(summary: str, inline_bodies: list[str] | tuple[str, ...] = ()) -> str:
+def verdict_line(
+    summary: str,
+    inline_bodies: list[str] | tuple[str, ...] = (),
+    raw_blocks: list[str] | tuple[str, ...] = (),
+) -> str:
     """The merge gate parses this exact last line: `Verdict: <n> blocker, <n> major`.
 
     Each line of the summary or of any inline comment body that OPENS with a
     [blocker]/[major] tag counts once (inline copies of summary findings count twice), and
     each failed t4-gates table row counts as a major, or a blocker for the never-list
     gate. A tag quoted inside another finding's text does not count (#88: a [minor]
-    finding that mentioned "[blocker]/[major]" turned a PR's verdict red).
+    finding that mentioned "[blocker]/[major]" turned a PR's verdict red). In
+    `raw_blocks` (inline JSON that was not parsed into bodies) every tag anywhere counts.
     """
     blockers = majors = 0
+    for text in raw_blocks:
+        tags = [t.lower() for t in RAW_SEVERITY_RE.findall(text)]
+        blockers += tags.count("blocker")
+        majors += tags.count("major")
     for text in (summary, *inline_bodies):
         for line in text.split("\n"):
             m = SEVERITY_RE.match(line)
@@ -173,12 +185,13 @@ def review(
     off_diff: list[str] = []
     over_cap: list[str] = []
     inline_bodies: list[str] = []
+    raw_blocks: list[str] = []
     extra = ""
     # The last block wins: an earlier one is usually an example such as "[]".
     blocks = list(INLINE_RE.finditer(answer))
     match = blocks[-1] if blocks else None
     # Earlier blocks are not posted, but their severities still count (never undercount).
-    inline_bodies.extend(block.group(1) for block in blocks[:-1])
+    raw_blocks.extend(block.group(1) for block in blocks[:-1])
     if match:
         try:
             items = json.loads(match.group(1))
@@ -186,12 +199,12 @@ def review(
             items = []
             print("::warning::The inline-comment block is not valid JSON; kept as text.")
             raw_block = match.group(1)[:3000]
-            inline_bodies.append(raw_block)
+            raw_blocks.append(raw_block)
             extra += "\n\n#### Inline block that was not valid JSON\n" + _one_line(raw_block)
         if not isinstance(items, list):
             # Valid JSON but not an array: keep it visible and let its severities count.
             raw_block = match.group(1)[:3000]
-            inline_bodies.append(raw_block)
+            raw_blocks.append(raw_block)
             extra += "\n\n#### Inline block that was not a JSON array\n" + _one_line(raw_block)
         for item in items if isinstance(items, list) else []:
             if not isinstance(item, dict):
@@ -220,7 +233,7 @@ def review(
             print(f"::error::Malformed review, missing {missing}; nothing is posted.")
             return MALFORMED
     # Overcounts on purpose (summary + inline bodies + failed gate rows); see verdict_line.
-    verdict = verdict_line(summary, inline_bodies)
+    verdict = verdict_line(summary, inline_bodies, raw_blocks)
     # The gate finds the review by this exact first line, so post.py owns it.
     summary = FIRST_LINE_RE.sub("", summary).strip()
     summary = f"OpenCode review of {head_sha} (advisory)\n\n{summary}"

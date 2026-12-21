@@ -37,6 +37,21 @@ class VerdictLineTest(unittest.TestCase):
         table = "| 3 | Tests exercise behaviour | fail | x |\n| 10 | Never-list | fail | y |"
         self.assertEqual(post.verdict_line(table), "Verdict: 1 blocker, 1 major")
 
+    def test_raw_inline_blocks_count_every_tag(self):
+        # An earlier or unparsable inline JSON block is raw text: "body": "[major] ..." counts.
+        raw = '[{"path": "a.py", "line": 3, "body": "[major] x"}, {"body": "[blocker] y"}]'
+        self.assertEqual(post.verdict_line("", [], [raw]), "Verdict: 1 blocker, 1 major")
+
+    def test_review_counts_an_earlier_inline_block(self):
+        # End to end through review()'s block handling: the earlier block is not posted
+        # but its major still counts.
+        answer = ('```json opencode-inline\n[{"path": "a.py", "line": 1, "body": "[major] early"}]\n```\n'
+                  '- [minor] fine\n```json opencode-inline\n[]\n```\n')
+        blocks = list(post.INLINE_RE.finditer(answer))
+        self.assertEqual(len(blocks), 2)
+        raw = [b.group(1) for b in blocks[:-1]]
+        self.assertEqual(post.verdict_line("- [minor] fine", [], raw), "Verdict: 0 blocker, 1 major")
+
 
 if __name__ == "__main__":
     unittest.main()

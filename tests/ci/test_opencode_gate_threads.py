@@ -195,7 +195,8 @@ class GateCollaboratorTrustTest(GateBase):
     by CI's GITHUB_TOKEN) is trusted when the account has write access to the repo."""
 
     def perm(self, login, role):
-        self.write(f"perm-{login}.json", {"permission": "admin" if role == "admin" else role,
+        # GitHub's shape: permission is the base level, role_name the role (maintain -> write).
+        self.write(f"perm-{login}.json", {"permission": {"admin": "admin", "read": "read"}.get(role, "write"),
                                           "role_name": role, "user": {"login": login}})
 
     def test_private_member_with_write_access_is_trusted(self):
@@ -351,7 +352,9 @@ class GateSeverityTest(GateBase):
         self.write("threads1.json", page([thread()], has_next=False))
         self.write("comments.json", [{"user": {"login": f"spam{i}", "type": "User"},
                                       "author_association": "NONE", "body": "hello"} for i in range(5)])
-        self.run_gate()
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("/comments", self.calls())
         self.assertNotIn("collaborators/", self.calls())
 
 

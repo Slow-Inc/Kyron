@@ -71,7 +71,7 @@ Each job runs the shared OpenCode action:
 
 **Which skills run is computed, not chosen by the model.** `post.py` reads `conditionalSkills` from `.github/opencode/config.json`: `code-review`, `scrutinize` and `simplify` run on every review, `t4-gates` runs last, `security-review` runs when a changed path matches the security pattern (`.env`, `.github/`, `.claude/`, `.opencode/`, `.githooks/`), `test-quality` runs on code changes, and `architecture-audit` runs in the weekly audit only. The prompt names the skills to run and the ones to skip with their reason. `karpathy-guidelines` is applied by the prompt and by `simplify`.
 
-The summary ends with **`Verdict: <n> blocker, <n> major`**, computed by `post.py` — it counts every `[blocker]`/`[major]` tag in the summary and inline bodies, overcounting rather than undercounting. A review missing a section for a skill that ran, or the `Skipped:` line, is not posted. The merge gate parses that line, in the hook and in the `opencode-gate` CI job that runs the hook: do not change the format without changing `.claude/hooks/t4-opencode-gate`.
+The summary ends with **`Verdict: <n> blocker, <n> major`**, computed by `post.py` — it counts each summary or inline-body line that opens with a `[blocker]`/`[major]` tag (after an optional list/quote marker or bold), so a tag quoted inside another finding does not count; inline JSON that could not be parsed counts every tag in it (#88). A review missing a section for a skill that ran, or the `Skipped:` line, is not posted. The merge gate parses that line, in the hook and in the `opencode-gate` CI job that runs the hook: do not change the format without changing `.claude/hooks/t4-opencode-gate`.
 
 ### When OpenCode is unavailable
 
@@ -243,7 +243,7 @@ layer นี้ถูกติดตั้งใน PR bootstrap: workflow อ�
 
 **skill ที่จะรันถูกคำนวณไว้ ไม่ใช่ model เลือกเอง** `post.py` อ่าน `conditionalSkills` จาก `.github/opencode/config.json`: `code-review`, `scrutinize` และ `simplify` รันทุก review, `t4-gates` รันสุดท้าย, `security-review` รันเมื่อ path ที่เปลี่ยนตรง pattern ความปลอดภัย (`.env`, `.github/`, `.claude/`, `.opencode/`, `.githooks/`), `test-quality` รันเมื่อมีการเปลี่ยนโค้ด และ `architecture-audit` รันเฉพาะ audit รายสัปดาห์ prompt ระบุ skill ที่ต้องรันและ skill ที่ถูกข้ามพร้อมเหตุผล `karpathy-guidelines` ถูกใช้ผ่าน prompt และผ่าน `simplify`
 
-summary จบด้วย **`Verdict: <n> blocker, <n> major`** ซึ่ง `post.py` คำนวณ (นับทุก tag `[blocker]`/`[major]` ใน summary และ body ของ inline นับเกินดีกว่านับขาด) review ที่ขาด section ของ skill ที่รัน หรือขาดบรรทัด `Skipped:` จะไม่ถูกโพสต์ · merge gate อ่านบรรทัดนี้ ทั้งใน hook และใน job CI `opencode-gate` ที่รัน hook ตัวนั้น อย่าเปลี่ยนรูปแบบโดยไม่แก้ `.claude/hooks/t4-opencode-gate` ด้วย
+summary จบด้วย **`Verdict: <n> blocker, <n> major`** ซึ่ง `post.py` คำนวณ (นับบรรทัดใน summary หรือ body ของ inline ที่ขึ้นต้นด้วย tag `[blocker]`/`[major]` ยอมให้มี list marker, quote หรือตัวหนานำหน้า tag ที่ถูกยกมาอ้างกลางข้อความของ finding อื่นจึงไม่นับ ส่วน inline JSON ที่ parse ไม่ได้จะนับทุก tag ในนั้น (#88)) review ที่ขาด section ของ skill ที่รัน หรือขาดบรรทัด `Skipped:` จะไม่ถูกโพสต์ · merge gate อ่านบรรทัดนี้ ทั้งใน hook และใน job CI `opencode-gate` ที่รัน hook ตัวนั้น อย่าเปลี่ยนรูปแบบโดยไม่แก้ `.claude/hooks/t4-opencode-gate` ด้วย
 
 ### เมื่อ OpenCode ใช้งานไม่ได้
 

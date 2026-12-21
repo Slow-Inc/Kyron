@@ -47,8 +47,9 @@ esac
 """
 
 
-def thread(resolved=True, outdated=False, reply=True, assoc="MEMBER", login="dev"):
+def thread(resolved=True, outdated=False, reply=True, assoc="MEMBER", login="dev", body="[major] finding"):
     comments = [{
+        "body": body,
         "authorAssociation": "NONE",
         "author": {"login": "opencode-agent", "__typename": "Bot"},
         "pullRequestReview": {"databaseId": BOT_REVIEW_ID},
@@ -288,6 +289,49 @@ class GatePrAuthorTest(GateBase):
         result = self.run_gate()
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("independent-review", result.stdout)
+
+
+class GateSeverityTest(GateBase):
+    """Only threads tagged [blocker] or [major] must be handled; all others are advisory (#88)."""
+
+    def test_unresolved_minor_and_nit_threads_pass(self):
+        self.write("threads1.json", page([thread(resolved=False, reply=False, body="[minor] x"),
+                                          thread(resolved=False, reply=False, body="  [NIT] y")], has_next=False))
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_unresolved_major_thread_blocks(self):
+        self.write("threads1.json", page([thread(resolved=False, reply=False, body="[major] x"),
+                                          thread(resolved=False, reply=False, body="[minor] y")], has_next=False))
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("1 OpenCode review thread(s) are not resolved", result.stdout)
+
+    def test_silent_blocker_thread_blocks(self):
+        self.write("threads1.json", page([thread(reply=False, body="[blocker] x")], has_next=False))
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("resolved with no fix and no reply", result.stdout)
+
+    def test_untagged_thread_is_advisory(self):
+        self.write("threads1.json", page([thread(resolved=False, reply=False, body="something [major] later"),
+                                          thread(resolved=False, reply=False, body=None)], has_next=False))
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_custom_role_with_write_base_is_trusted(self):
+        self.write("perm-cust.json", {"permission": "write", "role_name": "release-manager"})
+        self.write("threads1.json", page([thread(assoc="CONTRIBUTOR", login="cust", body="[major] x")], has_next=False))
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_plain_comments_cost_no_permission_lookup(self):
+        self.write("files.json", [{"filename": ".claude/hooks/x"}])
+        self.write("threads1.json", page([thread()], has_next=False))
+        self.write("comments.json", [{"user": {"login": f"spam{i}", "type": "User"},
+                                      "author_association": "NONE", "body": "hello"} for i in range(5)])
+        self.run_gate()
+        self.assertNotIn("collaborators/", self.calls())
 
 
 if __name__ == "__main__":

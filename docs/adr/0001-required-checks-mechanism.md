@@ -51,6 +51,11 @@ PR อื่นยังไม่ต้องมี approval)
 เอง collaborator ที่ push ได้จึงแก้ job ให้ผ่านได้ (ดู `docs/agents/workflow.md` → Limits) จึงเปิด
 `require_code_owner_reviews` บน classic branch protection คู่กับ `.github/CODEOWNERS` ที่ครอบ `.github/`, `.claude/` และไฟล์ที่ required check รันหรืออ่าน (#79)
 
+**Update 2026-12-21 (#88):** ปิด strict (`required_status_checks.strict` บน classic branch protection และ
+`strict_required_status_checks_policy` บน ruleset `29153481` เป็น `false` อ่านกลับแล้ว) เพราะ strict ทำให้ทุก PR
+ต้อง Update branch ทุกครั้งที่ `main` ขยับ ซึ่งสร้าง head ใหม่และทำให้ OpenCode ต้อง review ใหม่ทุกรอบ ทีมจึง merge ไม่ได้
+ข้อแลกเปลี่ยนคือ PR ที่ check ผ่านอาจชนกับโค้ดใหม่บน `main` ซึ่ง CI บน `main` จะจับได้หลัง merge
+
 ## Alternatives considered (ทางเลือกที่พิจารณาแล้ว)
 
 - **ruleset เดียวครบทุก rule.** Rejected — API ปฏิเสธ rule `pull_request` บน repo นี้ด้วย 422 ทั้งสี่

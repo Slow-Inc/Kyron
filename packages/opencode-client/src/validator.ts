@@ -83,7 +83,7 @@ export function validateAssistantOutput(input: {
   const permittedById = new Map(input.permittedCitations.map((item) => [item.id, item]));
   const permittedUrls = new Set(input.permittedCitations.map((item) => item.url));
 
-  const inlineUrls = text.match(URL_REGEX) ?? [];
+  const inlineUrls = (text.match(URL_REGEX) ?? []).map((raw) => raw.replace(/[.,;:!?]+$/, ""));
   for (const url of inlineUrls) {
     if (!permittedUrls.has(url)) {
       return {

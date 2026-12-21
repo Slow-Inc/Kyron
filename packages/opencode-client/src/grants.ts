@@ -35,10 +35,20 @@ export class GrantStore {
     this.now = now;
   }
 
+  private pruneExpired(): void {
+    const nowMs = this.now();
+    for (const [token, grant] of this.grants.entries()) {
+      if (nowMs >= grant.expiresAtMs) {
+        this.grants.delete(token);
+      }
+    }
+  }
+
   issue(
     scope: RunGrantScope,
     options: { ttlMs?: number; maxToolCalls?: number } = {},
   ): IssuedGrant {
+    this.pruneExpired();
     const ttlMs = options.ttlMs ?? 45_000;
     const maxToolCalls = options.maxToolCalls ?? 8;
     const token = randomBytes(24).toString("base64url");
@@ -63,9 +73,15 @@ export class GrantStore {
 
   consumeToolCall(token: string): ConsumeToolCallResult {
     const grant = this.grants.get(token);
-    if (!grant) return { ok: false, reason: "invalid" };
+    if (!grant) {
+      this.pruneExpired();
+      return { ok: false, reason: "invalid" };
+    }
     if (grant.revoked) return { ok: false, reason: "revoked" };
-    if (this.now() >= grant.expiresAtMs) return { ok: false, reason: "expired" };
+    if (this.now() >= grant.expiresAtMs) {
+      this.grants.delete(token);
+      return { ok: false, reason: "expired" };
+    }
     if (grant.toolCallsUsed >= grant.maxToolCalls) {
       return { ok: false, reason: "tool_limit_exceeded" };
     }

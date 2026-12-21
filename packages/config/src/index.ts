@@ -37,6 +37,11 @@ export const ApiConfigSchema = z.object({
     .optional()
     .transform((value) => (value === "" ? undefined : value))
     .pipe(z.string().trim().min(1, "must not be blank").optional()),
+  GITHUB_WEBHOOK_SECRET: z
+    .string()
+    .optional()
+    .transform((value) => (value === "" ? undefined : value))
+    .pipe(z.string().trim().min(1, "must not be blank").optional()),
 });
 
 export const WebConfigSchema = z.object({

@@ -1,7 +1,7 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import type { GitHubActivityKind } from "@kyron/contracts";
 import type { GitHubActivitySourceRecord } from "./github-sync.ts";
-import type { SqlExecutor } from "./migrate.ts";
+import { type SqlExecutor, withUserContext } from "./migrate.ts";
 
 export function verifyGitHubWebhookSignature(
   rawBody: Buffer | string,
@@ -34,75 +34,49 @@ export async function reconcileGitHubWebhook(
   db: SqlExecutor,
   input: ReconcileGitHubWebhookInput,
 ): Promise<{ status: ReconcileGitHubWebhookStatus }> {
-  await db.exec("BEGIN");
-  try {
-    const bindingRes = await db.query<{ workspace_id: string; project_id: string }>(
+  return withUserContext(db, null, async (tx) => {
+    const bindingRes = await tx.query<{ workspace_id: string; project_id: string }>(
       `SELECT workspace_id, project_id
-       FROM github_repo_bindings
-       WHERE installation_id = $1 AND repository_id = $2 AND status = 'active'`,
+       FROM kyron_list_active_github_bindings($1, $2)`,
       [input.installationId, input.repositoryId],
     );
-    const binding = bindingRes.rows[0];
-    if (!binding) {
-      await db.exec("COMMIT");
+    if (bindingRes.rows.length === 0) {
       return { status: "ignored_unbound" };
     }
 
-    const deliveryRes = await db.query<{ delivery_id: string }>(
-      `INSERT INTO github_webhook_deliveries
-         (delivery_id, workspace_id, project_id, installation_id, repository_id, event_name)
-       VALUES ($1, $2, $3, $4, $5, $6)
-       ON CONFLICT (delivery_id) DO NOTHING
-       RETURNING delivery_id`,
-      [
-        input.deliveryId,
-        binding.workspace_id,
-        binding.project_id,
-        input.installationId,
-        input.repositoryId,
-        input.eventName,
-      ],
-    );
-    if (deliveryRes.rows.length === 0) {
-      await db.exec("COMMIT");
-      return { status: "duplicate" };
+    let appliedCount = 0;
+    let staleCount = 0;
+
+    for (const binding of bindingRes.rows) {
+      const outcomeRes = await tx.query<{ status: string }>(
+        `SELECT kyron_reconcile_github_webhook_for_project(
+           $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::timestamptz
+         ) AS status`,
+        [
+          input.deliveryId,
+          binding.workspace_id,
+          binding.project_id,
+          input.installationId,
+          input.repositoryId,
+          input.eventName,
+          `gha-${randomUUID()}`,
+          input.kind,
+          input.item.externalId,
+          input.item.number,
+          input.item.title,
+          input.item.state,
+          input.item.author,
+          input.item.url,
+          input.item.sourceUpdatedAt,
+        ],
+      );
+      const outcome = outcomeRes.rows[0]?.status;
+      if (outcome === "applied") appliedCount += 1;
+      else if (outcome === "ignored_stale") staleCount += 1;
     }
 
-    // Monotonic source_updated_at guard: late or reordered events cannot regress state.
-    const upsertRes = await db.query<{ id: string }>(
-      `INSERT INTO github_activity_items
-         (id, workspace_id, project_id, repository_id, kind, external_id, number, title, state, author, url, source_updated_at, synced_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::timestamptz, now())
-       ON CONFLICT (project_id, repository_id, kind, external_id) DO UPDATE
-         SET number = EXCLUDED.number,
-             title = EXCLUDED.title,
-             state = EXCLUDED.state,
-             author = EXCLUDED.author,
-             url = EXCLUDED.url,
-             source_updated_at = EXCLUDED.source_updated_at,
-             synced_at = now()
-         WHERE EXCLUDED.source_updated_at >= github_activity_items.source_updated_at
-       RETURNING id`,
-      [
-        `gha-${randomUUID()}`,
-        binding.workspace_id,
-        binding.project_id,
-        input.repositoryId,
-        input.kind,
-        input.item.externalId,
-        input.item.number,
-        input.item.title,
-        input.item.state,
-        input.item.author,
-        input.item.url,
-        input.item.sourceUpdatedAt,
-      ],
-    );
-
-    await db.exec("COMMIT");
-    return { status: upsertRes.rows.length > 0 ? "applied" : "ignored_stale" };
-  } catch (error) {
-    await db.exec("ROLLBACK");
-    throw error;
-  }
+    if (appliedCount > 0) return { status: "applied" };
+    if (staleCount > 0) return { status: "ignored_stale" };
+    return { status: "duplicate" };
+  });
 }

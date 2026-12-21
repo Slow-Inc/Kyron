@@ -13,6 +13,7 @@ describe("@kyron/config", () => {
       WEB_ORIGIN: "http://127.0.0.1:3000",
       DATABASE_URL: undefined,
       OPENCODE_GO_API_KEY: undefined,
+      GITHUB_WEBHOOK_SECRET: undefined,
     });
     expect(parseWebConfig({})).toEqual({
       KYRON_ENV: "production",

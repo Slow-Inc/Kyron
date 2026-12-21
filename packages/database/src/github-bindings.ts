@@ -43,6 +43,18 @@ async function requireProjectWorkspace(tx: SqlExecutor, projectId: string): Prom
   return project.workspace_id;
 }
 
+async function requireProjectManager(tx: SqlExecutor, projectId: string): Promise<void> {
+  const result = await tx.query<{ is_manager: boolean }>(
+    `SELECT kyron_is_project_manager($1) AS is_manager`,
+    [projectId],
+  );
+  if (!result.rows[0]?.is_manager) {
+    throw new AccessDeniedError(
+      "Only project owners or maintainers can manage GitHub repository bindings",
+    );
+  }
+}
+
 export async function bindGitHubRepository(
   db: SqlExecutor,
   userId: string,
@@ -50,16 +62,25 @@ export async function bindGitHubRepository(
   input: BindGitHubRepoRequest,
   verifyInstallation?: GitHubInstallationVerifier,
 ): Promise<GitHubRepoBinding> {
-  if (verifyInstallation) {
-    const verification = await verifyInstallation(input);
-    if (!verification.approved) {
-      throw new AccessDeniedError("Repository is not approved for this GitHub installation");
-    }
+  // Check project access and manager role BEFORE invoking any external installation verifier.
+  await withUserContext(db, userId, async (tx) => {
+    await requireProjectWorkspace(tx, projectId);
+    await requireProjectManager(tx, projectId);
+  });
+
+  if (!verifyInstallation) {
+    throw new AccessDeniedError("GitHub installation verifier is not configured");
+  }
+
+  const verification = await verifyInstallation(input);
+  if (!verification.approved) {
+    throw new AccessDeniedError("Repository is not approved for this GitHub installation");
   }
 
   try {
     return await withUserContext(db, userId, async (tx) => {
       const workspaceId = await requireProjectWorkspace(tx, projectId);
+      await requireProjectManager(tx, projectId);
       const id = `ghb-${randomUUID()}`;
       const result = await tx.query<GitHubBindingRow>(
         `INSERT INTO github_repo_bindings
@@ -132,6 +153,7 @@ export async function revokeGitHubRepository(
   try {
     return await withUserContext(db, userId, async (tx) => {
       await requireProjectWorkspace(tx, projectId);
+      await requireProjectManager(tx, projectId);
       const result = await tx.query<{ id: string }>(
         `UPDATE github_repo_bindings
          SET status = 'revoked', revoked_at = now()

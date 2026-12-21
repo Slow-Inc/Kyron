@@ -1,6 +1,10 @@
 import { PGlite } from "@electric-sql/pglite";
 import { ConfigError, parseApiConfig } from "@kyron/config";
-import { applyMigrations } from "@kyron/database";
+import {
+  applyMigrations,
+  type GitHubInstallationVerifier,
+  type GitHubSyncSource,
+} from "@kyron/database";
 import type { OpenCodeSessionTransport } from "@kyron/opencode-client";
 import { buildApp } from "./app.ts";
 
@@ -88,12 +92,35 @@ function createLocalGroundedTransport(): OpenCodeSessionTransport {
   };
 }
 
+function createLocalGitHubVerifier(isDev: boolean): GitHubInstallationVerifier {
+  const localApproved = new Set(["1001:repo-1", "1001:repo-2"]);
+  return async (input) => {
+    if (!isDev) return { approved: false };
+    return { approved: localApproved.has(`${input.installationId}:${input.repositoryId}`) };
+  };
+}
+
+function createLocalGitHubSyncSource(): GitHubSyncSource {
+  return {
+    async fetchPage() {
+      return {
+        items: [],
+        nextPage: null,
+      };
+    },
+  };
+}
+
 async function main() {
   const config = parseApiConfig(process.env);
   const db = await createLocalSeededDb();
+  const isDev = config.KYRON_ENV === "development";
   const app = buildApp(config, {
     db,
     sessionSecret: config.KYRON_SESSION_SECRET,
+    githubWebhookSecret: config.GITHUB_WEBHOOK_SECRET,
+    verifyGitHubInstallation: createLocalGitHubVerifier(isDev),
+    githubSyncSource: isDev ? createLocalGitHubSyncSource() : undefined,
     assistantTransport: createLocalGroundedTransport(),
   });
   await app.listen({ host: config.API_HOST, port: config.API_PORT });

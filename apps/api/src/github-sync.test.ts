@@ -122,7 +122,7 @@ describe("P2-02 (#33): Paginated GitHub bootstrap sync, freshness metadata, and 
 
     const app = buildApp(config, {
       db,
-      sessionSecret: "test-gh-sync-secret-0123456789",
+      verifyGitHubInstallation: async () => ({ approved: true }),
       githubSyncSource: syncSource,
     });
 

@@ -37,7 +37,6 @@ describe("P2-01 (#32): Read-only GitHub installation and repository binding", ()
     const approvedRepos = new Set(["1001:Slow-Inc/Kyron"]);
     const app = buildApp(config, {
       db,
-      sessionSecret: "test-gh-binding-secret-012345",
       verifyGitHubInstallation: async (input) => ({
         approved: approvedRepos.has(`${input.installationId}:${input.fullName}`),
       }),
@@ -118,6 +117,31 @@ describe("P2-01 (#32): Read-only GitHub installation and repository binding", ()
         },
       });
       expect(memberBind.statusCode).toBe(403);
+
+      const memberRevoke = await app.inject({
+        method: "POST",
+        url: `/api/v1/projects/proj-alpha/github/repositories/${repository.id}/revoke`,
+        headers: { authorization: `Bearer ${devToken}` },
+      });
+      expect(memberRevoke.statusCode).toBe(403);
+
+      // Missing installation verifier fails closed (403) even for a project owner.
+      const appWithoutVerifier = buildApp(config, { db });
+      try {
+        const failClosedBind = await appWithoutVerifier.inject({
+          method: "POST",
+          url: "/api/v1/projects/proj-alpha/github/repositories",
+          headers: { authorization: `Bearer ${leadToken}` },
+          payload: {
+            installationId: "1001",
+            repositoryId: "repo-1490569026",
+            fullName: "Slow-Inc/Kyron",
+          },
+        });
+        expect(failClosedBind.statusCode).toBe(403);
+      } finally {
+        await appWithoutVerifier.close();
+      }
 
       const crossSettings = await app.inject({
         method: "GET",

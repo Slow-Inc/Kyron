@@ -40,7 +40,7 @@ describe("P2-03 (#34): Signed GitHub webhook inbox and out-of-order reconciliati
     });
     const app = buildApp(config, {
       db,
-      sessionSecret: "test-webhook-session-secret-0123",
+      verifyGitHubInstallation: async () => ({ approved: true }),
       githubWebhookSecret: WEBHOOK_SECRET,
     });
 
@@ -206,6 +206,100 @@ describe("P2-03 (#34): Signed GitHub webhook inbox and out-of-order reconciliati
         state: "merged",
         title: "Add RLS policies",
       });
+
+      // 6. Equal-timestamp late event cannot regress merged state either (strict > guard).
+      const equalTimestampBody = JSON.stringify({
+        installation: { id: "1001" },
+        repository: { id: "repo-1" },
+        pull_request: {
+          id: 5001,
+          number: 101,
+          title: "Add RLS policies (same ts open)",
+          state: "open",
+          merged: false,
+          draft: false,
+          html_url: "https://github.com/Slow-Inc/Kyron/pull/101",
+          updated_at: "2026-12-19T02:00:00.000Z",
+          user: { login: "mina" },
+        },
+      });
+      const equalTsRes = await app.inject({
+        method: "POST",
+        url: "/api/v1/webhooks/github",
+        headers: {
+          "content-type": "application/json",
+          "x-github-event": "pull_request",
+          "x-github-delivery": "deliv-003-equal-ts",
+          "x-hub-signature-256": signPayload(equalTimestampBody),
+        },
+        payload: equalTimestampBody,
+      });
+      expect(equalTsRes.statusCode).toBe(200);
+      expect(equalTsRes.json()).toEqual({ status: "ignored_stale" });
+
+      // 7. Multi-project fan-out: binding the same repo to a second project reconciles both projects.
+      await db.exec(`
+        INSERT INTO projects (id, workspace_id, slug, name, summary)
+        VALUES ('proj-gamma', 'ws-1', 'gamma', 'Gamma Docs', 'Second project using repo-1');
+        INSERT INTO project_memberships (id, workspace_id, project_id, user_id, role)
+        VALUES ('mem-gamma', 'ws-1', 'proj-gamma', 'user-lead', 'owner');
+        INSERT INTO github_repo_bindings (id, workspace_id, project_id, installation_id, repository_id, full_name, access_mode, status)
+        VALUES ('ghb-gamma', 'ws-1', 'proj-gamma', '1001', 'repo-1', 'Slow-Inc/Kyron', 'read_only', 'active');
+      `);
+      const fanoutBody = JSON.stringify({
+        installation: { id: "1001" },
+        repository: { id: "repo-1" },
+        pull_request: {
+          id: 5002,
+          number: 102,
+          title: "Multi-project webhook fan-out",
+          state: "open",
+          merged: false,
+          draft: false,
+          html_url: "https://github.com/Slow-Inc/Kyron/pull/102",
+          updated_at: "2026-12-19T03:00:00.000Z",
+          user: { login: "mina" },
+        },
+      });
+      const fanoutRes = await app.inject({
+        method: "POST",
+        url: "/api/v1/webhooks/github",
+        headers: {
+          "content-type": "application/json",
+          "x-github-event": "pull_request",
+          "x-github-delivery": "deliv-004-fanout",
+          "x-hub-signature-256": signPayload(fanoutBody),
+        },
+        payload: fanoutBody,
+      });
+      expect(fanoutRes.statusCode).toBe(200);
+      expect(fanoutRes.json()).toEqual({ status: "applied" });
+
+      const gammaFeed = await app.inject({
+        method: "GET",
+        url: "/api/v1/projects/proj-gamma/github/activity",
+        headers: { authorization: `Bearer ${leadToken}` },
+      });
+      expect(gammaFeed.statusCode).toBe(200);
+      expect((gammaFeed.json() as { total: number }).total).toBe(1);
+
+      // 8. Revoking all bindings causes subsequent signed deliveries to return ignored_unbound.
+      await db.exec(
+        `UPDATE github_repo_bindings SET status = 'revoked' WHERE repository_id = 'repo-1'`,
+      );
+      const revokedRes = await app.inject({
+        method: "POST",
+        url: "/api/v1/webhooks/github",
+        headers: {
+          "content-type": "application/json",
+          "x-github-event": "pull_request",
+          "x-github-delivery": "deliv-005-revoked",
+          "x-hub-signature-256": signPayload(fanoutBody),
+        },
+        payload: fanoutBody,
+      });
+      expect(revokedRes.statusCode).toBe(200);
+      expect(revokedRes.json()).toEqual({ status: "ignored_unbound" });
     } finally {
       await app.close();
       await db.close();

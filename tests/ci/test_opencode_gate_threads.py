@@ -261,7 +261,8 @@ class GatePrAuthorTest(GateBase):
     but cannot post a marker that clears the risk-path check."""
 
     def test_pr_author_reply_counts_without_repo_access(self):
-        self.write("threads1.json", page([thread(assoc="CONTRIBUTOR", login="outsider")], has_next=False))
+        # Different case from the PR author "Outsider": the login match is case-insensitive.
+        self.write("threads1.json", page([thread(assoc="CONTRIBUTOR", login="OUTSIDER")], has_next=False))
         result = self.run_gate()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -324,10 +325,11 @@ class GateSeverityTest(GateBase):
         # post.py counts a tag that opens the line after a list marker or bold.
         self.write("threads1.json", page([thread(reply=False, body="**[Major]** x"),
                                           thread(reply=False, body="- [blocker] y"),
-                                          thread(reply=False, body="1. correctness: `[major]` z")], has_next=False))
+                                          thread(reply=False, body="1. correctness: `[major]` z"),
+                                          thread(reply=False, body="Intro line\n- [major] on line two")], has_next=False))
         result = self.run_gate()
         self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("3 OpenCode thread(s) were resolved with no fix and no reply", result.stdout)
+        self.assertIn("4 OpenCode thread(s) were resolved with no fix and no reply", result.stdout)
 
     def test_tag_quoted_inside_a_minor_thread_is_advisory(self):
         self.write("threads1.json", page([thread(resolved=False, reply=False,

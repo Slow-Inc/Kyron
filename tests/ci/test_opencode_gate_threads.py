@@ -166,6 +166,22 @@ class GateThreadPagingTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("no reviewThreads.pageInfo.hasNextPage", result.stdout)
 
+    def test_empty_cursor_blocks(self):
+        broken = page([thread() for _ in range(100)], has_next=True, cursor="")
+        self.write("threads1.json", broken)
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("no cursor", result.stdout)
+
+    def test_string_has_next_page_blocks(self):
+        # "false" as a string is not a JSON boolean: blocked, not read as true or false.
+        reply = page([thread()], has_next=False)
+        reply["data"]["repository"]["pullRequest"]["reviewThreads"]["pageInfo"]["hasNextPage"] = "false"
+        self.write("threads1.json", reply)
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("no reviewThreads.pageInfo.hasNextPage", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

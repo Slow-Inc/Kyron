@@ -548,11 +548,12 @@ sub glob_re {
 }
 my @risk_re = map { glob_re($_) } @$risk;
 
-# Gate owners (#91): a PR that changes a "gateOwnerPaths" file needs a gate-owner author
-# or a gate owner's approval marker at the head. Off when both keys are absent.
+# Gate owners (#91): a PR that changes a "gateOwnerPaths" file needs a gate owner's
+# approval marker at the head, the owner's own PRs included. Off when both keys are absent.
 my ($owners, $owner_paths) = @{$cfg}{qw(gateOwners gateOwnerPaths)};
 my (%GATE_OWNER, @owner_re);
-if (defined $owners || defined $owner_paths) {
+# exists, not defined: an explicit null must not switch the rule off (fail closed).
+if (exists $cfg->{gateOwners} || exists $cfg->{gateOwnerPaths}) {
     block('.claude/t4.json "gateOwners" must be a non-empty list of GitHub logins (with "gateOwnerPaths").')
         unless ref $owners eq 'ARRAY' && @$owners
             && !grep { !defined $_ || ref $_ || $_ !~ /\A[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\z/ } @$owners;

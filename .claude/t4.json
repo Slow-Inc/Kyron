@@ -14,7 +14,8 @@
     ".github/actions/**",
     ".github/opencode/**",
     ".opencode/**",
-    ".githooks/**"
+    ".githooks/**",
+    ".github/CODEOWNERS"
   ],
   "riskPaths": [
     ".github/workflows/**",
@@ -25,5 +26,5 @@
     ".githooks/**",
     "**/.env*"
   ],
-  "opencodeNote": "Read by the t4-opencode-gate hook (xeno-skills #441, ported from Slow-Inc/OrionFX #149). Keys: \"requireOpenCodeReview\" (the gate is on if it is true here OR in the default branch's copy, whose settings then win), \"opencodeBotLogin\" (the OpenCode GitHub App bot that posts the review), \"opencodeMaxRounds\" (the review -> fix round cap), \"riskPaths\" (globs: ** spans directories, * stays within one; a PR touching one also needs an independent subagent review), \"gateOwners\" + \"gateOwnerPaths\" (a PR changing a gateOwnerPaths file needs a gate-owner author or a <!-- t4:gate-owner-approval head=<sha> --> comment from a gate owner; #91). The policy and the procedure are in docs/agents/workflow.md -> Review gates. Off until the repo runs the OpenCode workflows: the bootstrap's OpenCode step sets it to true once the first review has posted (t4-project-bootstrap)."
+  "opencodeNote": "Read by the t4-opencode-gate hook (xeno-skills #441, ported from Slow-Inc/OrionFX #149). Keys: \"requireOpenCodeReview\" (the gate is on if it is true here OR in the default branch's copy, whose settings then win), \"opencodeBotLogin\" (the OpenCode GitHub App bot that posts the review), \"opencodeMaxRounds\" (the review -> fix round cap), \"riskPaths\" (globs: ** spans directories, * stays within one; a PR touching one also needs an independent subagent review), \"gateOwners\" + \"gateOwnerPaths\" (a PR changing a gateOwnerPaths file needs an unedited <!-- t4:gate-owner-approval head=<sha> --> comment from a gate owner, on the owner's own PRs too; #91). The policy and the procedure are in docs/agents/workflow.md -> Review gates. Off until the repo runs the OpenCode workflows: the bootstrap's OpenCode step sets it to true once the first review has posted (t4-project-bootstrap)."
 }

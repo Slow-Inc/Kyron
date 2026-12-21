@@ -420,6 +420,7 @@ class GateOwnerTest(GateBase):
         self.write("comments.json", [self.ind(), self.comment("xenodeve", f"<!-- t4:gate-owner-approval head={HEAD} -->", typ="Bot")])
         result = self.run_gate()
         self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("gate owner", result.stdout)
 
     def test_owner_authored_pr_still_needs_approval(self):
         # Anyone with write access can push to the owner's branch; the head-bound marker
@@ -486,6 +487,28 @@ class GateOwnerTest(GateBase):
                 result = self.run_gate()
                 self.assertEqual(result.returncode, 1, result.stdout)
                 self.assertIn("gateOwners", result.stdout)
+
+    def test_null_gate_keys_block(self):
+        # An explicit null must not read as "absent" and switch the rule off.
+        for key in ("gateOwners", "gateOwnerPaths"):
+            with self.subTest(key=key):
+                self._set_cfg(**{key: None})
+                self.write("files.json", [{"filename": "docs/x.md"}])
+                result = self.run_gate()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(key, result.stdout)
+
+    def test_approval_marker_must_be_the_first_line(self):
+        self.write("comments.json", [self.ind(), self.comment("xenodeve", f"LGTM\n<!-- t4:gate-owner-approval head={HEAD} -->")])
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("gate owner", result.stdout)
+
+    def test_codeowners_is_a_gate_file(self):
+        self.write("files.json", [{"filename": ".github/CODEOWNERS"}])
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn(".github/CODEOWNERS", result.stdout)
 
     def test_malformed_gate_owner_paths_blocks(self):
         for bad in ([], "x", [""], ["   "]):

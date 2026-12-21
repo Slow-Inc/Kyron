@@ -498,6 +498,13 @@ class GateOwnerTest(GateBase):
                 self.assertEqual(result.returncode, 1, result.stdout)
                 self.assertIn(key, result.stdout)
 
+    def test_both_gate_keys_null_still_blocks(self):
+        # With both null, "defined" would read the rule as off and let gate files through.
+        self._set_cfg(gateOwners=None, gateOwnerPaths=None)
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("gateOwners", result.stdout)
+
     def test_approval_marker_must_be_the_first_line(self):
         self.write("comments.json", [self.ind(), self.comment("xenodeve", f"LGTM\n<!-- t4:gate-owner-approval head={HEAD} -->")])
         result = self.run_gate()

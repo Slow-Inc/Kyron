@@ -623,17 +623,27 @@ if (@head_reviews) {
 # Every thread the bot opened on this PR, in any round: it must be resolved AND either
 # answered by a trusted human or outdated (its line changed since).
 if (@bot_reviews) {
-    my $q = 'query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){pullRequest(number:$n){'
-          . 'reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved isOutdated path line '
+    # 100 threads per page; read every page (gh_run's time budget bounds the loop).
+    my $q = 'query($owner:String!,$name:String!,$n:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$n){'
+          . 'reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{isResolved isOutdated path line '
           . 'comments(first:50){nodes{authorAssociation author{login __typename} pullRequestReview{databaseId}}}}}}}}';
-    my $g = gh_json('api', 'graphql', '-f', "owner=$owner", '-f', "name=$name", '-F', "n=$num", '-f', "query=$q");
-    block("the GraphQL reply has errors: " . $JSON->encode($g->{errors})) if $g->{errors};
-    my $rt = H(H(H(H($g->{data})->{repository})->{pullRequest})->{reviewThreads});
-    block("the GraphQL reply has no reviewThreads.") unless ref $rt->{nodes} eq 'ARRAY';
-    block("the PR has more than 100 review threads; this gate does not page them, so it cannot prove they are handled.")
-        if H($rt->{pageInfo})->{hasNextPage};
+    my (@threads, $after);
+    while (1) {
+        my $g = gh_json('api', 'graphql', '-f', "owner=$owner", '-f', "name=$name", '-F', "n=$num",
+                        (defined $after ? ('-f', "after=$after") : ()), '-f', "query=$q");
+        block("the GraphQL reply has errors: " . $JSON->encode($g->{errors})) if $g->{errors};
+        my $rt = H(H(H(H($g->{data})->{repository})->{pullRequest})->{reviewThreads});
+        block("the GraphQL reply has no reviewThreads.") unless ref $rt->{nodes} eq 'ARRAY';
+        push @threads, @{ $rt->{nodes} };
+        my $pi = H($rt->{pageInfo});
+        last unless $pi->{hasNextPage};
+        my $next = $pi->{endCursor};
+        block("GitHub reports more review threads but gave no cursor for the next page, so they cannot all be checked.")
+            unless defined $next && !ref $next && $next ne '' && (!defined $after || $next ne $after);
+        $after = $next;
+    }
     my (@open, @silent);
-    for my $t (map { H($_) } @{ $rt->{nodes} }) {
+    for my $t (map { H($_) } @threads) {
         my @c = map { H($_) } @{ A(H($t->{comments})->{nodes}) };
         next unless @c;
         my $first = $c[0];

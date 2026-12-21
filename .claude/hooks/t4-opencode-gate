@@ -66,7 +66,8 @@
 #      independent-review record, both at the head SHA (bot threads still apply);
 #   4. round cap: when it blocks and OpenCode has reviewed more than "opencodeMaxRounds"
 #      (default 5) distinct commits, the message says stop and ask the owner.
-# "Trusted" = not a bot, author_association OWNER/MEMBER/COLLABORATOR (on a public repo anyone can comment).
+# "Trusted" = not a bot, and author_association OWNER/MEMBER/COLLABORATOR or, failing that, admin/maintain/write
+# permission on the repo (a private org member looks like CONTRIBUTOR to CI's token). On a public repo anyone can comment.
 # Fail closed: any gh/API error, GraphQL `errors`, a runtime error, an unexpected exit
 # or an exhausted time budget denies. Not covered: `git push` to main, which the GitHub
 # ruleset on main blocks; a human merging on the web.
@@ -508,6 +509,23 @@ sub norm_login { my $l = lc(shift // ''); $l =~ s/\[bot\]$//; $l }   # REST has 
 my $bot_n = norm_login($bot);
 sub by_bot { my $u = H(H($_[0])->{user}); ($u->{type} // '') eq 'Bot' && norm_login($u->{login}) eq $bot_n }
 sub trusted_assoc { (shift // '') =~ /^(OWNER|MEMBER|COLLABORATOR)$/ }
+# A private org member shows as CONTRIBUTOR/NONE to CI's GITHUB_TOKEN, so an association
+# that is not trusted is checked once more by repo permission: admin, maintain or write
+# is trusted. A failed or odd lookup leaves the author untrusted (fail closed).
+my (%PERM_OK, $OWNER_NAME);
+my $pr_author_ref = '';
+sub is_pr_author { my $l = shift; defined $l && !ref $l && $l ne '' && $pr_author_ref ne '' && lc $l eq $pr_author_ref }
+sub trusted {
+    my ($assoc, $login) = @_;
+    return 1 if trusted_assoc($assoc);
+    return 0 unless defined $login && !ref $login && $login =~ /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+    return $PERM_OK{lc $login} //= do {
+        my ($o, $rc) = gh_run('api', "repos/$OWNER_NAME/collaborators/$login/permission");
+        my $v = $rc == 0 ? eval { $JSON->decode($o) } : undef;
+        my $role = ref $v eq 'HASH' ? ($v->{role_name} // $v->{permission} // '') : '';
+        (!ref $role && $role =~ /^(admin|maintain|write)$/) ? 1 : 0;
+    };
+}
 
 sub glob_re {
     my $g = shift;
@@ -582,8 +600,11 @@ sub gh_json {
 # --- PR, head SHA, changed files ----------------------------------------------------
 my @view = ('pr', 'view', $sel);
 push @view, '--repo', $repo_flag if $repo_flag ne '';
-my $pr = gh_json(@view, '--json', 'number,headRefOid,url,changedFiles');
+my $pr = gh_json(@view, '--json', 'number,headRefOid,url,changedFiles,author');
 my ($num, $head, $url) = @{$pr}{qw(number headRefOid url)};
+# The PR author may answer threads on their own PR (an outside contributor too); markers
+# still need a trusted account. The verdict rule is separate, so a reply cannot clear a major.
+$pr_author_ref = lc(do { my $l = H($pr->{author})->{login}; defined $l && !ref $l ? $l : '' });
 block("gh pr view returned no head SHA.") unless defined $head && !ref $head && $head =~ /^[0-9a-f]{40}$/i;
 my ($owner, $name) = (defined $url && !ref $url ? $url : '') =~ m{github\.com/([^/]+)/([^/]+)/pull/\d+};
 block("could not read owner/repo from the PR URL.") unless $owner && defined $num && $num =~ /^\d+$/;
@@ -591,6 +612,7 @@ $head = lc $head;
 block("--match-head-commit $mhc is not the PR head ($head). Re-check the review for the current head, then use "
     . "--match-head-commit $head.") unless lc $mhc eq $head;
 my $R = "repos/$owner/$name";
+$OWNER_NAME = "$owner/$name";
 
 my $files = gh_list("$R/pulls/$num/files?per_page=100");
 block("GitHub listed " . scalar(@$files) . " of $pr->{changedFiles} changed files, so the risk-path check would be incomplete.")
@@ -654,7 +676,7 @@ if (@bot_reviews) {
             || (($a0->{__typename} // '') eq 'Bot' && norm_login($a0->{login}) eq $bot_n);
         my $where = ($t->{path} // '?') . ':' . ($t->{line} // '?');
         if (!$t->{isResolved}) { push @open, $where; next }
-        my $answered = grep { (H($_->{author})->{__typename} // '') ne 'Bot' && trusted_assoc($_->{authorAssociation}) } @c[1 .. $#c];
+        my $answered = grep { (H($_->{author})->{__typename} // '') ne 'Bot' && (is_pr_author(H($_->{author})->{login}) || trusted($_->{authorAssociation}, H($_->{author})->{login})) } @c[1 .. $#c];
         push @silent, $where unless $answered || $t->{isOutdated};
     }
     push @problems, scalar(@open) . " OpenCode review thread(s) are not resolved: @open. Fix each valid finding, or "
@@ -669,7 +691,7 @@ if (@risk_hits || !@head_reviews) {
     for my $c (map { H($_) } @{ gh_list("$R/issues/$num/comments?per_page=100") }) {
         my $u = H($c->{user});
         next if ($u->{type} // '') eq 'Bot' || ($u->{login} // '') =~ /\[bot\]$/i;
-        next unless trusted_assoc($c->{author_association});
+        next unless trusted($c->{author_association}, $u->{login});
         my $body = $c->{body} // '';
         next if ref $body;
         if ($body =~ /\A[^\S\n]*<!--\s*t4:independent-review\s+head=([0-9a-fA-F]{40})\s*-->[^\n]*\n(.*)\z/s && lc $1 eq $head) {

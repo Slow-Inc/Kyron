@@ -37,14 +37,17 @@ case "$*" in
   */contents/.claude/t4.json) cat "$FIX/contents.json" ;;
   */reviews*) cat "$FIX/reviews.json" ;;
   */files*) cat "$FIX/files.json" ;;
-  */comments*) echo '[]' ;;
+  */collaborators/*/permission)
+    a="$*"; u="${a##*/collaborators/}"; u="${u%%/permission*}"
+    if [ -f "$FIX/perm-$u.json" ]; then cat "$FIX/perm-$u.json"; else echo "HTTP 404: Not Found" >&2; exit 1; fi ;;
+  */comments*) cat "$FIX/comments.json" 2>/dev/null || echo '[]' ;;
   */check-runs*) echo '{"total_count":1,"check_runs":[{"name":"review","status":"completed"}]}' ;;
   *) echo "fake gh: unexpected call: $*" >&2; exit 99 ;;
 esac
 """
 
 
-def thread(resolved=True, outdated=False, reply=True):
+def thread(resolved=True, outdated=False, reply=True, assoc="MEMBER", login="dev"):
     comments = [{
         "authorAssociation": "NONE",
         "author": {"login": "opencode-agent", "__typename": "Bot"},
@@ -52,8 +55,8 @@ def thread(resolved=True, outdated=False, reply=True):
     }]
     if reply:
         comments.append({
-            "authorAssociation": "MEMBER",
-            "author": {"login": "dev", "__typename": "User"},
+            "authorAssociation": assoc,
+            "author": {"login": login, "__typename": "User"},
             "pullRequestReview": {"databaseId": 555},
         })
     return {"isResolved": resolved, "isOutdated": outdated, "path": "a.py", "line": 3,
@@ -66,7 +69,7 @@ def page(nodes, has_next, cursor="CURSOR1"):
         "nodes": nodes}}}}}
 
 
-class GateThreadPagingTest(unittest.TestCase):
+class GateBase(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
@@ -88,6 +91,7 @@ class GateThreadPagingTest(unittest.TestCase):
         self.write("contents.json", {"type": "file", "encoding": "base64",
                                      "content": base64.b64encode(cfg).decode()})
         self.write("view.json", {"number": 7, "headRefOid": HEAD, "changedFiles": 1,
+                                 "author": {"login": "Outsider"},
                                  "url": "https://github.com/Slow-Inc/Kyron/pull/7"})
         self.write("files.json", [{"filename": "docs/x.md"}])
         self.write("reviews.json", [{
@@ -108,6 +112,8 @@ class GateThreadPagingTest(unittest.TestCase):
         log = self.fix / "calls.log"
         return log.read_text(encoding="utf-8") if log.exists() else ""
 
+
+class GateThreadPagingTest(GateBase):
     def test_one_page_all_handled_passes(self):
         # Positive control: the fixtures make a passing PR when nothing is paged.
         self.write("threads1.json", page([thread() for _ in range(3)], has_next=False))
@@ -181,6 +187,107 @@ class GateThreadPagingTest(unittest.TestCase):
         result = self.run_gate()
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("no reviewThreads.pageInfo.hasNextPage", result.stdout)
+
+
+class GateCollaboratorTrustTest(GateBase):
+    """A reply whose association hides org membership (a private org member, as seen
+    by CI's GITHUB_TOKEN) is trusted when the account has write access to the repo."""
+
+    def perm(self, login, role):
+        self.write(f"perm-{login}.json", {"permission": "admin" if role == "admin" else role,
+                                          "role_name": role, "user": {"login": login}})
+
+    def test_private_member_with_write_access_is_trusted(self):
+        self.perm("cable", "admin")
+        self.write("threads1.json", page([thread(assoc="CONTRIBUTOR", login="cable")], has_next=False))
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("collaborators/cable/permission", self.calls())
+
+    def test_maintain_and_write_roles_are_trusted(self):
+        self.perm("m1", "maintain")
+        self.perm("w1", "write")
+        self.write("threads1.json", page([thread(assoc="NONE", login="m1"),
+                                          thread(assoc="CONTRIBUTOR", login="w1")], has_next=False))
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_read_access_is_not_trusted(self):
+        self.perm("reader", "read")
+        self.write("threads1.json", page([thread(assoc="CONTRIBUTOR", login="reader")], has_next=False))
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("resolved with no fix and no reply", result.stdout)
+
+    def test_permission_lookup_failure_is_not_trusted(self):
+        # No perm file: the fake gh answers 404, so the reply stays untrusted (fail closed).
+        self.write("threads1.json", page([thread(assoc="CONTRIBUTOR", login="ghost")], has_next=False))
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("resolved with no fix and no reply", result.stdout)
+
+    def test_odd_login_is_not_looked_up(self):
+        self.write("threads1.json", page([thread(assoc="CONTRIBUTOR", login="../../x")], has_next=False))
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertNotIn("collaborators/", self.calls())
+
+    def test_marker_from_private_member_with_write_access_counts(self):
+        self.perm("cable", "admin")
+        self.write("files.json", [{"filename": ".claude/hooks/x"}])
+        self.write("threads1.json", page([thread()], has_next=False))
+        self.write("comments.json", [{"user": {"login": "cable", "type": "User"},
+                                      "author_association": "CONTRIBUTOR",
+                                      "body": f"<!-- t4:independent-review head={HEAD} -->\nReviewed by a subagent."}])
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_marker_from_read_only_account_does_not_count(self):
+        self.perm("reader", "read")
+        self.write("files.json", [{"filename": ".claude/hooks/x"}])
+        self.write("threads1.json", page([thread()], has_next=False))
+        self.write("comments.json", [{"user": {"login": "reader", "type": "User"},
+                                      "author_association": "CONTRIBUTOR",
+                                      "body": f"<!-- t4:independent-review head={HEAD} -->\nReviewed."}])
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("independent-review", result.stdout)
+
+
+class GatePrAuthorTest(GateBase):
+    """An outside contributor (no repo access) may answer threads on their own PR,
+    but cannot post a marker that clears the risk-path check."""
+
+    def test_pr_author_reply_counts_without_repo_access(self):
+        self.write("threads1.json", page([thread(assoc="CONTRIBUTOR", login="outsider")], has_next=False))
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_reply_from_another_outsider_does_not_count(self):
+        self.write("threads1.json", page([thread(assoc="NONE", login="drive-by")], has_next=False))
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("resolved with no fix and no reply", result.stdout)
+
+    def test_pr_author_reply_does_not_clear_a_major(self):
+        self.write("reviews.json", [{
+            "id": BOT_REVIEW_ID, "user": {"login": "opencode-agent[bot]", "type": "Bot"},
+            "commit_id": HEAD, "state": "COMMENTED",
+            "body": "OpenCode review\n\nVerdict: 0 blocker, 1 major"}])
+        self.write("threads1.json", page([thread(assoc="CONTRIBUTOR", login="outsider")], has_next=False))
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("1 major", result.stdout)
+
+    def test_pr_author_marker_does_not_count(self):
+        self.write("files.json", [{"filename": ".claude/hooks/x"}])
+        self.write("threads1.json", page([thread()], has_next=False))
+        self.write("comments.json", [{"user": {"login": "Outsider", "type": "User"},
+                                      "author_association": "CONTRIBUTOR",
+                                      "body": f"<!-- t4:independent-review head={HEAD} -->\nLooks fine."}])
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("independent-review", result.stdout)
 
 
 if __name__ == "__main__":

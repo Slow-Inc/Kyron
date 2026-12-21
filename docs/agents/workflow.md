@@ -129,7 +129,7 @@ Run it as **the only command in the tool call**, with plain `gh` (no path, no ca
 
 ### Markers
 
-Post each marker as the **first line** of its own comment, from your own account (`gh pr comment <n> --body-file <file>`). The gate ignores a marker in a code fence, a blockquote or a later line, and accepts it only when the author is not a bot and is `OWNER`, `MEMBER` or `COLLABORATOR`, the SHA is the full 40-character head, the fallback `reason` is a real cause (not empty, not `...`), and the independent-review comment has text below the marker. The block message prints markers with placeholders only, so pasting it satisfies nothing.
+Post each marker as the **first line** of its own comment, from your own account (`gh pr comment <n> --body-file <file>`). The gate ignores a marker in a code fence, a blockquote or a later line, and accepts it only when the author is not a bot and is `OWNER`, `MEMBER` or `COLLABORATOR` or has `admin`, `maintain` or `write` permission on the repo (the PR author without that access does not count), the SHA is the full 40-character head, the fallback `reason` is a real cause (not empty, not `...`), and the independent-review comment has text below the marker. The block message prints markers with placeholders only, so pasting it satisfies nothing.
 
 ```text
 <!-- t4:independent-review head=<40-char head sha> -->
@@ -157,6 +157,7 @@ With the gate on, `code-review=ran` and `scrutinize=ran` mean OpenCode reviewed 
 - **How it blocks.** A PreToolUse `deny` JSON on stdout with exit 0, like `t4-gate`, never an exit code: on Windows `run-hook.cmd` runs `exit /b %ERRORLEVEL%` inside a `( … )` block, which expands to 0 at parse time. Allow = exit 0 with empty stdout.
 - **Fail closed:** a `gh` or API error, GraphQL `errors`, a checker crash, output that is not one deny object, an unexpected exit or signal, perl missing while the switch is on locally, the 100 s `gh` budget, and a hook timeout (`timeout: 150`, `onFailure: "block"`).
 - **"Trusted" is identity-based.** The agent posts as the OWNER account too, so a trusted reply does not prove a human wrote it.
+- **Who can answer a thread** (#88): anyone with `admin`, `maintain` or `write` permission, and the PR's own author. A private org member shows as `CONTRIBUTOR` to CI's `GITHUB_TOKEN`, so when the association is not `OWNER`/`MEMBER`/`COLLABORATOR` the gate asks `repos/<o>/<r>/collaborators/<login>/permission`; a failed lookup leaves the reply untrusted (fail closed). The PR author's reply counts even for an outside contributor, because the verdict rule is separate: a reply cannot clear a `major`. Markers need the repo permission; the PR author alone is not enough.
 - **A text hook cannot see indirect forms:** `$(…)`, a variable holding the command, encoded commands, a script written in one call and run in another. The ruleset is the backstop.
 - `run-hook.cmd` exits 0 when bash is missing (fail-open), one more reason the gate relies on the deny JSON.
 - Review threads are read 100 per page, every page, inside the 100 s `gh` budget (#85). If GitHub reports another page but gives no new cursor, or the reply has no `pageInfo`, the gate blocks. A thread with more than 50 comments is read up to its first 50, so a trusted reply after that is not seen (fail closed).
@@ -300,7 +301,7 @@ gh pr merge <number|PR URL> --squash --match-head-commit <head sha>
 
 ### Marker
 
-โพสต์ marker แต่ละตัวเป็น **บรรทัดแรก** ของ comment ของมันเอง จากบัญชีของเรา (`gh pr comment <n> --body-file <file>`) gate ไม่สนใจ marker ที่อยู่ใน code fence, blockquote หรือบรรทัดหลัง ๆ และยอมรับเมื่อผู้เขียนไม่ใช่ bot และเป็น `OWNER`, `MEMBER` หรือ `COLLABORATOR`, SHA เป็น head ครบ 40 ตัวอักษร, `reason` ของทางสำรองเป็นสาเหตุจริง (ไม่ว่าง ไม่ใช่ `...`) และ comment independent-review มีข้อความอยู่ใต้บรรทัด marker ข้อความ block ของ gate แสดง marker เป็น placeholder เท่านั้น การแปะข้อความนั้นจึงไม่ช่วยให้ผ่าน
+โพสต์ marker แต่ละตัวเป็น **บรรทัดแรก** ของ comment ของมันเอง จากบัญชีของเรา (`gh pr comment <n> --body-file <file>`) gate ไม่สนใจ marker ที่อยู่ใน code fence, blockquote หรือบรรทัดหลัง ๆ และยอมรับเมื่อผู้เขียนไม่ใช่ bot และเป็น `OWNER`, `MEMBER` หรือ `COLLABORATOR` หรือมีสิทธิ์ `admin`, `maintain` หรือ `write` ใน repo (ผู้เขียน PR ที่ไม่มีสิทธิ์นั้นไม่นับ), SHA เป็น head ครบ 40 ตัวอักษร, `reason` ของทางสำรองเป็นสาเหตุจริง (ไม่ว่าง ไม่ใช่ `...`) และ comment independent-review มีข้อความอยู่ใต้บรรทัด marker ข้อความ block ของ gate แสดง marker เป็น placeholder เท่านั้น การแปะข้อความนั้นจึงไม่ช่วยให้ผ่าน
 
 ```text
 <!-- t4:independent-review head=<40-char head sha> -->
@@ -328,6 +329,7 @@ Independent review (subagent: code-review + scrutinize) of <sha>:
 - **วิธี block** คือ JSON `deny` ของ PreToolUse บน stdout แล้ว exit 0 เหมือน `t4-gate` ไม่ใช้ exit code เพราะบน Windows `run-hook.cmd` รัน `exit /b %ERRORLEVEL%` อยู่ใน block `( … )` ซึ่งถูกขยายเป็น 0 ตั้งแต่ตอน parse การอนุญาต = exit 0 และ stdout ว่าง
 - **Fail closed:** `gh` หรือ API error, GraphQL `errors`, ตัวตรวจ crash, output ที่ไม่ใช่ deny object ตัวเดียว, exit หรือ signal ที่ไม่คาดคิด, ไม่มี perl ขณะที่สวิตช์ในเครื่องเปิดอยู่, งบเวลา `gh` 100 วินาที และ hook timeout (`timeout: 150`, `onFailure: "block"`)
 - **"เชื่อถือได้" ดูจากตัวตน** agent ก็โพสต์ในชื่อบัญชี OWNER คำตอบที่เชื่อถือได้จึงไม่ได้พิสูจน์ว่าคนเป็นคนเขียน
+- **ใครตอบ thread ได้** (#88): ทุกคนที่มีสิทธิ์ `admin`, `maintain` หรือ `write` และผู้เขียน PR นั้นเอง member ของ org ที่ตั้งเป็น private จะเห็นเป็น `CONTRIBUTOR` ผ่าน `GITHUB_TOKEN` ของ CI ถ้า association ไม่ใช่ `OWNER`/`MEMBER`/`COLLABORATOR` gate จะถาม `repos/<o>/<r>/collaborators/<login>/permission` ถ้าถามไม่สำเร็จจะไม่นับคำตอบนั้น (fail closed) คำตอบของผู้เขียน PR นับแม้เป็นคนนอก เพราะกฎ verdict แยกกัน คำตอบจึงล้าง `major` ไม่ได้ ส่วน marker ต้องมีสิทธิ์ใน repo การเป็นผู้เขียน PR อย่างเดียวไม่พอ
 - **hook ที่อ่านข้อความมองไม่เห็นรูปแบบทางอ้อม:** `$(…)`, ตัวแปรที่เก็บคำสั่ง, คำสั่งที่ encode ไว้, script ที่เขียนใน call หนึ่งแล้วรันในอีก call ruleset เป็นด่านสำรอง
 - `run-hook.cmd` exit 0 เมื่อไม่มี bash (fail-open) อีกเหตุผลที่ gate พึ่ง deny JSON
 - gate อ่าน review thread หน้าละ 100 อันจนครบทุกหน้า ภายในงบเวลา `gh` 100 วินาที (#85) ถ้า GitHub บอกว่ายังมีหน้าถัดไปแต่ไม่ให้ cursor ใหม่มา หรือคำตอบไม่มี `pageInfo` gate จะ block thread ที่มีเกิน 50 comment จะอ่านแค่ 50 อันแรก คำตอบจากคนที่เชื่อถือได้ที่อยู่หลังจากนั้นจึงมองไม่เห็น (fail closed)

@@ -121,11 +121,14 @@ export async function listProjectAuditEvents(
 export async function deliverPendingOutbox(
   db: SqlExecutor,
   deliver: (event: OutboxEvent) => Promise<void>,
+  options: { leaseSeconds?: number } = {},
 ): Promise<{ delivered: number; failed: number }> {
+  const leaseSeconds = options.leaseSeconds ?? 60;
   const claimed = await withUserContext(db, null, (tx) =>
     tx.query<OutboxRow>(
       `SELECT id, event_id, project_id, topic, payload, status, attempts
-       FROM kyron_claim_pending_outbox()`,
+       FROM kyron_claim_pending_outbox($1)`,
+      [leaseSeconds],
     ),
   );
 

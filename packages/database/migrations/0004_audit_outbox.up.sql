@@ -24,6 +24,7 @@ CREATE TABLE outbox_events (
   payload jsonb NOT NULL DEFAULT '{}'::jsonb,
   status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'processing', 'delivered', 'failed')),
   attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  claimed_at timestamptz,
   delivered_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT outbox_events_project_workspace_fk
@@ -56,7 +57,7 @@ CREATE POLICY outbox_events_editor_write ON outbox_events
   USING (kyron_is_project_editor(project_id))
   WITH CHECK (kyron_is_project_editor(project_id));
 
-CREATE OR REPLACE FUNCTION kyron_claim_pending_outbox()
+CREATE OR REPLACE FUNCTION kyron_claim_pending_outbox(p_lease_seconds integer DEFAULT 60)
 RETURNS TABLE (
   id text,
   event_id text,
@@ -74,11 +75,17 @@ AS $$
     SELECT o.id
     FROM outbox_events o
     WHERE o.status = 'pending'
+       OR (
+         o.status = 'processing'
+         AND o.claimed_at IS NOT NULL
+         AND o.claimed_at <= now() - make_interval(secs => GREATEST(p_lease_seconds, 0))
+       )
     ORDER BY o.created_at, o.id
     FOR UPDATE SKIP LOCKED
   )
   UPDATE outbox_events o
-  SET status = 'processing'
+  SET status = 'processing',
+      claimed_at = now()
   FROM claimed
   WHERE o.id = claimed.id
   RETURNING o.id, o.event_id, o.project_id, o.topic, o.payload, o.status, o.attempts;
@@ -96,6 +103,7 @@ BEGIN
   UPDATE outbox_events
   SET status = 'delivered',
       attempts = attempts + 1,
+      claimed_at = NULL,
       delivered_at = now()
   WHERE id = p_id AND status = 'processing'
   RETURNING id INTO updated_id;
@@ -114,6 +122,7 @@ DECLARE
 BEGIN
   UPDATE outbox_events
   SET status = 'pending',
+      claimed_at = NULL,
       attempts = attempts + 1
   WHERE id = p_id AND status = 'processing'
   RETURNING id INTO updated_id;
@@ -121,6 +130,6 @@ BEGIN
 END;
 $$;
 
-GRANT EXECUTE ON FUNCTION kyron_claim_pending_outbox() TO kyron_app;
+GRANT EXECUTE ON FUNCTION kyron_claim_pending_outbox(integer) TO kyron_app;
 GRANT EXECUTE ON FUNCTION kyron_mark_outbox_delivered(text) TO kyron_app;
 GRANT EXECUTE ON FUNCTION kyron_record_outbox_attempt(text) TO kyron_app;

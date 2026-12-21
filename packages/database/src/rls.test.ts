@@ -183,10 +183,18 @@ describe("@kyron/database PostgreSQL RLS & migrations (#26)", () => {
       expect(poolDirectCalls).toBe(0);
 
       await expect(
-        withUserContext(pooled, "user-mina", async () => {
+        withUserContext(pooled, "user-mina", async (tx) => {
+          await tx.query(
+            `INSERT INTO user_identities (id, user_id, provider, external_id)
+             VALUES ('ident-rollback-test', 'user-mina', 'discord', 'disc-rollback')`,
+          );
           throw new Error("boom");
         }),
       ).rejects.toThrow("boom");
+      const persisted = await db.query<{ id: string }>(
+        `SELECT id FROM user_identities WHERE id = 'ident-rollback-test'`,
+      );
+      expect(persisted.rows).toHaveLength(0);
       expect(connectCalls).toBe(2);
       expect(releaseCalls).toBe(2);
       expect(poolDirectCalls).toBe(0);

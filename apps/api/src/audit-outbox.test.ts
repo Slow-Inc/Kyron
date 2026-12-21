@@ -189,6 +189,55 @@ describe("P1-05 (#31): Audit trail and transactional outbox deduplication", () =
       });
       expect(secondRestart).toEqual({ delivered: 0, failed: 0 });
       expect(deliveredIds).toEqual(["task:task-1:v2:updated"]);
+
+      // 4. Crash-after-claim recovery: if a worker crashes while holding a 'processing' lease,
+      //    active leases are not stolen, and expired leases are reclaimed and delivered once.
+      const secondEditRes = await app.inject({
+        method: "PATCH",
+        url: "/api/v1/projects/proj-alpha/tasks/task-1",
+        headers: { authorization: `Bearer ${leadToken}` },
+        payload: { version: 2, status: "done" },
+      });
+      expect(secondEditRes.statusCode).toBe(200);
+
+      // Simulate worker claiming the row and crashing before mark/record.
+      const crashedClaim = await db.query<{ event_id: string }>(
+        `SELECT event_id FROM kyron_claim_pending_outbox(60)`,
+      );
+      expect(crashedClaim.rows.map((r) => r.event_id)).toEqual(["task:task-1:v3:updated"]);
+
+      // While lease is still fresh (<60s), another worker must not steal it.
+      const beforeLeaseExpiry = await deliverPendingOutbox(
+        db,
+        async (event) => {
+          deliveredIds.push(event.eventId);
+        },
+        { leaseSeconds: 60 },
+      );
+      expect(beforeLeaseExpiry).toEqual({ delivered: 0, failed: 0 });
+
+      // Once claimed_at ages past the lease window, a restarted worker reclaims and delivers once.
+      await db.query(
+        `UPDATE outbox_events
+         SET claimed_at = now() - interval '120 seconds'
+         WHERE event_id = $1`,
+        ["task:task-1:v3:updated"],
+      );
+      const afterLeaseExpiry = await deliverPendingOutbox(
+        db,
+        async (event) => {
+          deliveredIds.push(event.eventId);
+        },
+        { leaseSeconds: 60 },
+      );
+      expect(afterLeaseExpiry).toEqual({ delivered: 1, failed: 0 });
+      expect(deliveredIds).toEqual(["task:task-1:v2:updated", "task:task-1:v3:updated"]);
+
+      const reclaimedRow = await db.query<{ status: string; claimed_at: string | null }>(
+        `SELECT status, claimed_at FROM outbox_events WHERE event_id = $1`,
+        ["task:task-1:v3:updated"],
+      );
+      expect(reclaimedRow.rows[0]).toEqual({ status: "delivered", claimed_at: null });
     } finally {
       await app.close();
       await db.close();

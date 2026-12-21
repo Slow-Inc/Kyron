@@ -23,8 +23,12 @@ export interface DiscordSlashCommandEvent {
 export type DiscordHandlerResult =
   { ignored: true } | { ignored: false; reply: string; result: AskKyronResult };
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 function extractMentionQuestion(content: string, botUserId: string): string | null {
-  const mentionPattern = new RegExp(`<@!?${botUserId}>`, "g");
+  const mentionPattern = new RegExp(`<@!?${escapeRegExp(botUserId)}>`, "g");
   if (!mentionPattern.test(content)) return null;
   const cleaned = content.replace(mentionPattern, "").trim();
   return cleaned.length > 0 ? cleaned : null;
@@ -74,6 +78,7 @@ async function resolveAndAsk(params: {
     projectId: params.projectId,
     conversationId: `discord:${params.channelId}`,
     question: params.question,
+    channel: "shared",
     audienceUserIds,
   });
 

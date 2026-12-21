@@ -1,6 +1,7 @@
 import type {
   ApiEndpointPlan,
   GitHubActivityItem,
+  GitHubRepoBinding,
   GitHubSyncStatus,
   ProgressScope,
   ProjectProgressProjection,
@@ -11,9 +12,12 @@ export type ViewStateKind = "ready" | "empty" | "stale" | "error";
 export interface ProjectDashboardViews {
   progress: ProjectProgressProjection;
   apiPlans: ApiEndpointPlan[];
+  githubRepositories: GitHubRepoBinding[];
   githubActivity: {
     items: GitHubActivityItem[];
     total: number;
+    page: number;
+    pageSize: number;
     freshness: {
       status: GitHubSyncStatus;
       isStale: boolean;
@@ -57,14 +61,16 @@ export async function loadProjectDashboardViews(
   apiBaseUrl: string,
   token: string,
   projectId: string,
-  options: { scope?: ProgressScope; fetchImpl?: typeof fetch } = {},
+  options: { scope?: ProgressScope; githubPage?: number; fetchImpl?: typeof fetch } = {},
 ): Promise<LoadProjectViewsResult> {
   const fetchImpl = options.fetchImpl ?? fetch;
   const scope = options.scope ?? "all_tasks";
+  const githubPage = Math.max(1, options.githubPage ?? 1);
+  const pageSize = 20;
   const headers = { authorization: `Bearer ${token}` };
 
   try {
-    const [progressRes, plansRes, activityRes] = await Promise.all([
+    const [progressRes, plansRes, activityRes, reposRes] = await Promise.all([
       fetchImpl(new URL(`/api/v1/projects/${projectId}/progress?scope=${scope}`, apiBaseUrl), {
         headers,
         cache: "no-store",
@@ -74,9 +80,16 @@ export async function loadProjectDashboardViews(
         cache: "no-store",
       }),
       fetchImpl(
-        new URL(`/api/v1/projects/${projectId}/github/activity?page=1&pageSize=20`, apiBaseUrl),
+        new URL(
+          `/api/v1/projects/${projectId}/github/activity?page=${githubPage}&pageSize=${pageSize}`,
+          apiBaseUrl,
+        ),
         { headers, cache: "no-store" },
       ),
+      fetchImpl(new URL(`/api/v1/projects/${projectId}/github/repositories`, apiBaseUrl), {
+        headers,
+        cache: "no-store",
+      }),
     ]);
 
     if (
@@ -85,12 +98,14 @@ export async function loadProjectDashboardViews(
       plansRes.status === 401 ||
       plansRes.status === 403 ||
       activityRes.status === 401 ||
-      activityRes.status === 403
+      activityRes.status === 403 ||
+      reposRes.status === 401 ||
+      reposRes.status === 403
     ) {
       return { ok: false, kind: "denied", message: "คุณไม่มีสิทธิ์เข้าถึงข้อมูลโครงการนี้" };
     }
 
-    if (!progressRes.ok || !plansRes.ok || !activityRes.ok) {
+    if (!progressRes.ok || !plansRes.ok || !activityRes.ok || !reposRes.ok) {
       return {
         ok: false,
         kind: "error",
@@ -100,13 +115,25 @@ export async function loadProjectDashboardViews(
 
     const progress = (await progressRes.json()) as ProjectProgressProjection;
     const { plans: apiPlans } = (await plansRes.json()) as { plans: ApiEndpointPlan[] };
-    const githubActivity = (await activityRes.json()) as ProjectDashboardViews["githubActivity"];
+    const { repositories: githubRepositories } = (await reposRes.json()) as {
+      repositories: GitHubRepoBinding[];
+    };
+    const rawActivity = (await activityRes.json()) as Omit<
+      ProjectDashboardViews["githubActivity"],
+      "page" | "pageSize"
+    >;
+    const githubActivity: ProjectDashboardViews["githubActivity"] = {
+      ...rawActivity,
+      page: githubPage,
+      pageSize,
+    };
 
     return {
       ok: true,
       views: {
         progress,
         apiPlans,
+        githubRepositories,
         githubActivity,
         viewState: classifyViewStates({
           progress,

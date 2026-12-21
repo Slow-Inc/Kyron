@@ -19,6 +19,7 @@ export interface AskKyronInput {
   projectId: string;
   conversationId: string;
   question: string;
+  channel?: "web" | "shared";
   audienceUserIds?: readonly string[];
   signal?: AbortSignal;
 }
@@ -84,8 +85,14 @@ export async function askKyron(input: AskKyronInput): Promise<AskKyronResult> {
     };
   }
 
-  // Audience check: in shared channels, verify every viewer has project access before disclosing facts.
-  if (input.audienceUserIds && input.audienceUserIds.length > 0) {
+  // Audience check: in shared (non-web) channels, require explicit audience and fail closed if unknown.
+  if (input.channel !== "web") {
+    if (!input.audienceUserIds || input.audienceUserIds.length === 0) {
+      return {
+        status: "withheld_private",
+        safeMessage: "ไม่สามารถยืนยันรายชื่อผู้รับชมในห้องแชตนี้ได้ กรุณาถามในห้องที่ได้รับอนุญาตหรือบนเว็บ KYRON",
+      };
+    }
     for (const viewerId of input.audienceUserIds) {
       if (viewerId === input.actorUserId) continue;
       const viewerProjects = await listAccessibleProjects(input.db, viewerId);

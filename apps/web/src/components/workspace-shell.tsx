@@ -83,6 +83,7 @@ export function WorkspaceShell({
   const [views, setViews] = useState<ProjectDashboardViews | null>(null);
   const [viewsError, setViewsError] = useState<string | null>(null);
   const [scope, setScope] = useState<ProgressScope>("all_tasks");
+  const [githubPage, setGithubPage] = useState(1);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [linkProvider, setLinkProvider] = useState<ProviderId>("discord");
   const [linkExternalId, setLinkExternalId] = useState("");
@@ -97,12 +98,18 @@ export function WorkspaceShell({
   }, []);
 
   const loadSingleProject = useCallback(
-    async (authToken: string, projectId: string, nextScope: ProgressScope = scope) => {
+    async (
+      authToken: string,
+      projectId: string,
+      nextScope: ProgressScope = scope,
+      nextGithubPage = 1,
+    ) => {
       switchRequestSeqRef.current += 1;
       const requestId = switchRequestSeqRef.current;
       setViews(null);
       setViewsError(null);
       setKyronReply(null);
+      setGithubPage(nextGithubPage);
       syncUrl(tab, projectId);
 
       let loaded = false;
@@ -126,6 +133,7 @@ export function WorkspaceShell({
       if (!loaded || switchRequestSeqRef.current !== requestId) return;
       const viewsResult = await loadProjectDashboardViews(apiBaseUrl, authToken, projectId, {
         scope: nextScope,
+        githubPage: nextGithubPage,
       });
       if (switchRequestSeqRef.current !== requestId) return;
       if (viewsResult.ok) {
@@ -613,40 +621,128 @@ export function WorkspaceShell({
             <header>
               <h1 className="text-2xl font-semibold tracking-tight">ความเคลื่อนไหวจาก GitHub</h1>
               <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-                แสดง PR, Issue และ Commit ที่ซิงก์แบบอ่านอย่างเดียวพร้อมเวลาอัปเดต
+                แสดง repository ที่ได้รับอนุมัติแบบอ่านอย่างเดียว พร้อม PR, Issue และ Commit ที่ซิงก์แบบแบ่งหน้า
               </p>
             </header>
             {!token ? (
               <p className="text-sm text-slate-500">เข้าสู่ระบบเพื่อดูความเคลื่อนไหว GitHub</p>
-            ) : !views || views.viewState.github === "empty" ? (
+            ) : !views ? (
               <div className="rounded-xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500 dark:border-slate-700">
-                ยังไม่มีกิจกรรม GitHub ที่ซิงก์ในโครงการนี้ (Empty state)
+                กำลังโหลดข้อมูล GitHub...
               </div>
             ) : (
-              <div className="space-y-3">
-                {views.githubActivity.items.map((item) => (
-                  <article
-                    key={item.id}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900"
-                  >
-                    <div>
-                      <span className="mr-2 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs uppercase dark:bg-slate-800">
-                        {item.kind}
-                      </span>
-                      <a
-                        href={item.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="text-sm font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+              <div className="space-y-5">
+                <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+                  <h2 className="text-sm font-semibold">
+                    Repository ที่ได้รับอนุมัติ (Read-only · {views.githubRepositories.length})
+                  </h2>
+                  {views.githubRepositories.length === 0 ? (
+                    <p className="mt-2 text-xs text-slate-500">ยังไม่มี repository ที่ผูกกับโครงการนี้</p>
+                  ) : (
+                    <ul className="mt-2 space-y-2">
+                      {views.githubRepositories.map((repo) => (
+                        <li
+                          key={repo.id}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-100 px-3 py-2 text-xs dark:border-slate-800"
+                        >
+                          <span className="font-mono font-medium">
+                            {repo.fullName} ({repo.accessMode})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (!token || !activeProject) return;
+                              const res = await fetch(
+                                new URL(
+                                  `/api/v1/projects/${activeProject.id}/github/repositories/${repo.id}/revoke`,
+                                  apiBaseUrl,
+                                ),
+                                {
+                                  method: "POST",
+                                  headers: { authorization: `Bearer ${token}` },
+                                },
+                              );
+                              if (res.ok) {
+                                await loadSingleProject(token, activeProject.id, scope, 1);
+                              }
+                            }}
+                            className="rounded border border-rose-300 px-2 py-0.5 text-rose-700 hover:bg-rose-50 dark:border-rose-800 dark:text-rose-300"
+                          >
+                            เพิกถอนสิทธิ์
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                {views.viewState.github === "empty" ? (
+                  <div className="rounded-xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500 dark:border-slate-700">
+                    ยังไม่มีกิจกรรม GitHub ที่ซิงก์ในโครงการนี้ (Empty state)
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {views.githubActivity.items.map((item) => (
+                      <article
+                        key={item.id}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900"
                       >
-                        {item.title}
-                      </a>
-                      <p className="mt-1 font-mono text-xs text-slate-500">
-                        state={item.state} · by {item.author} · synced {item.syncedAt}
-                      </p>
+                        <div>
+                          <span className="mr-2 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs uppercase dark:bg-slate-800">
+                            {item.kind}
+                          </span>
+                          <a
+                            href={item.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-sm font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+                          >
+                            {item.title}
+                          </a>
+                          <p className="mt-1 font-mono text-xs text-slate-500">
+                            state={item.state} · by {item.author} · synced {item.syncedAt}
+                          </p>
+                        </div>
+                      </article>
+                    ))}
+                    <div className="flex items-center justify-between pt-2 text-xs text-slate-600 dark:text-slate-400">
+                      <span>
+                        หน้า {githubPage} /{" "}
+                        {Math.max(
+                          1,
+                          Math.ceil(views.githubActivity.total / views.githubActivity.pageSize),
+                        )}{" "}
+                        (ทั้งหมด {views.githubActivity.total} รายการ)
+                      </span>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          disabled={githubPage <= 1}
+                          onClick={() => {
+                            if (!token || !activeProject) return;
+                            void loadSingleProject(token, activeProject.id, scope, githubPage - 1);
+                          }}
+                          className="rounded border border-slate-300 px-2.5 py-1 disabled:opacity-40 dark:border-slate-700"
+                        >
+                          ก่อนหน้า
+                        </button>
+                        <button
+                          type="button"
+                          disabled={
+                            githubPage * views.githubActivity.pageSize >= views.githubActivity.total
+                          }
+                          onClick={() => {
+                            if (!token || !activeProject) return;
+                            void loadSingleProject(token, activeProject.id, scope, githubPage + 1);
+                          }}
+                          className="rounded border border-slate-300 px-2.5 py-1 disabled:opacity-40 dark:border-slate-700"
+                        >
+                          ถัดไป
+                        </button>
+                      </div>
                     </div>
-                  </article>
-                ))}
+                  </div>
+                )}
               </div>
             )}
           </section>

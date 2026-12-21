@@ -121,7 +121,7 @@ async function main() {
     githubWebhookSecret: config.GITHUB_WEBHOOK_SECRET,
     verifyGitHubInstallation: createLocalGitHubVerifier(isDev),
     githubSyncSource: isDev ? createLocalGitHubSyncSource() : undefined,
-    assistantTransport: createLocalGroundedTransport(),
+    assistantTransport: isDev ? createLocalGroundedTransport() : undefined,
   });
   await app.listen({ host: config.API_HOST, port: config.API_PORT });
   console.log(`kyron-api listening on http://${config.API_HOST}:${config.API_PORT}`);

@@ -159,6 +159,7 @@ describe("P3-03 (#40): Discord & Web KYRON Q&A with dated citations, audience ch
           channelId: "ch-1",
           projectId: "proj-alpha",
           question: "Is it production ready?",
+          audienceExternalIds: ["disc-lead-1"],
         },
         { db, transport },
       );
@@ -166,6 +167,23 @@ describe("P3-03 (#40): Discord & Web KYRON Q&A with dated citations, audience ch
       if (!unknownRes.ignored) {
         expect(unknownRes.result.status).toBe("unknown");
         expect(unknownRes.reply).toContain("UNKNOWN");
+      }
+
+      // 5b. Shared Discord channel with omitted audience fails closed (withheld_private).
+      const missingAudience = await handleDiscordSlashCommand(
+        {
+          commandName: "kyron",
+          authorExternalId: "disc-lead-1",
+          channelId: "ch-unknown",
+          projectId: "proj-alpha",
+          question: "สถานะ PR 101",
+        },
+        { db, transport },
+      );
+      expect(missingAudience.ignored).toBe(false);
+      if (!missingAudience.ignored) {
+        expect(missingAudience.result.status).toBe("withheld_private");
+        expect(missingAudience.reply).not.toContain("pr-101");
       }
 
       // 6. Web API /kyron/ask shares the exact same facts & citations as Discord!

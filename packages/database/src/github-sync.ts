@@ -154,7 +154,7 @@ export async function syncGitHubRepository(
         const pageResult = await source.fetchPage(binding, kind, pageNumber);
         await withUserContext(db, userId, async (tx) => {
           for (const item of pageResult.items) {
-            await tx.query(
+            const upsertRes = await tx.query<{ id: string }>(
               `INSERT INTO github_activity_items
                  (id, workspace_id, project_id, repository_id, kind, external_id, number, title, state, author, url, source_updated_at, synced_at)
                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::timestamptz, now())
@@ -165,7 +165,9 @@ export async function syncGitHubRepository(
                      author = EXCLUDED.author,
                      url = EXCLUDED.url,
                      source_updated_at = EXCLUDED.source_updated_at,
-                     synced_at = now()`,
+                     synced_at = now()
+                 WHERE EXCLUDED.source_updated_at > github_activity_items.source_updated_at
+               RETURNING id`,
               [
                 `gha-${randomUUID()}`,
                 workspaceId,
@@ -181,7 +183,9 @@ export async function syncGitHubRepository(
                 item.sourceUpdatedAt,
               ],
             );
-            syncedItems += 1;
+            if (upsertRes.rows.length > 0) {
+              syncedItems += 1;
+            }
           }
 
           if (pageResult.nextPage === null) {

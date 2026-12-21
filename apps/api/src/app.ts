@@ -872,6 +872,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       projectId,
       conversationId,
       question,
+      channel: actor.channel === "web" ? "web" : "shared",
       audienceUserIds,
     });
 

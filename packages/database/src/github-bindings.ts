@@ -101,6 +101,7 @@ export async function bindGitHubRepository(
          VALUES ($1, $2, $3, 'github', ARRAY['repo_sync'], 'connected', $4::jsonb)
          ON CONFLICT (project_id, provider) DO UPDATE
            SET status = 'connected',
+               config = EXCLUDED.config,
                updated_at = now()`,
         [
           `int-${randomUUID()}`,

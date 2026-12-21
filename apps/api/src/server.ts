@@ -5,7 +5,7 @@ import {
   type GitHubInstallationVerifier,
   type GitHubSyncSource,
 } from "@kyron/database";
-import type { OpenCodeSessionTransport } from "@kyron/opencode-client";
+import { type OpenCodeSessionTransport, UsageQuotaTracker } from "@kyron/opencode-client";
 import { buildApp } from "./app.ts";
 
 async function createLocalSeededDb() {
@@ -122,6 +122,7 @@ async function main() {
     verifyGitHubInstallation: createLocalGitHubVerifier(isDev),
     githubSyncSource: isDev ? createLocalGitHubSyncSource() : undefined,
     assistantTransport: isDev ? createLocalGroundedTransport() : undefined,
+    assistantQuota: new UsageQuotaTracker({ maxRuns: 30, windowMs: 60_000 }),
   });
   await app.listen({ host: config.API_HOST, port: config.API_PORT });
   console.log(`kyron-api listening on http://${config.API_HOST}:${config.API_PORT}`);

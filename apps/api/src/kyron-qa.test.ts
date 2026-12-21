@@ -1,7 +1,7 @@
 import { PGlite } from "@electric-sql/pglite";
 import { parseApiConfig } from "@kyron/config";
 import { applyMigrations } from "@kyron/database";
-import type { OpenCodeSessionTransport } from "@kyron/opencode-client";
+import { type OpenCodeSessionTransport, UsageQuotaTracker } from "@kyron/opencode-client";
 import { describe, expect, it } from "vitest";
 import { buildApp } from "./app.ts";
 import { handleDiscordMessage, handleDiscordSlashCommand } from "./discord-handler.ts";
@@ -77,7 +77,6 @@ describe("P3-03 (#40): Discord & Web KYRON Q&A with dated citations, audience ch
     });
     const app = buildApp(config, {
       db,
-      sessionSecret: "test-kyron-qa-secret-01234567",
       assistantTransport: transport,
     });
 
@@ -205,6 +204,33 @@ describe("P3-03 (#40): Discord & Web KYRON Q&A with dated citations, audience ch
         status: "answered",
         citations: [{ id: "github:pr-101", url: "https://github.com/Slow-Inc/Kyron/pull/101" }],
       });
+
+      // 7. Enforced UsageQuotaTracker returns HTTP 429 quota_exceeded when limit is reached.
+      const tightApp = buildApp(config, {
+        db,
+        assistantTransport: transport,
+        assistantQuota: new UsageQuotaTracker({ maxRuns: 1, windowMs: 60_000 }),
+      });
+      try {
+        const first = await tightApp.inject({
+          method: "POST",
+          url: "/api/v1/projects/proj-alpha/kyron/ask",
+          headers: { authorization: `Bearer ${token}` },
+          payload: { question: "สถานะ PR 101" },
+        });
+        expect(first.statusCode).toBe(200);
+
+        const second = await tightApp.inject({
+          method: "POST",
+          url: "/api/v1/projects/proj-alpha/kyron/ask",
+          headers: { authorization: `Bearer ${token}` },
+          payload: { question: "สถานะ PR 101" },
+        });
+        expect(second.statusCode).toBe(429);
+        expect(second.json()).toMatchObject({ status: "rejected", code: "quota_exceeded" });
+      } finally {
+        await tightApp.close();
+      }
     } finally {
       await app.close();
       await db.close();

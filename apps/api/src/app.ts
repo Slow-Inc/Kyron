@@ -55,7 +55,7 @@ import {
   ValidationError,
   verifyGitHubWebhookSignature,
 } from "@kyron/database";
-import type { OpenCodeSessionTransport, UsageQuotaTracker } from "@kyron/opencode-client";
+import { type OpenCodeSessionTransport, UsageQuotaTracker } from "@kyron/opencode-client";
 import Fastify, { type FastifyInstance } from "fastify";
 import { issueSessionToken, resolveRequestActor } from "./auth.ts";
 import { askKyron } from "./kyron-qa.ts";
@@ -79,7 +79,8 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
   const githubSyncSource = options.githubSyncSource;
   const githubWebhookSecret = options.githubWebhookSecret;
   const assistantTransport = options.assistantTransport;
-  const assistantQuota = options.assistantQuota;
+  const assistantQuota =
+    options.assistantQuota ?? new UsageQuotaTracker({ maxRuns: 30, windowMs: 60_000 });
 
   // Preserve raw bytes on webhook route so HMAC-SHA256 is verified against exact wire payload.
   app.addContentTypeParser(

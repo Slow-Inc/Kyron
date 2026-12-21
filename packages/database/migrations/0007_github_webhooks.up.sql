@@ -72,13 +72,27 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 DECLARE
+  v_workspace_id text;
   inserted_delivery text;
   upserted_id text;
 BEGIN
+  -- Derive workspace_id from an active binding so callers cannot write to unbound or foreign-tenant projects.
+  SELECT b.workspace_id
+    INTO v_workspace_id
+    FROM github_repo_bindings b
+   WHERE b.project_id = p_project_id
+     AND b.installation_id = p_installation_id
+     AND b.repository_id = p_repository_id
+     AND b.status = 'active';
+
+  IF v_workspace_id IS NULL THEN
+    RETURN 'ignored_unbound';
+  END IF;
+
   INSERT INTO github_webhook_deliveries
     (delivery_id, workspace_id, project_id, installation_id, repository_id, event_name)
   VALUES
-    (p_delivery_id, p_workspace_id, p_project_id, p_installation_id, p_repository_id, p_event_name)
+    (p_delivery_id, v_workspace_id, p_project_id, p_installation_id, p_repository_id, p_event_name)
   ON CONFLICT (project_id, delivery_id) DO NOTHING
   RETURNING delivery_id INTO inserted_delivery;
 
@@ -89,7 +103,7 @@ BEGIN
   INSERT INTO github_activity_items
     (id, workspace_id, project_id, repository_id, kind, external_id, number, title, state, author, url, source_updated_at, synced_at)
   VALUES
-    (p_activity_id, p_workspace_id, p_project_id, p_repository_id, p_kind, p_external_id, p_number, p_title, p_state, p_author, p_url, p_source_updated_at, now())
+    (p_activity_id, v_workspace_id, p_project_id, p_repository_id, p_kind, p_external_id, p_number, p_title, p_state, p_author, p_url, p_source_updated_at, now())
   ON CONFLICT (project_id, repository_id, kind, external_id) DO UPDATE
     SET number = EXCLUDED.number,
         title = EXCLUDED.title,

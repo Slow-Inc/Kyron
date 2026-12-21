@@ -518,7 +518,7 @@ sub is_pr_author { my $l = shift; defined $l && !ref $l && $l ne '' && $pr_autho
 sub trusted {
     my ($assoc, $login) = @_;
     return 1 if trusted_assoc($assoc);
-    return 0 unless defined $login && !ref $login && $login =~ /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+    return 0 unless defined $login && !ref $login && $login =~ /\A[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\z/;
     return $PERM_OK{lc $login} //= do {
         my ($o, $rc) = gh_run('api', "repos/$OWNER_NAME/collaborators/$login/permission");
         my $v = $rc == 0 ? eval { $JSON->decode($o) } : undef;
@@ -645,7 +645,7 @@ if (@head_reviews) {
 
 # Every BLOCKER or MAJOR thread the bot opened on this PR, in any round: it must be
 # resolved AND either answered (by a trusted account or the PR author) or outdated. Only
-# a thread whose first comment has a [blocker] or [major] tag (anywhere, as post.py counts
+# a thread whose first comment opens with a [blocker] or [major] tag (as post.py counts
 # it) is checked; every other thread ([minor], [nit], untagged) is advisory. The verdict rule above still blocks any
 # blocker/major the latest review reports, tagged or not.
 if (@bot_reviews) {
@@ -679,8 +679,9 @@ if (@bot_reviews) {
         next unless $bot_review_id{ H($first->{pullRequestReview})->{databaseId} // '' }
             || (($a0->{__typename} // '') eq 'Bot' && norm_login($a0->{login}) eq $bot_n);
         my $b0 = $first->{body};
-        # Same tag test as post.py's verdict count: [blocker]/[major] anywhere in the body.
-        next unless defined $b0 && !ref $b0 && $b0 =~ /\[(?:blocker|major)\]/i;
+        # Same tag test as post.py's verdict count: the comment opens with [blocker]/[major]
+        # (after an optional list/quote marker or bold).
+        next unless defined $b0 && !ref $b0 && $b0 =~ /\A\s*(?:[-*+>]\s*)*(?:\*\*|__)?\s*\[(?:blocker|major)\]/i;
         my $where = ($t->{path} // '?') . ':' . ($t->{line} // '?');
         if (!$t->{isResolved}) { push @open, $where; next }
         next if $t->{isOutdated};

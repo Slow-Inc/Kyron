@@ -319,12 +319,26 @@ class GateSeverityTest(GateBase):
         result = self.run_gate()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_major_tag_not_at_the_start_is_checked(self):
-        # post.py counts the tag anywhere, so the thread filter must too.
-        self.write("threads1.json", page([thread(reply=False, body="**[Major]** x")], has_next=False))
+    def test_bold_or_bulleted_major_tag_is_checked(self):
+        # post.py counts a tag that opens the line after a list marker or bold.
+        self.write("threads1.json", page([thread(reply=False, body="**[Major]** x"),
+                                          thread(reply=False, body="- [blocker] y")], has_next=False))
         result = self.run_gate()
         self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("resolved with no fix and no reply", result.stdout)
+        self.assertIn("2 OpenCode thread(s) were resolved with no fix and no reply", result.stdout)
+
+    def test_tag_quoted_inside_a_minor_thread_is_advisory(self):
+        self.write("threads1.json", page([thread(resolved=False, reply=False,
+                                                 body="[minor] an author can resolve a `[blocker]`/`[major]` thread")],
+                                         has_next=False))
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_login_with_trailing_newline_is_not_looked_up(self):
+        self.write("threads1.json", page([thread(assoc="CONTRIBUTOR", login="cable\n")], has_next=False))
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertNotIn("collaborators/", self.calls())
 
     def test_custom_role_with_write_base_is_trusted(self):
         self.write("perm-cust.json", {"permission": "write", "role_name": "release-manager"})

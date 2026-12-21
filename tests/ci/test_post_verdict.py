@@ -1,0 +1,42 @@
+"""verdict_line in .github/opencode/post.py: which [blocker]/[major] tags count (#88).
+
+A tag counts only when it opens a finding line (optionally after a list marker, a
+quote marker or bold). A tag quoted inside the text of another finding, such as a
+[minor] finding that talks about "[blocker]/[major] threads", is not a finding.
+
+Run: python3 -m unittest discover -s tests/ci -p "test_*.py"
+"""
+
+import importlib.util
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+_spec = importlib.util.spec_from_file_location("oc_post", ROOT / ".github" / "opencode" / "post.py")
+post = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(post)
+
+
+class VerdictLineTest(unittest.TestCase):
+    def test_leading_tags_count(self):
+        summary = "- [major] a\n* [Blocker] b\n**[major]** c\n> [major] d\n  [major] e"
+        self.assertEqual(post.verdict_line(summary), "Verdict: 1 blocker, 4 major")
+
+    def test_tag_quoted_inside_a_minor_finding_does_not_count(self):
+        summary = "- [minor] an outsider can resolve a `[blocker]`/`[major]` thread on their own PR"
+        self.assertEqual(post.verdict_line(summary), "Verdict: 0 blocker, 0 major")
+
+    def test_tag_mentioned_mid_sentence_does_not_count(self):
+        self.assertEqual(post.verdict_line("Only [major] threads gate now."), "Verdict: 0 blocker, 0 major")
+
+    def test_inline_bodies_count_by_their_leading_tag(self):
+        self.assertEqual(post.verdict_line("", ["[major] x", "[nit] mentions [blocker]"]),
+                         "Verdict: 0 blocker, 1 major")
+
+    def test_failed_gate_rows_still_count(self):
+        table = "| 3 | Tests exercise behaviour | fail | x |\n| 10 | Never-list | fail | y |"
+        self.assertEqual(post.verdict_line(table), "Verdict: 1 blocker, 1 major")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -52,7 +52,9 @@ AUTH_FAILURE = 2  # review() exit code for HTTP 401/403 (config), vs 1 (transien
 # renamed rather than deleted, so a finding line that mentions it is kept and counted.
 VERDICT_RE = re.compile(r"\bVerdict(\W*:)", re.I)
 FIRST_LINE_RE = re.compile(r"\A\s*\**OpenCode review of[^\n]*\n?", re.I)
-SEVERITY_RE = re.compile(r"\[(blocker|major)\]", re.I)
+# A finding line opens with its tag (after an optional list/quote marker or bold). A tag
+# quoted later in a line, e.g. a [minor] finding about "[major] threads", is not a finding.
+SEVERITY_RE = re.compile(r"^\s*(?:[-*+>]\s*)*(?:\*\*|__)?\s*\[(blocker|major)\]", re.I)
 FAIL_ROW_RE = re.compile(r"^\s*\|\s*(\d+)\s*\|.*\|\s*fail\s*\|", re.I)
 NEVER_LIST_GATE = "10"  # t4-gates item whose fail is a blocker (see its SKILL.md)
 MALFORMED = 5  # review() exit code: the answer lacks a required section; nothing posted
@@ -61,15 +63,17 @@ MALFORMED = 5  # review() exit code: the answer lacks a required section; nothin
 def verdict_line(summary: str, inline_bodies: list[str] | tuple[str, ...] = ()) -> str:
     """The merge gate parses this exact last line: `Verdict: <n> blocker, <n> major`.
 
-    It must never undercount, so it overcounts: every [blocker]/[major] tag anywhere in a
-    line of the summary or of any inline comment body counts (inline copies of summary
-    findings count twice), and each failed t4-gates table row counts as a major, or a
-    blocker for the never-list gate.
+    Each line of the summary or of any inline comment body that OPENS with a
+    [blocker]/[major] tag counts once (inline copies of summary findings count twice), and
+    each failed t4-gates table row counts as a major, or a blocker for the never-list
+    gate. A tag quoted inside another finding's text does not count (#88: a [minor]
+    finding that mentioned "[blocker]/[major]" turned a PR's verdict red).
     """
     blockers = majors = 0
     for text in (summary, *inline_bodies):
         for line in text.split("\n"):
-            tags = [t.lower() for t in SEVERITY_RE.findall(line)]
+            m = SEVERITY_RE.match(line)
+            tags = [m.group(1).lower()] if m else []
             blockers += tags.count("blocker")
             majors += tags.count("major")
             row = FAIL_ROW_RE.match(line)

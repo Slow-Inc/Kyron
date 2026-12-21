@@ -56,7 +56,7 @@ FIRST_LINE_RE = re.compile(r"\A\s*\**OpenCode review of[^\n]*\n?", re.I)
 # one short "label:" (e.g. "**Standards**: ") and a backtick. A tag
 # quoted later in a line, e.g. a [minor] finding about "[major] threads", is not a finding.
 SEVERITY_RE = re.compile(
-    r"^\s*(?:(?:[-*+>]|\d+[.)]|#{1,6}|\|(?:[^|\n]{0,20}\|)*)\s*)*(?:\*\*|__)?\s*(?:[A-Za-z][\w /-]{0,30}(?:\*\*|__)?\s*:\s*)?`?\[(blocker|major)\]",
+    r"^\s*(?:(?:[-*+>]|\d+[.)]|#{1,6}|\|(?:[^|\n]{0,20}\|)*)\s*)*(?:\*\*|__)?\s*(?:[A-Za-z][\w /-]{0,30}(?:\*\*|__)?\s*:\s*(?:\*\*|__)?\s*)?`?\[(blocker|major)\]",
     re.I,
 )
 # Raw text that is not a finding list (an earlier or unparsable inline JSON block, where a

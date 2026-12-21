@@ -26,7 +26,7 @@ class VerdictLineTest(unittest.TestCase):
         # Formats a model may drift to; undercounting one would let a major merge.
         for line in ("1. [major] x", "2) [major] x", "- **Standards**: [major] x",
                      "- correctness: [major] x", "- `[major]` x", "Security: [blocker] x",
-                     "### [major] x", "| [major] | x |", "| 3 | [blocker] x |"):
+                     "### [major] x", "- **Correctness:** [major] x", "| [major] | x |", "| 3 | [blocker] x |"):
             with self.subTest(line=line):
                 self.assertNotEqual(post.verdict_line(line), "Verdict: 0 blocker, 0 major")
 

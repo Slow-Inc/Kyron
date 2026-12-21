@@ -130,6 +130,7 @@ class GateThreadPagingTest(unittest.TestCase):
         result = self.run_gate()
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("1 OpenCode thread(s) were resolved with no fix and no reply", result.stdout)
+        self.assertIn("after=CURSOR1", self.calls())
 
     def test_all_threads_handled_on_two_pages_passes(self):
         self.write("threads1.json", page([thread() for _ in range(100)], has_next=True))
@@ -147,6 +148,23 @@ class GateThreadPagingTest(unittest.TestCase):
         result = self.run_gate()
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("no cursor", result.stdout)
+
+    def test_repeated_cursor_blocks(self):
+        # Page 2 says there is more and hands back the same cursor: reading on would loop.
+        self.write("threads1.json", page([thread() for _ in range(100)], has_next=True))
+        self.write("threads2.json", page([thread()], has_next=True, cursor="CURSOR1"))
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("no cursor", result.stdout)
+
+    def test_reply_without_page_info_blocks(self):
+        # No pageInfo at all: the gate cannot tell whether this was the last page.
+        reply = page([thread()], has_next=False)
+        del reply["data"]["repository"]["pullRequest"]["reviewThreads"]["pageInfo"]
+        self.write("threads1.json", reply)
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("no reviewThreads.pageInfo.hasNextPage", result.stdout)
 
 
 if __name__ == "__main__":

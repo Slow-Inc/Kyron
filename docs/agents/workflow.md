@@ -159,7 +159,7 @@ With the gate on, `code-review=ran` and `scrutinize=ran` mean OpenCode reviewed 
 - **"Trusted" is identity-based.** The agent posts as the OWNER account too, so a trusted reply does not prove a human wrote it.
 - **A text hook cannot see indirect forms:** `$(…)`, a variable holding the command, encoded commands, a script written in one call and run in another. The ruleset is the backstop.
 - `run-hook.cmd` exits 0 when bash is missing (fail-open), one more reason the gate relies on the deny JSON.
-- Review threads are read 100 per page, every page, inside the 100 s `gh` budget (#85). If GitHub reports another page but gives no cursor, the gate blocks. A thread with more than 50 comments is read up to its first 50, so a trusted reply after that is not seen (fail closed).
+- Review threads are read 100 per page, every page, inside the 100 s `gh` budget (#85). If GitHub reports another page but gives no new cursor, or the reply has no `pageInfo`, the gate blocks. A thread with more than 50 comments is read up to its first 50, so a trusted reply after that is not seen (fail closed).
 - Dependabot PRs get no OpenCode review (bot authors are skipped), and `opencode-gate` is required for them too, so they stay red until a trusted person posts the fallback marker `<!-- t4:opencode-fallback head=<sha> reason="dependabot" -->` and, when the bump touches `.github/workflows/**`, the independent-review marker, then re-runs the `opencode-gate` job.
 
 ## Docs language
@@ -330,7 +330,7 @@ Independent review (subagent: code-review + scrutinize) of <sha>:
 - **"เชื่อถือได้" ดูจากตัวตน** agent ก็โพสต์ในชื่อบัญชี OWNER คำตอบที่เชื่อถือได้จึงไม่ได้พิสูจน์ว่าคนเป็นคนเขียน
 - **hook ที่อ่านข้อความมองไม่เห็นรูปแบบทางอ้อม:** `$(…)`, ตัวแปรที่เก็บคำสั่ง, คำสั่งที่ encode ไว้, script ที่เขียนใน call หนึ่งแล้วรันในอีก call ruleset เป็นด่านสำรอง
 - `run-hook.cmd` exit 0 เมื่อไม่มี bash (fail-open) อีกเหตุผลที่ gate พึ่ง deny JSON
-- gate อ่าน review thread หน้าละ 100 อันจนครบทุกหน้า ภายในงบเวลา `gh` 100 วินาที (#85) ถ้า GitHub บอกว่ายังมีหน้าถัดไปแต่ไม่ให้ cursor มา gate จะ block thread ที่มีเกิน 50 comment จะอ่านแค่ 50 อันแรก คำตอบจากคนที่เชื่อถือได้ที่อยู่หลังจากนั้นจึงมองไม่เห็น (fail closed)
+- gate อ่าน review thread หน้าละ 100 อันจนครบทุกหน้า ภายในงบเวลา `gh` 100 วินาที (#85) ถ้า GitHub บอกว่ายังมีหน้าถัดไปแต่ไม่ให้ cursor ใหม่มา หรือคำตอบไม่มี `pageInfo` gate จะ block thread ที่มีเกิน 50 comment จะอ่านแค่ 50 อันแรก คำตอบจากคนที่เชื่อถือได้ที่อยู่หลังจากนั้นจึงมองไม่เห็น (fail closed)
 - PR จาก Dependabot ไม่ได้รับ review ของ OpenCode (ผู้เขียนที่เป็น bot ถูกข้าม) และ `opencode-gate` ก็บังคับกับ PR เหล่านี้ด้วย จึงแดงอยู่จนกว่าคนที่เชื่อถือได้จะโพสต์ fallback marker `<!-- t4:opencode-fallback head=<sha> reason="dependabot" -->` และถ้าการ bump แตะ `.github/workflows/**` ก็ต้องมี independent-review marker ด้วย แล้ว re-run job `opencode-gate`
 
 ## ภาษาของเอกสาร

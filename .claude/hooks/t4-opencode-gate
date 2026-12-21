@@ -636,6 +636,8 @@ if (@bot_reviews) {
         block("the GraphQL reply has no reviewThreads.") unless ref $rt->{nodes} eq 'ARRAY';
         push @threads, @{ $rt->{nodes} };
         my $pi = H($rt->{pageInfo});
+        block("the GraphQL reply has no reviewThreads.pageInfo.hasNextPage, so the thread list may be incomplete.")
+            unless JSON::PP::is_bool($pi->{hasNextPage});
         last unless $pi->{hasNextPage};
         my $next = $pi->{endCursor};
         block("GitHub reports more review threads but gave no cursor for the next page, so they cannot all be checked.")

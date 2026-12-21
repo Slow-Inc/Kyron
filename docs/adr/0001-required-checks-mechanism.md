@@ -70,7 +70,7 @@ PR อื่นยังไม่ต้องมี approval)
 
 ## Consequences (ผลที่ตามมา)
 
-- merge เข้า `main` ต้องผ่าน PR และ check `docs` + `guards` + `opencode-gate` (ตั้งแต่ #75) ต้องเขียวบน head ที่ up-to-date;
+- merge เข้า `main` ต้องผ่าน PR และ check `docs` + `guards` + `opencode-gate` (ตั้งแต่ #75) ต้องเขียว (ไม่ต้อง up-to-date ตั้งแต่ #88 เพราะปิด strict แล้ว);
   push ตรง, force-push และการลบ `main` ถูกปฏิเสธ (ยืนยันด้วย `gh api .../branches/main/protection`
   แล้ว ไม่ใช่สันนิษฐาน)
 - ใครจะเพิ่ม required check ของโค้ด (`lint` / `typecheck` / `test` / `build`) ต้องเพิ่มใน **ทั้งสองที่**

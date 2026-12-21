@@ -118,14 +118,16 @@ export async function getProjectProgressProjection(
     );
 
     const hasSync = cursorsRes.rows.length > 0;
-    const isStale = cursorsRes.rows.some((row) => row.status === "stale");
+    const isStale = cursorsRes.rows.some((row) => row.status !== "fresh");
     const syncStatus: GitHubSyncStatus = !hasSync
       ? "idle"
-      : isStale
+      : cursorsRes.rows.some((row) => row.status === "stale")
         ? "stale"
         : cursorsRes.rows.some((row) => row.status === "syncing")
           ? "syncing"
-          : "fresh";
+          : cursorsRes.rows.some((row) => row.status === "idle")
+            ? "idle"
+            : "fresh";
     const syncedDates = cursorsRes.rows
       .map((row) =>
         row.last_synced_at instanceof Date

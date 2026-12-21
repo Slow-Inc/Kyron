@@ -208,6 +208,33 @@ describe("P2-02 (#33): Paginated GitHub bootstrap sync, freshness metadata, and 
       expect(page1Body.freshness.isStale).toBe(false);
       expect(page1Body.freshness.lastSyncedAt).toBeTruthy();
 
+      // 5. Crash-interrupted cursor left in 'syncing' reports isStale=true and resumes from next_page.
+      await db.exec(
+        `UPDATE github_sync_cursors
+         SET status = 'syncing', next_page = 2
+         WHERE project_id = 'proj-alpha' AND repository_id = 'repo-1' AND kind = 'commit'`,
+      );
+      const crashedFeed = await app.inject({
+        method: "GET",
+        url: "/api/v1/projects/proj-alpha/github/activity",
+        headers: { authorization: `Bearer ${devToken}` },
+      });
+      expect(crashedFeed.statusCode).toBe(200);
+      expect(
+        (crashedFeed.json() as { freshness: { status: string; isStale: boolean } }).freshness,
+      ).toMatchObject({ status: "syncing", isStale: true });
+
+      fetchedCalls.length = 0;
+      const resumeFromCrash = await app.inject({
+        method: "POST",
+        url: "/api/v1/projects/proj-alpha/github/repositories/repo-1/sync",
+        headers: { authorization: `Bearer ${leadToken}` },
+      });
+      expect(resumeFromCrash.statusCode).toBe(200);
+      expect(resumeFromCrash.json()).toMatchObject({ status: "fresh" });
+      expect(fetchedCalls).toContain("commit:p2");
+      expect(fetchedCalls).not.toContain("commit:p1");
+
       // Cross-project user cannot browse activity (403).
       const crossFeed = await app.inject({
         method: "GET",

@@ -57,6 +57,27 @@ export interface RunScopedAssistantResult {
   model: string;
 }
 
+function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    promise.catch(() => {});
+    return Promise.reject(signal.reason ?? new Error("Aborted"));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? new Error("Aborted"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
 export async function runScopedAssistant(
   input: RunScopedAssistantInput,
 ): Promise<RunScopedAssistantResult> {
@@ -87,24 +108,30 @@ export async function runScopedAssistant(
   combinedSignal.addEventListener("abort", onAbort, { once: true });
 
   try {
-    const session = await input.transport.createSession(
-      {
-        title: `kyron:${input.scope.projectId}:${input.scope.conversationId}`,
-        allowTools: input.allowTools ?? [],
-        grantToken: grant.token,
-      },
+    const session = await raceWithAbort(
+      input.transport.createSession(
+        {
+          title: `kyron:${input.scope.projectId}:${input.scope.conversationId}`,
+          allowTools: input.allowTools ?? [],
+          grantToken: grant.token,
+        },
+        combinedSignal,
+      ),
       combinedSignal,
     );
     sessionID = session.id;
 
-    const response = await input.transport.prompt(
-      {
-        sessionID,
-        providerID: "opencode-go",
-        modelID,
-        variant,
-        text: input.prompt,
-      },
+    const response = await raceWithAbort(
+      input.transport.prompt(
+        {
+          sessionID,
+          providerID: "opencode-go",
+          modelID,
+          variant,
+          text: input.prompt,
+        },
+        combinedSignal,
+      ),
       combinedSignal,
     );
 

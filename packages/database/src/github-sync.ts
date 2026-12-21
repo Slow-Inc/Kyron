@@ -126,7 +126,7 @@ export async function syncGitHubRepository(
         [projectId, repositoryId, kind],
       );
       const row = existing.rows[0];
-      const pageToResume = row && row.status === "stale" ? row.next_page : 1;
+      const pageToResume = row && row.status !== "fresh" ? row.next_page : 1;
 
       await tx.query(
         `INSERT INTO github_sync_cursors (project_id, workspace_id, repository_id, kind, next_page, status, last_error, updated_at)
@@ -337,15 +337,17 @@ export async function listGitHubActivity(
     );
 
     const cursors = cursorRes.rows.map(mapCursor);
-    const isStale = cursors.some((cursor) => cursor.status === "stale");
+    const isStale = cursors.some((cursor) => cursor.status !== "fresh");
     const status: GitHubSyncStatus =
       cursors.length === 0
         ? "idle"
-        : isStale
+        : cursors.some((cursor) => cursor.status === "stale")
           ? "stale"
           : cursors.some((cursor) => cursor.status === "syncing")
             ? "syncing"
-            : "fresh";
+            : cursors.some((cursor) => cursor.status === "idle")
+              ? "idle"
+              : "fresh";
     const syncedDates = cursors
       .map((cursor) => cursor.lastSyncedAt)
       .filter((value): value is string => value !== null)

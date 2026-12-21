@@ -163,4 +163,40 @@ describe("P3-01 (#37): Scoped OpenCode Go runner, expiring grants, cancel/timeou
     expect(deleted).toEqual(["sess-timeout"]);
     expect(grants.consumeToolCall(activeToken)).toEqual({ ok: false, reason: "revoked" });
   });
+
+  it("times out and cleans up even when a transport ignores AbortSignal", async () => {
+    const grants = new GrantStore();
+    const aborted: string[] = [];
+    const deleted: string[] = [];
+
+    const transport: OpenCodeSessionTransport = {
+      async createSession() {
+        return { id: "sess-hung" };
+      },
+      async prompt() {
+        // Deliberately ignore AbortSignal and never resolve.
+        return new Promise(() => {});
+      },
+      async abortSession(sessionID) {
+        aborted.push(sessionID);
+        return true;
+      },
+      async deleteSession(sessionID) {
+        deleted.push(sessionID);
+      },
+    };
+
+    await expect(
+      runScopedAssistant({
+        transport,
+        grants,
+        scope: SCOPE_ALPHA,
+        prompt: "non-cooperating transport",
+        timeoutMs: 30,
+      }),
+    ).rejects.toBeInstanceOf(AssistantTimeoutError);
+
+    expect(aborted).toEqual(["sess-hung"]);
+    expect(deleted).toEqual(["sess-hung"]);
+  });
 });

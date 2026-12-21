@@ -119,10 +119,9 @@ export async function executeProjectSwitch(options: {
   }
 }
 
-export function buildProjectTabHref(
-  tab: "overview" | "integrations" | "onboarding",
-  projectId: string | null,
-): string {
+export type WorkspaceTab = "overview" | "api" | "github" | "kyron" | "integrations" | "onboarding";
+
+export function buildProjectTabHref(tab: WorkspaceTab, projectId: string | null): string {
   const params = new URLSearchParams();
   if (tab !== "overview") params.set("tab", tab);
   if (projectId) params.set("project", projectId);

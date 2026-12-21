@@ -24,11 +24,45 @@ export {
   recordAuditAndOutbox,
 } from "./audit-outbox.ts";
 export {
+  assertApprovedGitHubRepoAccess,
+  bindGitHubRepository,
+  type GitHubInstallationVerifier,
+  listApprovedGitHubRepositories,
+  revokeGitHubRepository,
+} from "./github-bindings.ts";
+export {
+  type GitHubActivitySourceRecord,
+  type GitHubSyncSource,
+  type ListGitHubActivityResult,
+  listGitHubActivity,
+  type SyncRepositoryResult,
+  syncGitHubRepository,
+} from "./github-sync.ts";
+export {
+  type ReconcileGitHubWebhookInput,
+  type ReconcileGitHubWebhookStatus,
+  reconcileGitHubWebhook,
+  verifyGitHubWebhookSignature,
+} from "./github-webhooks.ts";
+export {
   applyMigrations,
   rollbackMigrations,
   type SqlExecutor,
   withUserContext,
 } from "./migrate.ts";
+export {
+  calculateFeatureProgress,
+  getProjectProgressProjection,
+  type ProgressFeatureInput,
+  type ProgressTaskInput,
+} from "./progress.ts";
+export {
+  type ApiPlanReadinessReport,
+  computeEnvironmentReadiness,
+  type EnvironmentReadinessReport,
+  getApiPlanReadiness,
+  recordReadinessEvidence,
+} from "./readiness.ts";
 export * from "./schema.ts";
 export {
   createFeature,

@@ -198,6 +198,22 @@ describe("@kyron/database PostgreSQL RLS & migrations (#26)", () => {
       expect(connectCalls).toBe(2);
       expect(releaseCalls).toBe(2);
       expect(poolDirectCalls).toBe(0);
+
+      // Concurrent calls on a single-connection executor (PGlite without connect()) must serialize
+      // so neither transaction overwrites the other's app.current_user_id.
+      const [minaProjects, arunProjects] = await Promise.all([
+        withUserContext(db, "user-mina", async (tx) => {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+          const res = await tx.query<{ id: string }>("SELECT id FROM projects");
+          return res.rows.map((r) => r.id);
+        }),
+        withUserContext(db, "user-arun", async (tx) => {
+          const res = await tx.query<{ id: string }>("SELECT id FROM projects");
+          return res.rows.map((r) => r.id);
+        }),
+      ]);
+      expect(minaProjects).toEqual(["proj-alpha"]);
+      expect(arunProjects).toEqual(["proj-beta"]);
     } finally {
       await db.close();
     }

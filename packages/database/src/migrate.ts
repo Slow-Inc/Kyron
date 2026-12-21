@@ -41,13 +41,33 @@ export async function rollbackMigrations(executor: SqlExecutor): Promise<void> {
   }
 }
 
-export async function withUserContext<T>(
-  executor: SqlExecutor,
+const unpooledLocks = new WeakMap<SqlExecutor, Promise<void>>();
+
+async function runSerialized<T>(executor: SqlExecutor, fn: () => Promise<T>): Promise<T> {
+  const prev = unpooledLocks.get(executor) ?? Promise.resolve();
+  let release!: () => void;
+  const next = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const chained = prev.then(() => next);
+  unpooledLocks.set(executor, chained);
+
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (unpooledLocks.get(executor) === chained) {
+      unpooledLocks.delete(executor);
+    }
+  }
+}
+
+async function runTransaction<T>(
+  target: SqlExecutor,
   userId: string | null,
   run: (tx: SqlExecutor) => Promise<T>,
 ): Promise<T> {
-  const conn = executor.connect ? await executor.connect() : null;
-  const target: SqlExecutor = conn ?? executor;
   let begun = false;
   try {
     await target.exec("BEGIN");
@@ -59,10 +79,29 @@ export async function withUserContext<T>(
     return result;
   } catch (error) {
     if (begun) {
-      await target.exec("ROLLBACK");
+      try {
+        await target.exec("ROLLBACK");
+      } catch {
+        // Preserve the original error if rollback fails on a closed/aborted connection.
+      }
     }
     throw error;
-  } finally {
-    conn?.release();
   }
+}
+
+export async function withUserContext<T>(
+  executor: SqlExecutor,
+  userId: string | null,
+  run: (tx: SqlExecutor) => Promise<T>,
+): Promise<T> {
+  if (executor.connect) {
+    const conn = await executor.connect();
+    try {
+      return await runTransaction(conn, userId, run);
+    } finally {
+      conn.release();
+    }
+  }
+
+  return runSerialized(executor, () => runTransaction(executor, userId, run));
 }

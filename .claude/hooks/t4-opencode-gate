@@ -679,9 +679,10 @@ if (@bot_reviews) {
         next unless $bot_review_id{ H($first->{pullRequestReview})->{databaseId} // '' }
             || (($a0->{__typename} // '') eq 'Bot' && norm_login($a0->{login}) eq $bot_n);
         my $b0 = $first->{body};
-        # Same tag test as post.py's SEVERITY_RE, on any line (/m): a line opens with [blocker]/[major]
-        # (after optional list/heading/table markers, bold, one short "label:", a backtick).
-        next unless defined $b0 && !ref $b0 && $b0 =~ /^[^\S\n]*(?:(?:[-*+>]|\d+[.)]|#{1,6}|\|(?:[^|\n]{0,20}\|)*)\s*)*(?:\*\*|__)?\s*(?:[A-Za-z][\w \/-]{0,30}(?:\*\*|__)?\s*:\s*(?:\*\*|__)?\s*)?`?\[(?:blocker|major)\]/im;
+        # Same tag test as post.py's SEVERITY_RE, on any line (/m), after stripping * _ ` (_plain).
+        my $b0p = defined $b0 && !ref $b0 ? $b0 : '';
+        $b0p =~ tr/*_`//d;
+        next unless $b0p =~ /^[^\S\n]*(?:(?:[-+>]|\d+[.)])[^\S\n]*|#{1,6}[^\S\n]+)*(?:(?:\|[^|\n]{0,20})*\|[^\S\n]*)?(?:[A-Za-z][\w \/-]{0,30}[^\S\n]*:[^\S\n]*)?\[(?:blocker|major)\]/im;
         my $where = ($t->{path} // '?') . ':' . ($t->{line} // '?');
         if (!$t->{isResolved}) { push @open, $where; next }
         next if $t->{isOutdated};

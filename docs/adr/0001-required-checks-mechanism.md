@@ -56,7 +56,7 @@ PR อื่นยังไม่ต้องมี approval)
 เพราะ strict ทำให้ทุก PR ต้อง Update branch ทุกครั้งที่ `main` ขยับ ซึ่งสร้าง head ใหม่และทำให้ OpenCode ต้อง review
 ใหม่ทุกรอบ ส่วน ruleset `29153481` ถูกตั้ง `strict_required_status_checks_policy` เป็น `false` เมื่อ 21:23:38 (+07)
 แต่ version ถัดมา (21:23:53, `gh api repos/Slow-Inc/Kyron/rulesets/29153481/history`) ตั้งกลับเป็น `true` และเพิ่ม
-`lint`/`typecheck`/`test`/`build` เป็น required check ดังนั้นตอนนี้ strict ยังมีผลผ่าน ruleset รอ owner ตัดสินใจ
+`lint`/`typecheck`/`test`/`build` เป็น required check owner (xenodeve) จึงสั่งคืนค่า: version `63911325` (23:37:51) ตั้ง strict เป็น `false` และ required check เหลือ `docs`/`guards`/`opencode-gate` (อ่านกลับแล้ว) เพราะ check ทั้งสี่รันเฉพาะเมื่อแก้โค้ด PR ที่แก้แค่ docs จะรอ check เหล่านั้นตลอดไป การกันไม่ให้แก้ gate ทับกันอีกอยู่ใน #91
 
 ## Alternatives considered (ทางเลือกที่พิจารณาแล้ว)
 

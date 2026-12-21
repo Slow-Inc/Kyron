@@ -52,11 +52,13 @@ AUTH_FAILURE = 2  # review() exit code for HTTP 401/403 (config), vs 1 (transien
 # renamed rather than deleted, so a finding line that mentions it is kept and counted.
 VERDICT_RE = re.compile(r"\bVerdict(\W*:)", re.I)
 FIRST_LINE_RE = re.compile(r"\A\s*\**OpenCode review of[^\n]*\n?", re.I)
-# A finding line opens with its tag, after optional list/quote/heading/table markers (-, *, +, >, 1., ###, | cell |), bold,
-# one short "label:" (e.g. "**Standards**: ") and a backtick. A tag
-# quoted later in a line, e.g. a [minor] finding about "[major] threads", is not a finding.
+# A finding line opens with its tag: after optional list/numbered/quote/heading markers, one
+# table-cell prefix and one short "label:". Bold, underscores and backticks are stripped first
+# (see _plain), so "[**major**]" and "**Label:**" count. A tag quoted later in a line, e.g. a
+# [minor] finding about "[major] threads", is not a finding. Every repetition is delimited
+# (no nested ambiguity), so a line of 40 "|" or "#" cannot backtrack for minutes (#88).
 SEVERITY_RE = re.compile(
-    r"^\s*(?:(?:[-*+>]|\d+[.)]|#{1,6}|\|(?:[^|\n]{0,20}\|)*)\s*)*(?:\*\*|__)?\s*(?:[A-Za-z][\w /-]{0,30}(?:\*\*|__)?\s*:\s*(?:\*\*|__)?\s*)?`?\[(blocker|major)\]",
+    r"^[^\S\n]*(?:(?:[-+>]|\d+[.)])[^\S\n]*|#{1,6}[^\S\n]+)*(?:(?:\|[^|\n]{0,20})*\|[^\S\n]*)?(?:[A-Za-z][\w /-]{0,30}[^\S\n]*:[^\S\n]*)?\[(blocker|major)\]",
     re.I,
 )
 # Raw text that is not a finding list (an earlier or unparsable inline JSON block, where a
@@ -65,6 +67,14 @@ RAW_SEVERITY_RE = re.compile(r"\[(blocker|major)\]", re.I)
 FAIL_ROW_RE = re.compile(r"^\s*\|\s*(\d+)\s*\|.*\|\s*fail\s*\|", re.I)
 NEVER_LIST_GATE = "10"  # t4-gates item whose fail is a blocker (see its SKILL.md)
 MALFORMED = 5  # review() exit code: the answer lacks a required section; nothing posted
+
+
+def _plain(line: str) -> str:
+    """The line without markdown emphasis or code marks, so they cannot hide a tag."""
+    return line.translate(_PLAIN)
+
+
+_PLAIN = str.maketrans("", "", "*_`")
 
 
 def verdict_line(
@@ -88,7 +98,7 @@ def verdict_line(
         majors += tags.count("major")
     for text in (summary, *inline_bodies):
         for line in text.split("\n"):
-            m = SEVERITY_RE.match(line)
+            m = SEVERITY_RE.match(_plain(line))
             tags = [m.group(1).lower()] if m else []
             blockers += tags.count("blocker")
             majors += tags.count("major")

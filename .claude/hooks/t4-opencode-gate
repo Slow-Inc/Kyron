@@ -67,8 +67,9 @@
 #   4. round cap: when it blocks and OpenCode has reviewed more than "opencodeMaxRounds"
 #      (default 5) distinct commits, the message says stop and ask the owner.
 #   5. gate owners (#91): if a changed file (or a rename's old path) matches
-#      "gateOwnerPaths", the PR author is in "gateOwners" or a gate owner (non-bot, login
-#      match) posted a comment whose FIRST LINE is  <!-- t4:gate-owner-approval head=<sha> -->.
+#      "gateOwnerPaths", a gate owner ("gateOwners"; non-bot, login match) posted an
+#      unedited comment whose FIRST LINE is  <!-- t4:gate-owner-approval head=<sha> -->,
+#      also on a PR the owner opened (others with write access can push to its branch).
 #      Off when both keys are absent; malformed keys block.
 # "Trusted" = not a bot, and author_association OWNER/MEMBER/COLLABORATOR or, failing that, admin/maintain/write
 # permission on the repo (a private org member looks like CONTRIBUTOR to CI's token). On a public repo anyone can comment.
@@ -646,8 +647,6 @@ for my $f (map { H($_) } @$files) {
         if (grep { $path =~ $_ } @owner_re) { push @owner_hits, $path; last }
     }
 }
-# The PR author is a gate owner: no approval marker needed.
-@owner_hits = () if $pr_author_ref ne '' && $GATE_OWNER{$pr_author_ref};
 
 # --- OpenCode reviews -----------------------------------------------------------------
 my @bot_reviews = grep { by_bot($_) } map { H($_) } @{ gh_list("$R/pulls/$num/reviews?per_page=100") };
@@ -731,8 +730,12 @@ if (@risk_hits || @owner_hits || !@head_reviews) {
         next if ($u->{type} // '') eq 'Bot' || ($u->{login} // '') =~ /\[bot\]$/i;
         my $body = $c->{body} // '';
         next if ref $body;
-        # A gate owner's approval is matched by login alone: no permission lookup.
+        # A gate owner's approval is matched by login alone: no permission lookup. An edited
+        # comment does not count: a writer can edit anyone's comment and REST still shows
+        # the original author. The owner posts a fresh one instead.
+        my ($ca, $ua) = ($c->{created_at}, $c->{updated_at});
         if (@owner_hits && $GATE_OWNER{lc($u->{login} // '')}
+            && defined $ca && !ref $ca && $ca ne '' && defined $ua && !ref $ua && $ca eq $ua
             && $body =~ /\A[^\S\n]*<!--\s*t4:gate-owner-approval\s+head=([0-9a-fA-F]{40})\s*-->/ && lc $1 eq $head) {
             $own_ok = 1;
         }
@@ -776,8 +779,8 @@ if (!@head_reviews && $fb_ok && $ind_ok) {
 if (@owner_hits && !$own_ok) {
     push @problems, "this PR changes gate files (" . join(', ', @owner_hits[0 .. ($#owner_hits < 4 ? $#owner_hits : 4)])
         . (@owner_hits > 5 ? ', ...' : '') . "), which only a gate owner (.claude/t4.json \"gateOwners\": "
-        . join(', ', sort keys %GATE_OWNER) . ") may change. A gate owner must open the PR, or post "
-        . "<!-- t4:gate-owner-approval head=<sha> --> $HOW.";
+        . join(', ', sort keys %GATE_OWNER) . ") may change. A gate owner must post "
+        . "<!-- t4:gate-owner-approval head=<sha> --> $HOW, in a new comment (an edited one does not count).";
 }
 if (@risk_hits && @head_reviews && !$ind_ok) {
     push @problems, "this PR touches risk paths (" . join(', ', @risk_hits[0 .. ($#risk_hits < 4 ? $#risk_hits : 4)])

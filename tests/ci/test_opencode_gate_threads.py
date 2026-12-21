@@ -370,9 +370,14 @@ class GateOwnerTest(GateBase):
         self.write("files.json", [{"filename": ".claude/hooks/t4-opencode-gate"}])
         self.write("threads1.json", page([], has_next=False))
 
-    def comment(self, login, first_line, typ="User", assoc="COLLABORATOR"):
+    def comment(self, login, first_line, typ="User", assoc="COLLABORATOR", edited=False):
         return {"user": {"login": login, "type": typ}, "author_association": assoc,
+                "created_at": "2026-12-21T10:00:00Z",
+                "updated_at": "2026-12-21T11:00:00Z" if edited else "2026-12-21T10:00:00Z",
                 "body": first_line + "\nreviewed"}
+
+    def approve(self, **kw):
+        return self.comment("xenodeve", f"<!-- t4:gate-owner-approval head={HEAD} -->", **kw)
 
     def ind(self):
         return self.comment("xenodeve", f"<!-- t4:independent-review head={HEAD} -->")
@@ -406,13 +411,43 @@ class GateOwnerTest(GateBase):
         result = self.run_gate()
         self.assertEqual(result.returncode, 1, result.stdout)
 
-    def test_owner_authored_pr_needs_no_approval(self):
+    def test_owner_authored_pr_still_needs_approval(self):
+        # Anyone with write access can push to the owner's branch; the head-bound marker
+        # is what proves the owner saw this exact head.
         self.write("view.json", {"number": 7, "headRefOid": HEAD, "changedFiles": 1,
                                  "author": {"login": "xenodeve"},
                                  "url": "https://github.com/Slow-Inc/Kyron/pull/7"})
         self.write("comments.json", [self.ind()])
         result = self.run_gate()
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("gate owner", result.stdout)
+
+    def test_edited_approval_does_not_count(self):
+        # A writer can edit someone else's comment; REST still shows the original author.
+        self.write("comments.json", [self.ind(), self.approve(edited=True)])
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("gate owner", result.stdout)
+
+    def test_deleted_gate_file_counts(self):
+        self.write("files.json", [{"filename": ".claude/t4.json", "status": "removed"}])
+        self.write("comments.json", [self.ind()])
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn(".claude/t4.json", result.stdout)
+
+    def test_only_one_key_blocks(self):
+        for key in ("gateOwners", "gateOwnerPaths"):
+            with self.subTest(missing=key):
+                cfg = json.loads((ROOT / ".claude" / "t4.json").read_text(encoding="utf-8"))
+                cfg.pop(key)
+                raw = json.dumps(cfg).encode()
+                (self.proj / ".claude" / "t4.json").write_bytes(raw)
+                self.write("contents.json", {"type": "file", "encoding": "base64", "content": base64.b64encode(raw).decode()})
+                self.write("files.json", [{"filename": "docs/x.md"}])
+                result = self.run_gate()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("gateOwner", result.stdout)
 
     def test_rename_out_of_a_gate_path_counts(self):
         self.write("files.json", [{"filename": "docs/moved.sh", "previous_filename": ".githooks/pre-push"}])

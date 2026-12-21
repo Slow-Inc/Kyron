@@ -1,12 +1,9 @@
 # T4 verify — the server-side gate. Checks the machine runs, which an agent
 # cannot satisfy except by making them green.
 #
-# The repo is docs-only today, so the one real check is `docs` (markdown lint).
-# When the first code lands, add `lint` / `typecheck` / `test` / `build` as
-# separate jobs and require them in the ruleset — see xeno-skills
-# `t4-project-bootstrap/references/ci-cd-layer.md`. Do not add a job that runs a
-# script the repo does not have: a permanently-red check teaches everyone to
-# ignore red.
+# Runs `docs` (markdown lint), `lint` (Biome), `typecheck` (tsc), `test` (Vitest),
+# `build` (@kyron/api + @kyron/web), and `guards` (issue-ref + gate-ledger).
+# All third-party actions are pinned to full commit SHAs.
 name: T4 verify
 
 on:
@@ -29,12 +26,56 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: 1.4.2        # pinned: a floating bun makes the gate drift
+          bun-version: 1.4.5
       - run: bun install --frozen-lockfile
       - run: bun run docs:lint
+
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bun run lint
+
+  typecheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bun run test
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bun run build
 
   guards:
     # Required status check context: `guards`.
@@ -53,7 +94,7 @@ jobs:
     env:
       IS_DEPENDABOT: ${{ github.event.pull_request.user.login == 'dependabot[bot]' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - name: Fetch the PR base branch

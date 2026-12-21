@@ -1,0 +1,292 @@
+import { z } from "zod";
+
+export const ReadinessStateSchema = z.enum(["ready", "pending_checks", "blocked", "unknown"]);
+
+export const ProviderIdSchema = z.enum([
+  "discord",
+  "teams",
+  "slack",
+  "github",
+  "gitlab",
+  "google_calendar",
+  "outlook",
+]);
+
+export const IntegrationCapabilitySchema = z.enum([
+  "chat_qa",
+  "repo_sync",
+  "calendar_scheduling",
+  "meeting_capture",
+]);
+
+export const IntegrationStatusSchema = z.enum(["connected", "disconnected", "revoked", "error"]);
+
+export const ProjectRoleSchema = z.enum(["owner", "maintainer", "member", "viewer"]);
+
+export const AdapterStatusSchema = z.enum(["available", "coming_soon"]);
+
+export const ProviderCatalogEntrySchema = z.object({
+  provider: ProviderIdSchema,
+  label: z.string().min(1),
+  supportedCapabilities: z.array(IntegrationCapabilitySchema).min(1),
+  adapterStatus: AdapterStatusSchema,
+});
+
+export const PROVIDER_CATALOG: readonly z.infer<typeof ProviderCatalogEntrySchema>[] = [
+  {
+    provider: "discord",
+    label: "Discord",
+    supportedCapabilities: ["chat_qa", "meeting_capture"],
+    adapterStatus: "available",
+  },
+  {
+    provider: "github",
+    label: "GitHub",
+    supportedCapabilities: ["repo_sync"],
+    adapterStatus: "available",
+  },
+  {
+    provider: "google_calendar",
+    label: "Google Calendar",
+    supportedCapabilities: ["calendar_scheduling"],
+    adapterStatus: "available",
+  },
+  {
+    provider: "teams",
+    label: "Microsoft Teams",
+    supportedCapabilities: ["chat_qa", "meeting_capture"],
+    adapterStatus: "coming_soon",
+  },
+  {
+    provider: "slack",
+    label: "Slack",
+    supportedCapabilities: ["chat_qa"],
+    adapterStatus: "coming_soon",
+  },
+  {
+    provider: "outlook",
+    label: "Microsoft Outlook",
+    supportedCapabilities: ["calendar_scheduling"],
+    adapterStatus: "coming_soon",
+  },
+  {
+    provider: "gitlab",
+    label: "GitLab",
+    supportedCapabilities: ["repo_sync"],
+    adapterStatus: "coming_soon",
+  },
+] as const;
+
+export const LinkIdentityRequestSchema = z.object({
+  provider: ProviderIdSchema,
+  externalId: z.string().trim().min(1),
+});
+
+export const UpsertIntegrationRequestSchema = z.object({
+  provider: ProviderIdSchema,
+  capabilities: z.array(IntegrationCapabilitySchema).min(1),
+  status: IntegrationStatusSchema.default("connected"),
+  config: z.record(z.string(), z.unknown()).default({}),
+});
+
+export const ProjectIntegrationSchema = z.object({
+  id: z.string().min(1),
+  provider: ProviderIdSchema,
+  capabilities: z.array(IntegrationCapabilitySchema).min(1),
+  status: IntegrationStatusSchema,
+  config: z.record(z.string(), z.unknown()),
+});
+
+export const AccessibleProjectSchema = z.object({
+  id: z.string().min(1),
+  workspaceId: z.string().min(1),
+  slug: z.string().min(1),
+  name: z.string().min(1),
+  summary: z.string(),
+  role: ProjectRoleSchema,
+  integrations: z.array(ProjectIntegrationSchema),
+});
+
+export const FeatureStatusSchema = z.enum([
+  "planned",
+  "in_progress",
+  "in_review",
+  "done",
+  "blocked",
+]);
+
+export const TaskStatusSchema = z.enum(["todo", "in_progress", "done", "blocked"]);
+
+export const FeatureSchema = z.object({
+  id: z.string().min(1),
+  projectId: z.string().min(1),
+  title: z.string().min(1),
+  description: z.string(),
+  ownerId: z.string().min(1).nullable(),
+  status: FeatureStatusSchema,
+  version: z.number().int().min(1),
+});
+
+export const TaskSchema = z.object({
+  id: z.string().min(1),
+  projectId: z.string().min(1),
+  featureId: z.string().min(1),
+  parentTaskId: z.string().min(1).nullable(),
+  title: z.string().min(1),
+  ownerId: z.string().min(1).nullable(),
+  status: TaskStatusSchema,
+  version: z.number().int().min(1),
+});
+
+export const CreateFeatureRequestSchema = z.object({
+  title: z.string().trim().min(1),
+  description: z.string().default(""),
+  ownerId: z.string().trim().min(1).nullable().optional(),
+  status: FeatureStatusSchema.default("planned"),
+});
+
+export const UpdateFeatureRequestSchema = z.object({
+  version: z.number().int().min(1),
+  title: z.string().trim().min(1).optional(),
+  description: z.string().optional(),
+  ownerId: z.string().trim().min(1).nullable().optional(),
+  status: FeatureStatusSchema.optional(),
+});
+
+export const CreateTaskRequestSchema = z.object({
+  featureId: z.string().trim().min(1),
+  parentTaskId: z.string().trim().min(1).nullable().optional(),
+  title: z.string().trim().min(1),
+  ownerId: z.string().trim().min(1).nullable().optional(),
+  status: TaskStatusSchema.default("todo"),
+});
+
+export const UpdateTaskRequestSchema = z.object({
+  version: z.number().int().min(1),
+  title: z.string().trim().min(1).optional(),
+  ownerId: z.string().trim().min(1).nullable().optional(),
+  status: TaskStatusSchema.optional(),
+});
+
+export const ApiEnvironmentSchema = z.enum(["development", "staging", "production"]);
+export const HttpMethodSchema = z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]);
+
+export const ApiEndpointPlanSchema = z.object({
+  id: z.string().min(1),
+  projectId: z.string().min(1),
+  featureId: z.string().min(1).nullable(),
+  method: HttpMethodSchema,
+  path: z.string().startsWith("/"),
+  environment: ApiEnvironmentSchema,
+  ownerId: z.string().min(1).nullable(),
+  readiness: ReadinessStateSchema,
+  version: z.number().int().min(1),
+});
+
+export const CreateApiPlanRequestSchema = z.object({
+  featureId: z.string().trim().min(1).nullable().optional(),
+  method: HttpMethodSchema,
+  path: z.string().trim().startsWith("/"),
+  environment: ApiEnvironmentSchema,
+  ownerId: z.string().trim().min(1).nullable().optional(),
+  readiness: ReadinessStateSchema.default("unknown"),
+});
+
+export const UpdateApiPlanRequestSchema = z.object({
+  version: z.number().int().min(1),
+  featureId: z.string().trim().min(1).nullable().optional(),
+  method: HttpMethodSchema.optional(),
+  path: z.string().trim().startsWith("/").optional(),
+  environment: ApiEnvironmentSchema.optional(),
+  ownerId: z.string().trim().min(1).nullable().optional(),
+  readiness: ReadinessStateSchema.optional(),
+});
+
+export const AuditEntityTypeSchema = z.enum(["feature", "task", "api_plan"]);
+export const AuditActionSchema = z.enum(["created", "updated", "deleted"]);
+export const OutboxStatusSchema = z.enum(["pending", "processing", "delivered", "failed"]);
+
+export const AuditEventSchema = z.object({
+  id: z.string().min(1),
+  eventId: z.string().min(1),
+  projectId: z.string().min(1),
+  actorUserId: z.string().min(1),
+  entityType: AuditEntityTypeSchema,
+  entityId: z.string().min(1),
+  action: AuditActionSchema,
+  payload: z.record(z.string(), z.unknown()),
+  createdAt: z.string().min(1),
+});
+
+export const OutboxEventSchema = z.object({
+  id: z.string().min(1),
+  eventId: z.string().min(1),
+  projectId: z.string().min(1),
+  topic: z.string().min(1),
+  payload: z.record(z.string(), z.unknown()),
+  status: OutboxStatusSchema,
+  attempts: z.number().int().min(0),
+});
+
+export const SeededProjectSchema = z.object({
+  id: z.string().min(1),
+  slug: z.string().min(1),
+  name: z.string().min(1),
+  summary: z.string().min(1),
+  owner: z.string().min(1),
+  progressPercent: z.number().int().min(0).max(100),
+  completedTasks: z.number().int().min(0),
+  totalTasks: z.number().int().min(0),
+  readiness: ReadinessStateSchema,
+  pendingChecks: z.array(z.string().min(1)),
+  observedAt: z.string().datetime(),
+});
+
+export const SeededWorkspaceSchema = z.object({
+  workspaceId: z.string().min(1),
+  workspaceName: z.string().min(1),
+  mode: z.literal("seeded"),
+  generatedAt: z.string().datetime(),
+  projects: z.array(SeededProjectSchema).min(1),
+});
+
+export const HealthResponseSchema = z.object({
+  status: z.literal("ok"),
+  service: z.literal("kyron-api"),
+  mode: z.literal("seeded"),
+  env: z.enum(["development", "test", "production"]),
+  timestamp: z.string().datetime(),
+});
+
+export type ReadinessState = z.infer<typeof ReadinessStateSchema>;
+export type ProviderId = z.infer<typeof ProviderIdSchema>;
+export type IntegrationCapability = z.infer<typeof IntegrationCapabilitySchema>;
+export type IntegrationStatus = z.infer<typeof IntegrationStatusSchema>;
+export type ProjectRole = z.infer<typeof ProjectRoleSchema>;
+export type AdapterStatus = z.infer<typeof AdapterStatusSchema>;
+export type ProviderCatalogEntry = z.infer<typeof ProviderCatalogEntrySchema>;
+export type LinkIdentityRequest = z.infer<typeof LinkIdentityRequestSchema>;
+export type UpsertIntegrationRequest = z.infer<typeof UpsertIntegrationRequestSchema>;
+export type ProjectIntegration = z.infer<typeof ProjectIntegrationSchema>;
+export type AccessibleProject = z.infer<typeof AccessibleProjectSchema>;
+export type FeatureStatus = z.infer<typeof FeatureStatusSchema>;
+export type TaskStatus = z.infer<typeof TaskStatusSchema>;
+export type Feature = z.infer<typeof FeatureSchema>;
+export type Task = z.infer<typeof TaskSchema>;
+export type CreateFeatureRequest = z.infer<typeof CreateFeatureRequestSchema>;
+export type UpdateFeatureRequest = z.infer<typeof UpdateFeatureRequestSchema>;
+export type CreateTaskRequest = z.infer<typeof CreateTaskRequestSchema>;
+export type UpdateTaskRequest = z.infer<typeof UpdateTaskRequestSchema>;
+export type ApiEnvironment = z.infer<typeof ApiEnvironmentSchema>;
+export type HttpMethod = z.infer<typeof HttpMethodSchema>;
+export type ApiEndpointPlan = z.infer<typeof ApiEndpointPlanSchema>;
+export type CreateApiPlanRequest = z.infer<typeof CreateApiPlanRequestSchema>;
+export type UpdateApiPlanRequest = z.infer<typeof UpdateApiPlanRequestSchema>;
+export type AuditEntityType = z.infer<typeof AuditEntityTypeSchema>;
+export type AuditAction = z.infer<typeof AuditActionSchema>;
+export type OutboxStatus = z.infer<typeof OutboxStatusSchema>;
+export type AuditEvent = z.infer<typeof AuditEventSchema>;
+export type OutboxEvent = z.infer<typeof OutboxEventSchema>;
+export type SeededProject = z.infer<typeof SeededProjectSchema>;
+export type SeededWorkspace = z.infer<typeof SeededWorkspaceSchema>;
+export type HealthResponse = z.infer<typeof HealthResponseSchema>;

@@ -122,7 +122,7 @@ flowchart TD
 - Dashboard อ่าน projection ที่คำนวณจาก DB; OpenCode ไม่เป็นเจ้าของ persistent shared memory
 - KYRON ใช้ OpenCode runtime ผ่าน SDK โดยให้ **OpenCode Go** เป็นผู้ให้บริการ LLM สำหรับผลิตภัณฑ์ เลือกโมเดลด้วย `opencode-go/<model-id>` ไม่ต้องดาวน์โหลดน้ำหนักหรือเปิดเซิร์ฟเวอร์โมเดลเอง แยกข้อมูลรับรองจาก CI, GitHub, Calendar และ DB
 - Workers ดูแล sync, recording finalization, STT, indexing, retries; object storage เก็บไฟล์ private เท่านั้น
-- Future extension: ใช้ interface ขนาดเล็ก เช่น `ChatPort`, `MeetingSourcePort`, `CalendarPort`; สร้าง implementation ของ Discord/Google เท่านั้น ไม่ทำ Teams adapter, Graph authentication หรือ generic platform framework ตอนนี้
+- Standalone App + Provider Registry ([ADR 0002](adr/0002-standalone-app-and-provider-registry.md)): แกนหลัก (`apps/web`, `apps/api`, DB, OpenCode Go) ทำงานเป็นแอปเดี่ยวได้โดยไม่ผูกติด Discord; ออกแบบ `user_identities(provider, external_id)` และ `integrations(provider, capabilities, status)` พร้อม port ขนาดเล็ก (`ChatPort`, `MeetingSourcePort`, `CalendarPort`) ให้ผู้ใช้กดเพิ่มแอปและเปิดใช้ฟังก์ชันตาม capability ได้; ในรอบ G1–G4 implement adapter จริงเฉพาะ GitHub / Discord / Google Calendar ก่อน แล้วจึงเสียบ Teams / Slack / Outlook เพิ่มภายหลัง
 
 ## 5. Technology stack
 
@@ -754,7 +754,7 @@ All requirements undergo final G8 verification.
 
 ## 19. Future expansion
 
-**Microsoft Teams is explicitly excluded from current implementation.** Preserve small integration ports only; no Teams account, SDK, Graph token, Teams-specific database or acceptance criteria now. After successful Discord PoC and evidence of user demand, create a separate feasibility plan for:
+**Microsoft Teams adapter is deferred until after Core MVP (see [ADR 0002](adr/0002-standalone-app-and-provider-registry.md)).** The standalone app and database schema (`user_identities`, capability-based `integrations`) are provider-agnostic from P1-02 onward so users can connect providers and enable functions per project without core rewrites; however, no Teams account, SDK, Graph token or live Teams acceptance criteria are implemented in G1–G4. After Core MVP with GitHub/Discord/Google Calendar, create a dedicated adapter plan for:
 
 - Microsoft Teams app/bot and Microsoft Graph integration
 - Microsoft Entra ID and Outlook Calendar

@@ -1,0 +1,38 @@
+import { AccessDeniedError, ValidationError } from "./access.ts";
+import type { SqlExecutor } from "./migrate.ts";
+
+export async function requireProjectWorkspace(tx: SqlExecutor, projectId: string): Promise<string> {
+  const result = await tx.query<{ workspace_id: string }>(
+    `SELECT workspace_id FROM projects WHERE id = $1`,
+    [projectId],
+  );
+  const project = result.rows[0];
+  if (!project) throw new AccessDeniedError("Project not found or not accessible");
+  return project.workspace_id;
+}
+
+export async function requireProjectEditor(tx: SqlExecutor, projectId: string): Promise<void> {
+  const result = await tx.query<{ is_editor: boolean }>(
+    `SELECT kyron_is_project_editor($1) AS is_editor`,
+    [projectId],
+  );
+  if (!result.rows[0]?.is_editor) {
+    throw new AccessDeniedError("Editor role required for this project");
+  }
+}
+
+export async function assertActiveProjectOwner(
+  tx: SqlExecutor,
+  projectId: string,
+  ownerId: string | null | undefined,
+): Promise<void> {
+  if (!ownerId) return;
+  const check = await tx.query<{ id: string }>(
+    `SELECT id FROM project_memberships
+     WHERE project_id = $1 AND user_id = $2 AND revoked_at IS NULL`,
+    [projectId, ownerId],
+  );
+  if (check.rows.length === 0) {
+    throw new ValidationError("Owner must be an active member of this project");
+  }
+}

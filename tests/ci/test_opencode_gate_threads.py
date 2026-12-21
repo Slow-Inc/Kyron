@@ -314,10 +314,17 @@ class GateSeverityTest(GateBase):
         self.assertIn("resolved with no fix and no reply", result.stdout)
 
     def test_untagged_thread_is_advisory(self):
-        self.write("threads1.json", page([thread(resolved=False, reply=False, body="something [major] later"),
+        self.write("threads1.json", page([thread(resolved=False, reply=False, body="a style remark"),
                                           thread(resolved=False, reply=False, body=None)], has_next=False))
         result = self.run_gate()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_major_tag_not_at_the_start_is_checked(self):
+        # post.py counts the tag anywhere, so the thread filter must too.
+        self.write("threads1.json", page([thread(reply=False, body="**[Major]** x")], has_next=False))
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("resolved with no fix and no reply", result.stdout)
 
     def test_custom_role_with_write_base_is_trusted(self):
         self.write("perm-cust.json", {"permission": "write", "role_name": "release-manager"})

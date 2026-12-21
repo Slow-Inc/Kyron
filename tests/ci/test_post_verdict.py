@@ -50,16 +50,41 @@ class VerdictLineTest(unittest.TestCase):
         raw = '[{"path": "a.py", "line": 3, "body": "[major] x"}, {"body": "[blocker] y"}]'
         self.assertEqual(post.verdict_line("", [], [raw]), "Verdict: 1 blocker, 1 major")
 
-    def test_review_counts_an_earlier_inline_block(self):
-        # End to end through review()'s block handling: the earlier block is not posted
-        # but its major still counts.
-        answer = ('```json opencode-inline\n[{"path": "a.py", "line": 1, "body": "[major] early"}]\n```\n'
-                  '- [minor] fine\n```json opencode-inline\n[]\n```\n')
-        blocks = list(post.INLINE_RE.finditer(answer))
-        self.assertEqual(len(blocks), 2)
-        raw = [b.group(1) for b in blocks[:-1]]
-        self.assertEqual(post.verdict_line("- [minor] fine", [], raw), "Verdict: 0 blocker, 1 major")
+    def _posted_verdict(self, answer):
+        """Run review() itself on `answer`; return the Verdict line of the body it posts."""
+        import subprocess
+        import tempfile
+        posted = []
 
+        def fake_gh_api(endpoint, payload):
+            posted.append(payload)
+            return subprocess.CompletedProcess([], 0, "", "")
+
+        with tempfile.TemporaryDirectory() as d:
+            ans, diff = Path(d, "answer.md"), Path(d, "diff.txt")
+            ans.write_text(answer, encoding="utf-8")
+            diff.write_text("", encoding="utf-8")
+            saved, post.gh_api = post.gh_api, fake_gh_api
+            try:
+                rc = post.review(str(ans), str(diff), "o/r", "1", "abc")
+            finally:
+                post.gh_api = saved
+        self.assertEqual(rc, 0)
+        return posted[-1]["body"].rstrip().splitlines()[-1]
+
+    def test_review_counts_an_earlier_inline_block(self):
+        # The earlier block is not posted, but review() must pass it on so its major counts.
+        answer = ('- [minor] fine\n```json opencode-inline\n[{"path": "a.py", "line": 1, "body": "x [major] early"}]\n```\n'
+                  '```json opencode-inline\n[]\n```\n')
+        self.assertEqual(self._posted_verdict(answer), "Verdict: 0 blocker, 1 major")
+
+    def test_review_counts_an_invalid_json_block(self):
+        answer = '- [minor] fine\n```json opencode-inline\n[{"body": "note [blocker] x",]\n```\n'
+        self.assertEqual(self._posted_verdict(answer), "Verdict: 1 blocker, 0 major")
+
+    def test_review_counts_a_non_array_block(self):
+        answer = '- [minor] fine\n```json opencode-inline\n{"body": "see [major] y"}\n```\n'
+        self.assertEqual(self._posted_verdict(answer), "Verdict: 0 blocker, 1 major")
 
 if __name__ == "__main__":
     unittest.main()

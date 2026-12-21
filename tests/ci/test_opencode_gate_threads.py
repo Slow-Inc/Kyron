@@ -236,7 +236,7 @@ class GateCollaboratorTrustTest(GateBase):
 
     def test_marker_from_private_member_with_write_access_counts(self):
         self.perm("cable", "admin")
-        self.write("files.json", [{"filename": ".claude/hooks/x"}])
+        self.write("files.json", [{"filename": "config/.env.example"}])
         self.write("threads1.json", page([thread()], has_next=False))
         self.write("comments.json", [{"user": {"login": "cable", "type": "User"},
                                       "author_association": "CONTRIBUTOR",
@@ -246,7 +246,7 @@ class GateCollaboratorTrustTest(GateBase):
 
     def test_marker_from_read_only_account_does_not_count(self):
         self.perm("reader", "read")
-        self.write("files.json", [{"filename": ".claude/hooks/x"}])
+        self.write("files.json", [{"filename": "config/.env.example"}])
         self.write("threads1.json", page([thread()], has_next=False))
         self.write("comments.json", [{"user": {"login": "reader", "type": "User"},
                                       "author_association": "CONTRIBUTOR",
@@ -283,7 +283,7 @@ class GatePrAuthorTest(GateBase):
         self.assertIn("1 major", result.stdout)
 
     def test_pr_author_marker_does_not_count(self):
-        self.write("files.json", [{"filename": ".claude/hooks/x"}])
+        self.write("files.json", [{"filename": "config/.env.example"}])
         self.write("threads1.json", page([thread()], has_next=False))
         self.write("comments.json", [{"user": {"login": "Outsider", "type": "User"},
                                       "author_association": "CONTRIBUTOR",
@@ -351,7 +351,7 @@ class GateSeverityTest(GateBase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_plain_comments_cost_no_permission_lookup(self):
-        self.write("files.json", [{"filename": ".claude/hooks/x"}])
+        self.write("files.json", [{"filename": "config/.env.example"}])
         self.write("threads1.json", page([thread()], has_next=False))
         self.write("comments.json", [{"user": {"login": f"spam{i}", "type": "User"},
                                       "author_association": "NONE", "body": "hello"} for i in range(5)])
@@ -360,6 +360,97 @@ class GateSeverityTest(GateBase):
         self.assertIn("/comments", self.calls())
         self.assertNotIn("collaborators/", self.calls())
 
+
+
+class GateOwnerTest(GateBase):
+    """#91: a PR that changes the gate itself needs a gate owner (t4.json "gateOwners")."""
+
+    def setUp(self):
+        super().setUp()
+        self.write("files.json", [{"filename": ".claude/hooks/t4-opencode-gate"}])
+        self.write("threads1.json", page([], has_next=False))
+
+    def comment(self, login, first_line, typ="User", assoc="COLLABORATOR"):
+        return {"user": {"login": login, "type": typ}, "author_association": assoc,
+                "body": first_line + "\nreviewed"}
+
+    def ind(self):
+        return self.comment("xenodeve", f"<!-- t4:independent-review head={HEAD} -->")
+
+    def test_non_owner_pr_touching_gate_files_blocks(self):
+        self.write("comments.json", [self.ind()])
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("gate owner", result.stdout)
+        self.assertIn(".claude/hooks/t4-opencode-gate", result.stdout)
+
+    def test_owner_approval_for_this_head_passes(self):
+        self.write("comments.json", [self.ind(), self.comment("XenoDeve", f"<!-- t4:gate-owner-approval head={HEAD} -->")])
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_owner_approval_for_an_old_head_does_not_count(self):
+        self.write("comments.json", [self.ind(), self.comment("xenodeve", f"<!-- t4:gate-owner-approval head={'2' * 40} -->")])
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("gate owner", result.stdout)
+
+    def test_approval_from_a_non_owner_admin_does_not_count(self):
+        self.write("comments.json", [self.ind(), self.comment("CableMoMo2027", f"<!-- t4:gate-owner-approval head={HEAD} -->", assoc="OWNER")])
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("gate owner", result.stdout)
+
+    def test_approval_from_a_bot_named_like_the_owner_does_not_count(self):
+        self.write("comments.json", [self.ind(), self.comment("xenodeve", f"<!-- t4:gate-owner-approval head={HEAD} -->", typ="Bot")])
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout)
+
+    def test_owner_authored_pr_needs_no_approval(self):
+        self.write("view.json", {"number": 7, "headRefOid": HEAD, "changedFiles": 1,
+                                 "author": {"login": "xenodeve"},
+                                 "url": "https://github.com/Slow-Inc/Kyron/pull/7"})
+        self.write("comments.json", [self.ind()])
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_rename_out_of_a_gate_path_counts(self):
+        self.write("files.json", [{"filename": "docs/moved.sh", "previous_filename": ".githooks/pre-push"}])
+        self.write("comments.json", [self.ind()])
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn(".githooks/pre-push", result.stdout)
+
+    def test_pr_outside_gate_paths_is_unaffected(self):
+        self.write("files.json", [{"filename": "docs/x.md"}])
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def _set_cfg(self, **changes):
+        cfg = json.loads((ROOT / ".claude" / "t4.json").read_text(encoding="utf-8"))
+        cfg.update(changes)
+        raw = json.dumps(cfg).encode()
+        (self.proj / ".claude" / "t4.json").write_bytes(raw)
+        self.write("contents.json", {"type": "file", "encoding": "base64", "content": base64.b64encode(raw).decode()})
+
+    def test_malformed_gate_owners_blocks(self):
+        for bad in ([], "xenodeve", [""], ["has space"]):
+            with self.subTest(bad=bad):
+                self._set_cfg(gateOwners=bad)
+                self.write("files.json", [{"filename": "docs/x.md"}])
+                result = self.run_gate()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("gateOwners", result.stdout)
+
+    def test_rule_off_when_both_keys_absent(self):
+        cfg = json.loads((ROOT / ".claude" / "t4.json").read_text(encoding="utf-8"))
+        cfg.pop("gateOwners"); cfg.pop("gateOwnerPaths")
+        raw = json.dumps(cfg).encode()
+        (self.proj / ".claude" / "t4.json").write_bytes(raw)
+        self.write("contents.json", {"type": "file", "encoding": "base64", "content": base64.b64encode(raw).decode()})
+        self.write("comments.json", [self.ind()])
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 if __name__ == "__main__":
     unittest.main()

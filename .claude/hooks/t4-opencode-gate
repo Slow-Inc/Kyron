@@ -66,6 +66,10 @@
 #      independent-review record, both at the head SHA (bot threads still apply);
 #   4. round cap: when it blocks and OpenCode has reviewed more than "opencodeMaxRounds"
 #      (default 5) distinct commits, the message says stop and ask the owner.
+#   5. gate owners (#91): if a changed file (or a rename's old path) matches
+#      "gateOwnerPaths", the PR author is in "gateOwners" or a gate owner (non-bot, login
+#      match) posted a comment whose FIRST LINE is  <!-- t4:gate-owner-approval head=<sha> -->.
+#      Off when both keys are absent; malformed keys block.
 # "Trusted" = not a bot, and author_association OWNER/MEMBER/COLLABORATOR or, failing that, admin/maintain/write
 # permission on the repo (a private org member looks like CONTRIBUTOR to CI's token). On a public repo anyone can comment.
 # Fail closed: any gh/API error, GraphQL `errors`, a runtime error, an unexpected exit
@@ -539,6 +543,21 @@ sub glob_re {
 }
 my @risk_re = map { glob_re($_) } @$risk;
 
+# Gate owners (#91): a PR that changes a "gateOwnerPaths" file needs a gate-owner author
+# or a gate owner's approval marker at the head. Off when both keys are absent.
+my ($owners, $owner_paths) = @{$cfg}{qw(gateOwners gateOwnerPaths)};
+my (%GATE_OWNER, @owner_re);
+if (defined $owners || defined $owner_paths) {
+    block('.claude/t4.json "gateOwners" must be a non-empty list of GitHub logins (with "gateOwnerPaths").')
+        unless ref $owners eq 'ARRAY' && @$owners
+            && !grep { !defined $_ || ref $_ || $_ !~ /\A[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\z/ } @$owners;
+    block('.claude/t4.json "gateOwnerPaths" must be a non-empty list of glob strings (with "gateOwners").')
+        unless ref $owner_paths eq 'ARRAY' && @$owner_paths
+            && !grep { !defined $_ || ref $_ || $_ !~ /\S/ } @$owner_paths;
+    %GATE_OWNER = map { (lc $_ => 1) } @$owners;
+    @owner_re = map { glob_re($_) } @$owner_paths;
+}
+
 # --- gh ($GH and has_timeout are set at the top: resolve_cfg calls gh early) ---------
 sub gh_label { join ' ', map { /^query=/ ? 'query=...' : $_ } @_ }
 # Run gh; return (stdout, exit code, stderr). Only a missing gh, a spent budget or a
@@ -618,12 +637,17 @@ $OWNER_NAME = "$owner/$name";
 my $files = gh_list("$R/pulls/$num/files?per_page=100");
 block("GitHub listed " . scalar(@$files) . " of $pr->{changedFiles} changed files, so the risk-path check would be incomplete.")
     if defined $pr->{changedFiles} && @$files < $pr->{changedFiles};
-my @risk_hits;
+my (@risk_hits, @owner_hits);
 for my $f (map { H($_) } @$files) {
     for my $path (grep { defined && !ref } $f->{filename}, $f->{previous_filename}) {
         if (grep { $path =~ $_ } @risk_re) { push @risk_hits, $path; last }
     }
+    for my $path (grep { defined && !ref } $f->{filename}, $f->{previous_filename}) {
+        if (grep { $path =~ $_ } @owner_re) { push @owner_hits, $path; last }
+    }
 }
+# The PR author is a gate owner: no approval marker needed.
+@owner_hits = () if $pr_author_ref ne '' && $GATE_OWNER{$pr_author_ref};
 
 # --- OpenCode reviews -----------------------------------------------------------------
 my @bot_reviews = grep { by_bot($_) } map { H($_) } @{ gh_list("$R/pulls/$num/reviews?per_page=100") };
@@ -700,13 +724,18 @@ if (@bot_reviews) {
 }
 
 # --- trusted marker comments (the marker must be the comment's FIRST line) -----------
-my ($ind_ok, $fb_ok) = (0, 0);
-if (@risk_hits || !@head_reviews) {
+my ($ind_ok, $fb_ok, $own_ok) = (0, 0, 0);
+if (@risk_hits || @owner_hits || !@head_reviews) {
     for my $c (map { H($_) } @{ gh_list("$R/issues/$num/comments?per_page=100") }) {
         my $u = H($c->{user});
         next if ($u->{type} // '') eq 'Bot' || ($u->{login} // '') =~ /\[bot\]$/i;
         my $body = $c->{body} // '';
         next if ref $body;
+        # A gate owner's approval is matched by login alone: no permission lookup.
+        if (@owner_hits && $GATE_OWNER{lc($u->{login} // '')}
+            && $body =~ /\A[^\S\n]*<!--\s*t4:gate-owner-approval\s+head=([0-9a-fA-F]{40})\s*-->/ && lc $1 eq $head) {
+            $own_ok = 1;
+        }
         # Only a comment that starts with a marker costs a permission lookup.
         next unless $body =~ /\A[^\S\n]*<!--\s*t4:(?:independent-review|opencode-fallback)\s/;
         next unless trusted($c->{author_association}, $u->{login});
@@ -743,6 +772,12 @@ if (!@head_reviews && $fb_ok && $ind_ok) {
     push @problems, "the fallback markers are present, but no OpenCode `review` check has completed at $head yet, so "
         . "OpenCode may still post a review. Wait for it (gh pr checks $num --watch); if it never starts, re-run the "
         . "workflow so that it completes." unless $done;
+}
+if (@owner_hits && !$own_ok) {
+    push @problems, "this PR changes gate files (" . join(', ', @owner_hits[0 .. ($#owner_hits < 4 ? $#owner_hits : 4)])
+        . (@owner_hits > 5 ? ', ...' : '') . "), which only a gate owner (.claude/t4.json \"gateOwners\": "
+        . join(', ', sort keys %GATE_OWNER) . ") may change. A gate owner must open the PR, or post "
+        . "<!-- t4:gate-owner-approval head=<sha> --> $HOW.";
 }
 if (@risk_hits && @head_reviews && !$ind_ok) {
     push @problems, "this PR touches risk paths (" . join(', ', @risk_hits[0 .. ($#risk_hits < 4 ? $#risk_hits : 4)])

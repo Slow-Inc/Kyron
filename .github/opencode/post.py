@@ -52,9 +52,13 @@ AUTH_FAILURE = 2  # review() exit code for HTTP 401/403 (config), vs 1 (transien
 # renamed rather than deleted, so a finding line that mentions it is kept and counted.
 VERDICT_RE = re.compile(r"\bVerdict(\W*:)", re.I)
 FIRST_LINE_RE = re.compile(r"\A\s*\**OpenCode review of[^\n]*\n?", re.I)
-# A finding line opens with its tag (after an optional list/quote marker or bold). A tag
+# A finding line opens with its tag, after optional list/quote/heading/table markers (-, *, +, >, 1., ###, | cell |), bold,
+# one short "label:" (e.g. "**Standards**: ") and a backtick. A tag
 # quoted later in a line, e.g. a [minor] finding about "[major] threads", is not a finding.
-SEVERITY_RE = re.compile(r"^\s*(?:[-*+>]\s*)*(?:\*\*|__)?\s*\[(blocker|major)\]", re.I)
+SEVERITY_RE = re.compile(
+    r"^\s*(?:(?:[-*+>]|\d+[.)]|#{1,6}|\|(?:[^|\n]{0,20}\|)*)\s*)*(?:\*\*|__)?\s*(?:[A-Za-z][\w /-]{0,30}(?:\*\*|__)?\s*:\s*)?`?\[(blocker|major)\]",
+    re.I,
+)
 # Raw text that is not a finding list (an earlier or unparsable inline JSON block, where a
 # body sits inside "body": "..."): any tag anywhere counts, so nothing is undercounted.
 RAW_SEVERITY_RE = re.compile(r"\[(blocker|major)\]", re.I)

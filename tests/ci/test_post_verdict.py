@@ -22,6 +22,14 @@ class VerdictLineTest(unittest.TestCase):
         summary = "- [major] a\n* [Blocker] b\n**[major]** c\n> [major] d\n  [major] e"
         self.assertEqual(post.verdict_line(summary), "Verdict: 1 blocker, 4 major")
 
+    def test_drifted_finding_formats_still_count(self):
+        # Formats a model may drift to; undercounting one would let a major merge.
+        for line in ("1. [major] x", "2) [major] x", "- **Standards**: [major] x",
+                     "- correctness: [major] x", "- `[major]` x", "Security: [blocker] x",
+                     "### [major] x", "| [major] | x |", "| 3 | [blocker] x |"):
+            with self.subTest(line=line):
+                self.assertNotEqual(post.verdict_line(line), "Verdict: 0 blocker, 0 major")
+
     def test_tag_quoted_inside_a_minor_finding_does_not_count(self):
         summary = "- [minor] an outsider can resolve a `[blocker]`/`[major]` thread on their own PR"
         self.assertEqual(post.verdict_line(summary), "Verdict: 0 blocker, 0 major")

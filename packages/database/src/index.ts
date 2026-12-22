@@ -24,6 +24,23 @@ export {
   recordAuditAndOutbox,
 } from "./audit-outbox.ts";
 export {
+  type BusyTimeBlock,
+  type FreeBusyLookupResult,
+  type FreeBusyProvider,
+  findMutualAvailability,
+  intersectMutualSlots,
+} from "./availability.ts";
+export {
+  assertActiveCalendarCredentials,
+  connectGoogleCalendar,
+  decryptCalendarTokens,
+  encryptCalendarTokens,
+  getCalendarConnectionStatus,
+  revokeCalendarConnection,
+  type StoredCalendarTokens,
+  validateMinimalGoogleCalendarScopes,
+} from "./calendar-connections.ts";
+export {
   confirmDecisionDraft,
   createDecisionDraft,
   type DecisionTimelineResult,
@@ -75,6 +92,7 @@ export {
   type SqlExecutor,
   withUserContext,
 } from "./migrate.ts";
+export { getMyWorkProjection } from "./my-work.ts";
 export {
   calculateFeatureProgress,
   getProjectProgressProjection,
@@ -88,7 +106,27 @@ export {
   getApiPlanReadiness,
   recordReadinessEvidence,
 } from "./readiness.ts";
+export {
+  type BookSchedulingOutcome,
+  bookApprovedSchedulingRequest,
+  type CalendarBookingProvider,
+  createSchedulingRequest,
+  listSchedulingRequests,
+  respondToSchedulingCard,
+  UncertainBookingError,
+} from "./scheduling.ts";
+export {
+  type CardDeliveryTransport,
+  deliverPendingSchedulingCards,
+  enqueueSchedulingDeliveries,
+  listUserSchedulingInbox,
+} from "./scheduling-inbox.ts";
 export * from "./schema.ts";
+export {
+  assignOrUpdateTeamMember,
+  listTeamAndIntegrationHealth,
+  revokeTeamMember,
+} from "./team-admin.ts";
 export {
   createFeature,
   createTask,

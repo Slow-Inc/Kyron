@@ -1,11 +1,15 @@
 import type { ApiConfig } from "@kyron/config";
 import {
+  AssignTeamMemberRequestSchema,
   BindGitHubRepoRequestSchema,
   ConfirmDecisionRequestSchema,
+  ConnectGoogleCalendarRequestSchema,
   CreateApiPlanRequestSchema,
   CreateDecisionDraftRequestSchema,
   CreateFeatureRequestSchema,
+  CreateSchedulingRequestSchema,
   CreateTaskRequestSchema,
+  FindMutualAvailabilityRequestSchema,
   GitHubActivityKindSchema,
   HealthResponseSchema,
   LinkIdentityRequestSchema,
@@ -13,6 +17,7 @@ import {
   ProgressScopeSchema,
   ProviderIdSchema,
   RecordReadinessEvidenceRequestSchema,
+  RespondSchedulingCardRequestSchema,
   SupersedeDecisionRequestSchema,
   UpdateApiPlanRequestSchema,
   UpdateFeatureRequestSchema,
@@ -22,22 +27,35 @@ import {
 } from "@kyron/contracts";
 import {
   AccessDeniedError,
+  assertActiveCalendarCredentials,
   assertApprovedGitHubRepoAccess,
+  assignOrUpdateTeamMember,
   bindGitHubRepository,
+  bookApprovedSchedulingRequest,
+  type CalendarBookingProvider,
+  type CardDeliveryTransport,
   ConflictError,
   confirmDecisionDraft,
+  connectGoogleCalendar,
   createApiPlan,
   createDecisionDraft,
   createFeature,
+  createSchedulingRequest,
   createTask,
   deleteApiPlan,
   deleteFeature,
   deleteTask,
+  deliverPendingSchedulingCards,
+  enqueueSchedulingDeliveries,
+  type FreeBusyProvider,
+  findMutualAvailability,
   findUserByEmail,
   type GitHubInstallationVerifier,
   type GitHubSyncSource,
   getApiPlanReadiness,
+  getCalendarConnectionStatus,
   getDocumentRevision,
+  getMyWorkProjection,
   getProjectApiPlan,
   getProjectProgressProjection,
   linkUserIdentity,
@@ -50,15 +68,22 @@ import {
   listProjectDecisions,
   listProjectFeatures,
   listProjectTasks,
+  listSchedulingRequests,
+  listTeamAndIntegrationHealth,
+  listUserSchedulingInbox,
   reconcileGitHubWebhook,
   recordReadinessEvidence,
+  respondToSchedulingCard,
+  revokeCalendarConnection,
   revokeDocumentRevision,
   revokeGitHubRepository,
   revokeProjectMembership,
+  revokeTeamMember,
   type SqlExecutor,
   searchDocumentPassages,
   supersedeDecision,
   syncGitHubRepository,
+  UncertainBookingError,
   unlinkUserIdentity,
   updateApiPlan,
   updateFeature,
@@ -80,6 +105,10 @@ export interface BuildAppOptions {
   verifyGitHubInstallation?: GitHubInstallationVerifier;
   githubSyncSource?: GitHubSyncSource;
   githubWebhookSecret?: string;
+  calendarEncryptionSecret?: string;
+  freeBusyProvider?: FreeBusyProvider;
+  calendarBookingProvider?: CalendarBookingProvider;
+  schedulingCardTransport?: CardDeliveryTransport;
   assistantTransport?: OpenCodeSessionTransport;
   assistantQuota?: UsageQuotaTracker;
 }
@@ -96,6 +125,10 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
   const app = Fastify({ logger: false });
   const db = options.db;
   const sessionSecret = options.sessionSecret ?? config.KYRON_SESSION_SECRET;
+  const calendarEncryptionSecret = options.calendarEncryptionSecret ?? sessionSecret;
+  const freeBusyProvider = options.freeBusyProvider;
+  const calendarBookingProvider = options.calendarBookingProvider;
+  const schedulingCardTransport = options.schedulingCardTransport;
   const verifyGitHubInstallation = options.verifyGitHubInstallation;
   const githubSyncSource = options.githubSyncSource;
   const githubWebhookSecret = options.githubWebhookSecret;
@@ -1163,6 +1196,335 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       } catch (error) {
         if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
         if (error instanceof ConflictError) return reply.code(409).send({ error: error.message });
+        if (error instanceof AccessDeniedError) {
+          return reply.code(403).send({ error: error.message });
+        }
+        throw error;
+      }
+    },
+  );
+
+  app.post("/api/v1/calendar/google/connect", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const parsed = ConnectGoogleCalendarRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid Google Calendar connection payload" });
+    }
+    try {
+      const connection = await connectGoogleCalendar(
+        db,
+        actor.userId,
+        parsed.data,
+        calendarEncryptionSecret,
+      );
+      return reply.code(201).send({ connection });
+    } catch (error) {
+      if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.get("/api/v1/calendar/google/status", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const connection = await getCalendarConnectionStatus(db, actor.userId, "google_calendar");
+    return { connection };
+  });
+
+  app.get("/api/v1/calendar/google/read-check", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    try {
+      const active = await assertActiveCalendarCredentials(
+        db,
+        actor.userId,
+        calendarEncryptionSecret,
+        "google_calendar",
+      );
+      return {
+        canReadFreeBusy: true,
+        accountEmail: active.connection.accountEmail,
+        scopes: active.connection.scopes,
+      };
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.post("/api/v1/calendar/google/revoke", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const revoked = await revokeCalendarConnection(db, actor.userId, "google_calendar");
+    if (!revoked) return reply.code(404).send({ error: "No active Google Calendar connection" });
+    return { revoked: true };
+  });
+
+  app.post("/api/v1/projects/:projectId/scheduling/availability", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    if (!freeBusyProvider) {
+      return reply.code(503).send({ error: "Free/busy provider not configured" });
+    }
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+    const parsed = FindMutualAvailabilityRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid mutual availability payload" });
+    }
+    try {
+      const result = await findMutualAvailability(db, actor.userId, projectId, parsed.data, {
+        encryptionSecret: calendarEncryptionSecret,
+        freeBusyProvider,
+      });
+      return result;
+    } catch (error) {
+      if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.post("/api/v1/projects/:projectId/scheduling/requests", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+    const parsed = CreateSchedulingRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid scheduling request payload" });
+    }
+    try {
+      const created = await createSchedulingRequest(db, actor.userId, projectId, parsed.data);
+      return reply.code(201).send({ request: created });
+    } catch (error) {
+      if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.get("/api/v1/projects/:projectId/scheduling/requests", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+    try {
+      const requests = await listSchedulingRequests(db, actor.userId, projectId);
+      return { requests };
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.post(
+    "/api/v1/projects/:projectId/scheduling/requests/:requestId/respond",
+    async (request, reply) => {
+      if (!db) return reply.code(503).send({ error: "Database not configured" });
+      const actor = await resolveRequestActor(request, db, sessionSecret);
+      if (!actor) return reply.code(401).send({ error: "Authentication required" });
+      const { projectId, requestId } = request.params as {
+        projectId?: string;
+        requestId?: string;
+      };
+      if (!projectId || !requestId) {
+        return reply.code(400).send({ error: "Missing route parameters" });
+      }
+      const parsed = RespondSchedulingCardRequestSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: "Invalid scheduling card response payload" });
+      }
+      try {
+        const result = await respondToSchedulingCard(
+          db,
+          actor.userId,
+          projectId,
+          requestId,
+          parsed.data,
+        );
+        return result;
+      } catch (error) {
+        if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+        if (error instanceof ConflictError) return reply.code(409).send({ error: error.message });
+        if (error instanceof AccessDeniedError) {
+          return reply.code(403).send({ error: error.message });
+        }
+        throw error;
+      }
+    },
+  );
+
+  app.post(
+    "/api/v1/projects/:projectId/scheduling/requests/:requestId/book",
+    async (request, reply) => {
+      if (!db) return reply.code(503).send({ error: "Database not configured" });
+      if (!freeBusyProvider || !calendarBookingProvider) {
+        return reply.code(503).send({ error: "Calendar booking providers not configured" });
+      }
+      const actor = await resolveRequestActor(request, db, sessionSecret);
+      if (!actor) return reply.code(401).send({ error: "Authentication required" });
+      const { projectId, requestId } = request.params as {
+        projectId?: string;
+        requestId?: string;
+      };
+      if (!projectId || !requestId) {
+        return reply.code(400).send({ error: "Missing route parameters" });
+      }
+      try {
+        const result = await bookApprovedSchedulingRequest(db, actor.userId, projectId, requestId, {
+          encryptionSecret: calendarEncryptionSecret,
+          freeBusyProvider,
+          bookingProvider: calendarBookingProvider,
+        });
+        if (result.outcome === "conflict") {
+          return reply.code(409).send(result);
+        }
+        if (result.outcome === "booked") {
+          return reply.code(201).send(result);
+        }
+        return reply.code(200).send(result);
+      } catch (error) {
+        if (error instanceof ConflictError) return reply.code(409).send({ error: error.message });
+        if (error instanceof AccessDeniedError) {
+          return reply.code(403).send({ error: error.message });
+        }
+        if (error instanceof UncertainBookingError) {
+          return reply.code(502).send({ error: error.message });
+        }
+        throw error;
+      }
+    },
+  );
+
+  app.get("/api/v1/inbox/scheduling", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const query = request.query as { projectId?: string };
+    const items = await listUserSchedulingInbox(db, actor.userId, {
+      projectId: query.projectId,
+    });
+    return { items };
+  });
+
+  app.post(
+    "/api/v1/projects/:projectId/scheduling/requests/:requestId/deliver",
+    async (request, reply) => {
+      if (!db) return reply.code(503).send({ error: "Database not configured" });
+      if (!schedulingCardTransport) {
+        return reply.code(503).send({ error: "Scheduling card transport not configured" });
+      }
+      const actor = await resolveRequestActor(request, db, sessionSecret);
+      if (!actor) return reply.code(401).send({ error: "Authentication required" });
+      const { projectId, requestId } = request.params as {
+        projectId?: string;
+        requestId?: string;
+      };
+      if (!projectId || !requestId) {
+        return reply.code(400).send({ error: "Missing route parameters" });
+      }
+      const body = request.body as {
+        channels?: Array<"web_inbox" | "discord_card" | "email">;
+      } | null;
+      try {
+        await enqueueSchedulingDeliveries(db, actor.userId, projectId, requestId, body?.channels);
+        const result = await deliverPendingSchedulingCards(
+          db,
+          actor.userId,
+          projectId,
+          schedulingCardTransport,
+          { requestId },
+        );
+        return result;
+      } catch (error) {
+        if (error instanceof AccessDeniedError) {
+          return reply.code(403).send({ error: error.message });
+        }
+        throw error;
+      }
+    },
+  );
+
+  app.get("/api/v1/my-work", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const query = request.query as { projectId?: string };
+    try {
+      const myWork = await getMyWorkProjection(db, actor.userId, {
+        projectId: query.projectId,
+      });
+      return myWork;
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.get("/api/v1/projects/:projectId/team/admin", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+    try {
+      const overview = await listTeamAndIntegrationHealth(db, actor.userId, projectId);
+      return overview;
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.post("/api/v1/projects/:projectId/team/members", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+    const parsed = AssignTeamMemberRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid team member assignment payload" });
+    }
+    try {
+      const member = await assignOrUpdateTeamMember(db, actor.userId, projectId, parsed.data);
+      return reply.code(201).send({ member });
+    } catch (error) {
+      if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.post(
+    "/api/v1/projects/:projectId/team/members/:targetUserId/revoke",
+    async (request, reply) => {
+      if (!db) return reply.code(503).send({ error: "Database not configured" });
+      const actor = await resolveRequestActor(request, db, sessionSecret);
+      if (!actor) return reply.code(401).send({ error: "Authentication required" });
+      const { projectId, targetUserId } = request.params as {
+        projectId?: string;
+        targetUserId?: string;
+      };
+      if (!projectId || !targetUserId) {
+        return reply.code(400).send({ error: "Missing route parameters" });
+      }
+      try {
+        const revoked = await revokeTeamMember(db, actor.userId, projectId, targetUserId);
+        if (!revoked) return reply.code(404).send({ error: "Active membership not found" });
+        return { revoked: true };
+      } catch (error) {
+        if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
         if (error instanceof AccessDeniedError) {
           return reply.code(403).send({ error: error.message });
         }

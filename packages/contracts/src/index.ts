@@ -135,6 +135,7 @@ export const TaskSchema = z.object({
   title: z.string().min(1),
   ownerId: z.string().min(1).nullable(),
   status: TaskStatusSchema,
+  weight: z.number().int().min(1).max(100).default(1),
   version: z.number().int().min(1),
 });
 
@@ -159,6 +160,7 @@ export const CreateTaskRequestSchema = z.object({
   title: z.string().trim().min(1),
   ownerId: z.string().trim().min(1).nullable().optional(),
   status: TaskStatusSchema.default("todo"),
+  weight: z.number().int().min(1).max(100).default(1),
 });
 
 export const UpdateTaskRequestSchema = z.object({
@@ -166,6 +168,7 @@ export const UpdateTaskRequestSchema = z.object({
   title: z.string().trim().min(1).optional(),
   ownerId: z.string().trim().min(1).nullable().optional(),
   status: TaskStatusSchema.optional(),
+  weight: z.number().int().min(1).max(100).optional(),
 });
 
 export const ApiEnvironmentSchema = z.enum(["development", "staging", "production"]);
@@ -455,6 +458,226 @@ export const DocumentSearchResponseSchema = z.object({
   hits: z.array(DocumentPassageHitSchema),
 });
 
+export const ALLOWED_GOOGLE_CALENDAR_SCOPES = [
+  "https://www.googleapis.com/auth/calendar.freebusy",
+  "https://www.googleapis.com/auth/calendar.events",
+] as const;
+
+export const CalendarConnectionStatusSchema = z.enum(["connected", "revoked"]);
+
+export const CalendarConnectionSummarySchema = z.object({
+  id: z.string().min(1),
+  userId: z.string().min(1),
+  provider: z.enum(["google_calendar", "outlook_calendar"]),
+  accountEmail: z.string().email(),
+  scopes: z.array(z.string().min(1)),
+  status: CalendarConnectionStatusSchema,
+  connectedAt: z.string().min(1),
+  revokedAt: z.string().nullable(),
+});
+
+export const ConnectGoogleCalendarRequestSchema = z.object({
+  accountEmail: z.string().email(),
+  scopes: z.array(z.string().trim().min(1)).min(1),
+  accessToken: z.string().min(1),
+  refreshToken: z.string().min(1).optional(),
+  expiresAt: z.string().datetime().optional(),
+});
+
+export const FindMutualAvailabilityRequestSchema = z.object({
+  participantIds: z.array(z.string().trim().min(1)).min(1),
+  windowStart: z.string().datetime(),
+  windowEnd: z.string().datetime(),
+  durationMinutes: z.number().int().min(15).max(240),
+  stepMinutes: z.number().int().min(15).max(60).default(30),
+  participantTimeZones: z.record(z.string(), z.string().trim().min(1)).default({}),
+  workStartHour: z.number().int().min(0).max(23).default(9),
+  workEndHour: z.number().int().min(1).max(24).default(17),
+});
+
+export const ParticipantAvailabilityStatusSchema = z.object({
+  userId: z.string().min(1),
+  status: z.enum(["available_checked", "disconnected", "provider_error"]),
+  reason: z.string().optional(),
+});
+
+export const LocalSlotViewSchema = z.object({
+  timeZone: z.string().min(1),
+  startLocal: z.string().min(1),
+  endLocal: z.string().min(1),
+});
+
+export const MutualSlotSchema = z.object({
+  start: z.string().datetime(),
+  end: z.string().datetime(),
+  localViews: z.record(z.string(), LocalSlotViewSchema),
+});
+
+export const MutualAvailabilityResponseSchema = z.object({
+  projectId: z.string().min(1),
+  durationMinutes: z.number().int().min(15),
+  windowStart: z.string().datetime(),
+  windowEnd: z.string().datetime(),
+  complete: z.boolean(),
+  unavailableParticipants: z.array(z.string()),
+  participants: z.array(ParticipantAvailabilityStatusSchema),
+  slots: z.array(MutualSlotSchema),
+});
+
+export const SchedulingRequestStatusSchema = z.enum([
+  "pending",
+  "approved",
+  "discuss",
+  "declined",
+  "booked",
+  "expired",
+  "conflict",
+]);
+
+export const SchedulingResponseActionSchema = z.enum(["accept", "discuss", "decline"]);
+
+export const SchedulingResponseSchema = z.object({
+  id: z.string().min(1),
+  requestId: z.string().min(1),
+  projectId: z.string().min(1),
+  actorUserId: z.string().min(1),
+  requestVersion: z.number().int().min(1),
+  action: SchedulingResponseActionSchema,
+  reason: z.string().nullable(),
+  createdAt: z.string().min(1),
+});
+
+export const SchedulingRequestSchema = z.object({
+  id: z.string().min(1),
+  projectId: z.string().min(1),
+  organizerId: z.string().min(1),
+  title: z.string().min(1),
+  slotStart: z.string().datetime(),
+  slotEnd: z.string().datetime(),
+  participantIds: z.array(z.string().min(1)).min(1),
+  status: SchedulingRequestStatusSchema,
+  version: z.number().int().min(1),
+  expiresAt: z.string().datetime(),
+  bookingKey: z.string().min(1),
+  externalEventId: z.string().nullable(),
+  responses: z.array(SchedulingResponseSchema),
+  createdAt: z.string().min(1),
+  updatedAt: z.string().min(1),
+});
+
+export const CreateSchedulingRequestSchema = z.object({
+  title: z.string().trim().min(1),
+  slotStart: z.string().datetime(),
+  slotEnd: z.string().datetime(),
+  participantIds: z.array(z.string().trim().min(1)).min(1),
+  expiresAt: z.string().datetime(),
+});
+
+export const RespondSchedulingCardRequestSchema = z.object({
+  action: SchedulingResponseActionSchema,
+  expectedVersion: z.number().int().min(1),
+  reason: z.string().trim().optional(),
+  idempotencyKey: z.string().trim().min(1).optional(),
+  now: z.string().datetime().optional(),
+});
+
+export const SchedulingDeliveryChannelSchema = z.enum(["web_inbox", "discord_card", "email"]);
+
+export const SchedulingDeliveryStatusSchema = z.enum(["pending", "delivered", "failed"]);
+
+export const SchedulingDeliveryRecordSchema = z.object({
+  id: z.string().min(1),
+  requestId: z.string().min(1),
+  projectId: z.string().min(1),
+  recipientUserId: z.string().min(1),
+  channel: SchedulingDeliveryChannelSchema,
+  requestVersion: z.number().int().min(1),
+  deliveryKey: z.string().min(1),
+  externalMessageId: z.string().nullable(),
+  status: SchedulingDeliveryStatusSchema,
+  attempts: z.number().int().min(0),
+  lastError: z.string().nullable(),
+  deliveredAt: z.string().nullable(),
+});
+
+export const SchedulingInboxItemSchema = z.object({
+  requestId: z.string().min(1),
+  projectId: z.string().min(1),
+  title: z.string().min(1),
+  organizerId: z.string().min(1),
+  slotStart: z.string().datetime(),
+  slotEnd: z.string().datetime(),
+  status: SchedulingRequestStatusSchema,
+  version: z.number().int().min(1),
+  expiresAt: z.string().datetime(),
+  externalEventId: z.string().nullable(),
+  role: z.enum(["organizer", "participant"]),
+  myResponse: SchedulingResponseSchema.nullable(),
+  needsAction: z.boolean(),
+  deliveries: z.array(SchedulingDeliveryRecordSchema),
+});
+
+export const MyWorkTaskItemSchema = z.object({
+  taskId: z.string().min(1),
+  projectId: z.string().min(1),
+  featureId: z.string().min(1),
+  parentTaskId: z.string().min(1).nullable(),
+  title: z.string().min(1),
+  status: TaskStatusSchema,
+  weight: z.number().int().min(1).max(100),
+  countedInTotal: z.boolean(),
+  excludedReason: z.enum(["subtasks_counted"]).nullable(),
+});
+
+export const MyWorkProjectionSchema = z.object({
+  userId: z.string().min(1),
+  projectId: z.string().min(1).nullable(),
+  assignedTaskCount: z.number().int().min(0),
+  countedTaskCount: z.number().int().min(0),
+  excludedParentCount: z.number().int().min(0),
+  totalWeight: z.number().int().min(0),
+  completedWeight: z.number().int().min(0),
+  progressPercent: z.number().int().min(0).max(100).nullable(),
+  tasks: z.array(MyWorkTaskItemSchema),
+  ownedFeatures: z.array(FeatureSchema),
+  ownedApiPlans: z.array(ApiEndpointPlanSchema),
+});
+
+export const TeamMemberSummarySchema = z.object({
+  userId: z.string().min(1),
+  email: z.string().email(),
+  displayName: z.string().min(1),
+  role: ProjectRoleSchema,
+  status: z.enum(["active", "revoked"]),
+  revokedAt: z.string().nullable(),
+});
+
+export const AssignTeamMemberRequestSchema = z.object({
+  userId: z.string().trim().min(1),
+  role: ProjectRoleSchema,
+});
+
+export const IntegrationHealthStatusSchema = z.enum([
+  "healthy",
+  "degraded",
+  "disconnected",
+  "revoked",
+]);
+
+export const IntegrationHealthItemSchema = z.object({
+  provider: ProviderIdSchema,
+  status: IntegrationHealthStatusSchema,
+  detail: z.string().min(1),
+  lastObservedAt: z.string().nullable(),
+  capabilities: z.array(IntegrationCapabilitySchema),
+});
+
+export const TeamAdminOverviewSchema = z.object({
+  projectId: z.string().min(1),
+  members: z.array(TeamMemberSummarySchema),
+  integrationHealth: z.array(IntegrationHealthItemSchema),
+});
+
 export const SeededProjectSchema = z.object({
   id: z.string().min(1),
   slug: z.string().min(1),
@@ -540,6 +763,31 @@ export type ConfirmDecisionRequest = z.infer<typeof ConfirmDecisionRequestSchema
 export type SupersedeDecisionRequest = z.infer<typeof SupersedeDecisionRequestSchema>;
 export type DocumentPassageHit = z.infer<typeof DocumentPassageHitSchema>;
 export type DocumentSearchResponse = z.infer<typeof DocumentSearchResponseSchema>;
+export type CalendarConnectionStatus = z.infer<typeof CalendarConnectionStatusSchema>;
+export type CalendarConnectionSummary = z.infer<typeof CalendarConnectionSummarySchema>;
+export type ConnectGoogleCalendarRequest = z.infer<typeof ConnectGoogleCalendarRequestSchema>;
+export type FindMutualAvailabilityRequest = z.infer<typeof FindMutualAvailabilityRequestSchema>;
+export type ParticipantAvailabilityStatus = z.infer<typeof ParticipantAvailabilityStatusSchema>;
+export type LocalSlotView = z.infer<typeof LocalSlotViewSchema>;
+export type MutualSlot = z.infer<typeof MutualSlotSchema>;
+export type MutualAvailabilityResponse = z.infer<typeof MutualAvailabilityResponseSchema>;
+export type SchedulingRequestStatus = z.infer<typeof SchedulingRequestStatusSchema>;
+export type SchedulingResponseAction = z.infer<typeof SchedulingResponseActionSchema>;
+export type SchedulingResponseRecord = z.infer<typeof SchedulingResponseSchema>;
+export type SchedulingRequestRecord = z.infer<typeof SchedulingRequestSchema>;
+export type CreateSchedulingRequest = z.infer<typeof CreateSchedulingRequestSchema>;
+export type RespondSchedulingCardRequest = z.infer<typeof RespondSchedulingCardRequestSchema>;
+export type SchedulingDeliveryChannel = z.infer<typeof SchedulingDeliveryChannelSchema>;
+export type SchedulingDeliveryStatus = z.infer<typeof SchedulingDeliveryStatusSchema>;
+export type SchedulingDeliveryRecord = z.infer<typeof SchedulingDeliveryRecordSchema>;
+export type SchedulingInboxItem = z.infer<typeof SchedulingInboxItemSchema>;
+export type MyWorkTaskItem = z.infer<typeof MyWorkTaskItemSchema>;
+export type MyWorkProjection = z.infer<typeof MyWorkProjectionSchema>;
+export type TeamMemberSummary = z.infer<typeof TeamMemberSummarySchema>;
+export type AssignTeamMemberRequest = z.infer<typeof AssignTeamMemberRequestSchema>;
+export type IntegrationHealthStatus = z.infer<typeof IntegrationHealthStatusSchema>;
+export type IntegrationHealthItem = z.infer<typeof IntegrationHealthItemSchema>;
+export type TeamAdminOverview = z.infer<typeof TeamAdminOverviewSchema>;
 export type SeededProject = z.infer<typeof SeededProjectSchema>;
 export type SeededWorkspace = z.infer<typeof SeededWorkspaceSchema>;
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;

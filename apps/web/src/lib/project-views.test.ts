@@ -209,6 +209,33 @@ describe("P3-05 (#41): Dashboard views distinguish ready, empty, stale, denied a
             ],
           });
         }
+        if (url.includes("/my-work")) {
+          return okJson({
+            myWork: {
+              userId: "user-lead",
+              projectId: "proj-alpha",
+              totalWeight: 0,
+              completedWeight: 0,
+              weightedProgressPercent: null,
+              tasks: [],
+            },
+          });
+        }
+        if (url.includes("/scheduling/requests")) {
+          return okJson({ requests: [] });
+        }
+        if (url.includes("/inbox/scheduling")) {
+          return okJson({ items: [] });
+        }
+        if (url.includes("/team/admin")) {
+          return okJson({
+            overview: {
+              projectId: "proj-alpha",
+              members: [],
+              integrations: [],
+            },
+          });
+        }
         return new Response("{}", { status: 404 });
       }) as typeof fetch;
 

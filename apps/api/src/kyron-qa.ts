@@ -163,11 +163,18 @@ export async function askKyron(input: AskKyronInput): Promise<AskKyronResult> {
       evidenceLines.push(`DECISIONS: ${JSON.stringify(decisions.data)}`);
     }
 
-    const knowledge = await gateway.callTool(evidenceGrant.token, "kyron_knowledge_search", {
+    const knowledgeArgs: { projectId: string; query: string; asOf?: string; limit: number } = {
       projectId: targetProject.id,
       query: input.question,
       limit: 5,
-    });
+    };
+    if (input.asOf) knowledgeArgs.asOf = input.asOf;
+
+    const knowledge = await gateway.callTool(
+      evidenceGrant.token,
+      "kyron_knowledge_search",
+      knowledgeArgs,
+    );
     if (knowledge.ok && knowledge.citations.length > 0) {
       permittedCitations.push(...knowledge.citations);
       evidenceLines.push(`KNOWLEDGE_SEARCH: ${JSON.stringify(knowledge.data)}`);

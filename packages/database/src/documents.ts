@@ -5,7 +5,7 @@ import {
   DocumentRevisionSchema,
   type UploadDocumentRevisionRequest,
 } from "@kyron/contracts";
-import { AccessDeniedError, ValidationError } from "./access.ts";
+import { AccessDeniedError, ConflictError, ValidationError } from "./access.ts";
 import { type EmbeddingProvider, indexRevisionPassages } from "./document-search.ts";
 import { type SqlExecutor, withUserContext } from "./migrate.ts";
 import { requireProjectEditor } from "./project-helpers.ts";
@@ -100,6 +100,7 @@ export async function uploadDocumentRevision(
 
   try {
     return await withUserContext(db, userId, async (tx) => {
+      await requireProjectEditor(tx, projectId);
       const projRes = await tx.query<{ workspace_id: string }>(
         `SELECT workspace_id FROM projects WHERE id = $1`,
         [projectId],
@@ -111,7 +112,7 @@ export async function uploadDocumentRevision(
       let title = input.title;
       if (documentId) {
         const existingDoc = await tx.query<{ id: string; title: string }>(
-          `SELECT id, title FROM documents WHERE id = $1 AND project_id = $2`,
+          `SELECT id, title FROM documents WHERE id = $1 AND project_id = $2 FOR UPDATE`,
           [documentId, projectId],
         );
         if (!existingDoc.rows[0]) {
@@ -172,7 +173,17 @@ export async function uploadDocumentRevision(
       return mapRevision({ ...row, title });
     });
   } catch (error: unknown) {
-    if (error instanceof AccessDeniedError || error instanceof ValidationError) throw error;
+    if (
+      error instanceof AccessDeniedError ||
+      error instanceof ValidationError ||
+      error instanceof ConflictError
+    ) {
+      throw error;
+    }
+    const pgCode = (error as { code?: string } | null)?.code;
+    if (pgCode === "23505") {
+      throw new ConflictError("Concurrent document revision conflict; please retry");
+    }
     const message = error instanceof Error ? error.message : "";
     if (/row-level security/i.test(message)) {
       throw new AccessDeniedError("Insufficient permissions to upload document revisions");

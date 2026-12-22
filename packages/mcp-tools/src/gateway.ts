@@ -40,13 +40,14 @@ const ActivityInputSchema = z.strictObject({
 const DecisionsHistoryInputSchema = z.strictObject({
   projectId: z.string().trim().min(1),
   decisionKey: z.string().trim().min(1).optional(),
-  asOf: z.string().datetime().optional(),
+  asOf: z.string().datetime({ offset: true }).optional(),
 });
 
 const KnowledgeSearchInputSchema = z.strictObject({
   projectId: z.string().trim().min(1),
   query: z.string().trim().min(1),
   documentId: z.string().trim().min(1).optional(),
+  asOf: z.string().datetime({ offset: true }).optional(),
   limit: z.number().int().min(1).max(20).optional(),
 });
 
@@ -279,6 +280,7 @@ export class KyronMcpGateway {
         {
           query: parsed.data.query,
           documentId: parsed.data.documentId,
+          asOf: parsed.data.asOf,
           limit: parsed.data.limit ?? 5,
         },
       );

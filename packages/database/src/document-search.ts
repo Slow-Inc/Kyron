@@ -218,6 +218,12 @@ export interface SearchDocumentPassagesOptions {
   query: string;
   documentId?: string;
   limit?: number;
+  asOf?: string;
+  /**
+   * Vector/hybrid search is disabled by default in G4 per docs/VERSIONS.md:325-327
+   * until embedding benchmarks and data-policy confirmation complete in Phase 5.
+   */
+  enableVectorSearch?: boolean;
   embedder?: EmbeddingProvider;
 }
 
@@ -232,8 +238,9 @@ export async function searchDocumentPassages(
     throw new ValidationError("Search query must not be empty");
   }
   const limit = Math.max(1, Math.min(50, options.limit ?? 10));
+  const useVector = options.enableVectorSearch === true;
   const embedder = options.embedder ?? FIXTURE_LEXICAL_EMBEDDER;
-  const queryVector = await embedder.embed(query);
+  const queryVector = useVector ? await embedder.embed(query) : null;
 
   return withUserContext(db, userId, async (tx) => {
     const projRes = await tx.query<{ id: string }>(`SELECT id FROM projects WHERE id = $1`, [
@@ -248,6 +255,10 @@ export async function searchDocumentPassages(
     if (options.documentId) {
       params.push(options.documentId.trim());
       filter += ` AND p.document_id = $${params.length}`;
+    }
+    if (options.asOf) {
+      params.push(options.asOf);
+      filter += ` AND r.created_at <= $${params.length}::timestamptz`;
     }
 
     const result = await tx.query<PassageSearchRow>(
@@ -266,12 +277,18 @@ export async function searchDocumentPassages(
     for (const row of result.rows) {
       const lexicalScore = computeLexicalScore(query, row.content, row.title);
       const vectorScore =
-        row.embedding_version === embedder.version
+        useVector && queryVector && row.embedding_version === embedder.version
           ? computeCosineSimilarity(queryVector, row.embedding_vector)
           : 0;
-      if (lexicalScore === 0 && vectorScore < 0.25) continue;
+      if (useVector) {
+        if (lexicalScore === 0 && vectorScore < 0.25) continue;
+      } else if (lexicalScore === 0) {
+        continue;
+      }
 
-      const hybridScore = Number((0.6 * lexicalScore + 0.4 * vectorScore).toFixed(4));
+      const hybridScore = useVector
+        ? Number((0.6 * lexicalScore + 0.4 * vectorScore).toFixed(4))
+        : lexicalScore;
       scored.push(
         DocumentPassageHitSchema.parse({
           passageId: row.passage_id,
@@ -305,8 +322,8 @@ export async function searchDocumentPassages(
     return DocumentSearchResponseSchema.parse({
       projectId,
       query,
-      embeddingVersion: embedder.version,
-      searchMode: "hybrid",
+      embeddingVersion: useVector ? embedder.version : "lexical-only",
+      searchMode: useVector ? "hybrid" : "lexical",
       hits: scored.slice(0, limit),
     });
   });

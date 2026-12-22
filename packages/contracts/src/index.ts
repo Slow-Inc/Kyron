@@ -451,7 +451,7 @@ export const DocumentSearchResponseSchema = z.object({
   projectId: z.string().min(1),
   query: z.string().min(1),
   embeddingVersion: z.string().min(1),
-  searchMode: z.literal("hybrid"),
+  searchMode: z.enum(["lexical", "hybrid"]),
   hits: z.array(DocumentPassageHitSchema),
 });
 

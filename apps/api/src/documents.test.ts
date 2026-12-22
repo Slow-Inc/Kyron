@@ -105,12 +105,16 @@ describe("P4-01 (#42): Private versioned document uploads, source locators & uns
         },
       });
 
-      // 3. Reject unsafe files (executable, html, path traversal, bad MIME) with 400.
+      // 3. Reject unsafe files (executable, html, path traversal, backslash/NUL, bad MIME, empty, >512 KiB) with 400.
       for (const bad of [
         { filename: "payload.exe", mimeType: "text/plain", content: "mz" },
         { filename: "xss.html", mimeType: "text/markdown", content: "<script>alert(1)</script>" },
         { filename: "../secret.md", mimeType: "text/markdown", content: "traversal" },
+        { filename: "dir\\secret.md", mimeType: "text/markdown", content: "backslash" },
+        { filename: "null\0byte.md", mimeType: "text/markdown", content: "nul" },
         { filename: "note.md", mimeType: "application/x-msdownload", content: "bad mime" },
+        { filename: "empty.md", mimeType: "text/markdown", content: "" },
+        { filename: "huge.txt", mimeType: "text/plain", content: "a".repeat(512 * 1024 + 1) },
       ]) {
         const res = await app.inject({
           method: "POST",
@@ -119,6 +123,31 @@ describe("P4-01 (#42): Private versioned document uploads, source locators & uns
           payload: { title: "Bad", ...bad },
         });
         expect(res.statusCode).toBe(400);
+      }
+
+      // 3b. Accept allowed .txt, .json, and .pdf uploads.
+      for (const good of [
+        { title: "Notes", filename: "notes.txt", mimeType: "text/plain", content: "plain note" },
+        {
+          title: "Config",
+          filename: "config.json",
+          mimeType: "application/json",
+          content: '{"ok":true}',
+        },
+        {
+          title: "Spec PDF",
+          filename: "spec.pdf",
+          mimeType: "application/pdf",
+          content: "%PDF-1.4",
+        },
+      ]) {
+        const res = await app.inject({
+          method: "POST",
+          url: "/api/v1/projects/proj-alpha/documents/revisions",
+          headers: { authorization: `Bearer ${leadToken}` },
+          payload: good,
+        });
+        expect(res.statusCode).toBe(201);
       }
 
       // 4. Reject viewer uploads (403) and cross-project downloads (403).

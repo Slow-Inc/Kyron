@@ -903,7 +903,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       ) {
         return reply.code(400).send({ error: "Invalid asOf ISO-8601 datetime" });
       }
-      asOf = rawAsOf.trim();
+      asOf = new Date(rawAsOf.trim()).toISOString();
     }
     const decisionKey =
       typeof body?.decisionKey === "string" && body.decisionKey.trim()
@@ -950,15 +950,16 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     if (query.limit !== undefined && typeof query.limit !== "string") {
       return reply.code(400).send({ error: "Invalid limit parameter" });
     }
-    const parsedLimit = query.limit ? Number.parseInt(query.limit, 10) : undefined;
-    if (parsedLimit !== undefined && (!Number.isFinite(parsedLimit) || parsedLimit < 1)) {
+    const parsedLimit =
+      query.limit === undefined ? undefined : parsePositiveIntParam(query.limit, 50);
+    if (query.limit !== undefined && parsedLimit === null) {
       return reply.code(400).send({ error: "Invalid limit parameter" });
     }
     try {
       const results = await searchDocumentPassages(db, actor.userId, projectId, {
         query: q,
         documentId: query.documentId?.trim() || undefined,
-        limit: parsedLimit,
+        limit: parsedLimit ?? undefined,
       });
       return results;
     } catch (error) {
@@ -981,6 +982,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       return reply.code(201).send({ revision });
     } catch (error) {
       if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+      if (error instanceof ConflictError) return reply.code(409).send({ error: error.message });
       if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
       throw error;
     }
@@ -1111,7 +1113,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     }
     const parsed = ConfirmDecisionRequestSchema.safeParse(request.body);
     if (!parsed.success) {
-      return reply.code(400).send({ error: "Reviewer is required to confirm a decision" });
+      return reply.code(400).send({ error: "Invalid confirm decision payload" });
     }
     try {
       const decision = await confirmDecisionDraft(

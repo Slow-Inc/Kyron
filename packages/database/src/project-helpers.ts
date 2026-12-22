@@ -21,18 +21,31 @@ export async function requireProjectEditor(tx: SqlExecutor, projectId: string): 
   }
 }
 
+export async function assertActiveProjectMember(
+  tx: SqlExecutor,
+  projectId: string,
+  userId: string,
+  roleLabel: string,
+): Promise<void> {
+  const trimmed = userId.trim();
+  if (!trimmed) {
+    throw new ValidationError(`${roleLabel} is required`);
+  }
+  const check = await tx.query<{ id: string }>(
+    `SELECT id FROM project_memberships
+     WHERE project_id = $1 AND user_id = $2 AND revoked_at IS NULL`,
+    [projectId, trimmed],
+  );
+  if (check.rows.length === 0) {
+    throw new ValidationError(`${roleLabel} must be an active member of this project`);
+  }
+}
+
 export async function assertActiveProjectOwner(
   tx: SqlExecutor,
   projectId: string,
   ownerId: string | null | undefined,
 ): Promise<void> {
   if (!ownerId) return;
-  const check = await tx.query<{ id: string }>(
-    `SELECT id FROM project_memberships
-     WHERE project_id = $1 AND user_id = $2 AND revoked_at IS NULL`,
-    [projectId, ownerId],
-  );
-  if (check.rows.length === 0) {
-    throw new ValidationError("Owner must be an active member of this project");
-  }
+  await assertActiveProjectMember(tx, projectId, ownerId, "Owner");
 }

@@ -240,6 +240,50 @@ describe("P4-04 (#45): Knowledge MCP time-scoped decision rationale & draft/hidd
       // Answer observedAt reflects observation time, NOT the historical decision effectiveAt.
       expect(octAnswer.observedAt).not.toBe("2026-10-01T09:00:00.000Z");
       expect(octAnswer.citations[0]?.observedAt).toBe("2026-10-01T09:00:00.000Z");
+      // Time-scoped October query must never include future rev 2 citations.
+      expect(octAnswer.citations.some((c) => c.url.includes(doc2.sourceLocator))).toBe(false);
+
+      // Offset ISO-8601 asOf (e.g. +07:00) is accepted and normalized consistently across API & gateway.
+      const askOffset = await app.inject({
+        method: "POST",
+        url: "/api/v1/projects/proj-alpha/kyron/ask",
+        headers: { authorization: `Bearer ${token}` },
+        payload: {
+          question: "What sync transport decision applied in October?",
+          decisionKey: "sync-transport",
+          asOf: "2026-10-15T09:00:00+07:00",
+        },
+      });
+      expect(askOffset.statusCode).toBe(200);
+      const offsetAnswer = askOffset.json() as {
+        status: string;
+        citations: Array<{ id: string }>;
+      };
+      expect(offsetAnswer.status).toBe("answered");
+      expect(offsetAnswer.citations[0]?.id).toBe("decision:sync-transport:r1");
+
+      // Boundary checks: exact effectiveAt timestamp includes r1; before first effectiveAt returns 0.
+      const exactBoundary = await gateway.callTool(grant.token, "kyron_decisions_get_history", {
+        projectId: "proj-alpha",
+        decisionKey: "sync-transport",
+        asOf: "2026-10-01T09:00:00.000Z",
+      });
+      expect(exactBoundary.ok).toBe(true);
+      if (exactBoundary.ok) {
+        const timeline = exactBoundary.data as DecisionTimelineResult;
+        expect(timeline.applicable.map((d) => d.revisionNumber)).toEqual([1]);
+      }
+
+      const beforeFirst = await gateway.callTool(grant.token, "kyron_decisions_get_history", {
+        projectId: "proj-alpha",
+        decisionKey: "sync-transport",
+        asOf: "2026-09-01T00:00:00.000Z",
+      });
+      expect(beforeFirst.ok).toBe(true);
+      if (beforeFirst.ok) {
+        const timeline = beforeFirst.data as DecisionTimelineResult;
+        expect(timeline.applicable).toHaveLength(0);
+      }
 
       // Malformed asOf is rejected with 400 instead of silently dropping decision evidence.
       const askBadAsOf = await app.inject({

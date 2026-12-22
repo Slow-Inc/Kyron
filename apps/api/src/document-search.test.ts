@@ -1,7 +1,7 @@
 import { PGlite } from "@electric-sql/pglite";
 import { parseApiConfig } from "@kyron/config";
 import type { DocumentSearchResponse } from "@kyron/contracts";
-import { applyMigrations } from "@kyron/database";
+import { applyMigrations, searchDocumentPassages } from "@kyron/database";
 import { describe, expect, it } from "vitest";
 import { buildApp } from "./app.ts";
 
@@ -116,8 +116,9 @@ describe("P4-02 (#43): Cross-revision hybrid passage search with embedding versi
       });
       expect(searchRes.statusCode).toBe(200);
       const searchBody = searchRes.json() as DocumentSearchResponse;
-      expect(searchBody.searchMode).toBe("hybrid");
-      expect(searchBody.embeddingVersion).toBe("fixture-lexical-v1");
+      // G4 defaults to lexical-only per docs/VERSIONS.md:325-327 until Phase 5 embedding gate passes.
+      expect(searchBody.searchMode).toBe("lexical");
+      expect(searchBody.embeddingVersion).toBe("lexical-only");
       expect(searchBody.hits.length).toBeGreaterThanOrEqual(2);
 
       // Hits come from both rev 1 and rev 2, link to exact passages, and NEVER include proj-beta.
@@ -128,9 +129,28 @@ describe("P4-02 (#43): Cross-revision hybrid passage search with embedding versi
           /^kyron:\/\/projects\/proj-alpha\/documents\/.+\/revisions\/[12]#p=\d+$/,
         );
         expect(hit.embeddingVersion).toBe("fixture-lexical-v1");
+        expect(hit.vectorScore).toBe(0);
         expect(hit.hybridScore).toBeGreaterThan(0);
         expect(hit.snippet).not.toContain("SECRET_BEACON_TOKEN");
       }
+
+      // 3b. documentId filter restricts hits to that document, and non-numeric limit returns 400.
+      const filteredRes = await app.inject({
+        method: "GET",
+        url: `/api/v1/projects/proj-alpha/documents/search?q=signed%20webhook&documentId=${rev1.documentId}`,
+        headers: { authorization: `Bearer ${viewerToken}` },
+      });
+      expect(filteredRes.statusCode).toBe(200);
+      const filteredBody = filteredRes.json() as DocumentSearchResponse;
+      expect(filteredBody.hits.length).toBeGreaterThanOrEqual(2);
+      expect(filteredBody.hits.every((h) => h.documentId === rev1.documentId)).toBe(true);
+
+      const badLimitRes = await app.inject({
+        method: "GET",
+        url: "/api/v1/projects/proj-alpha/documents/search?q=signed%20webhook&limit=5abc",
+        headers: { authorization: `Bearer ${viewerToken}` },
+      });
+      expect(badLimitRes.statusCode).toBe(400);
 
       // 4. Thai query matches Thai passage in rev 2.
       const thaiSearchRes = await app.inject({
@@ -177,6 +197,20 @@ describe("P4-02 (#43): Cross-revision hybrid passage search with embedding versi
         headers: { authorization: `Bearer ${viewerToken}` },
       });
       expect(emptyQuery.statusCode).toBe(400);
+
+      // 8. Opt-in hybrid mode ignores mismatched embedding_version vectors (vectorScore = 0).
+      const optInHybrid = await searchDocumentPassages(db, "user-viewer", "proj-alpha", {
+        query: "signed webhook",
+        enableVectorSearch: true,
+        embedder: {
+          version: "other-model-v9",
+          embed: async () => new Array(64).fill(0.1),
+        },
+      });
+      expect(optInHybrid.searchMode).toBe("hybrid");
+      expect(optInHybrid.embeddingVersion).toBe("other-model-v9");
+      expect(optInHybrid.hits.length).toBeGreaterThanOrEqual(1);
+      expect(optInHybrid.hits.every((h) => h.vectorScore === 0)).toBe(true);
     } finally {
       await app.close();
       await db.close();

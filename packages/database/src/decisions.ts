@@ -8,7 +8,7 @@ import {
 } from "@kyron/contracts";
 import { AccessDeniedError, ConflictError, ValidationError } from "./access.ts";
 import { type SqlExecutor, withUserContext } from "./migrate.ts";
-import { requireProjectEditor } from "./project-helpers.ts";
+import { assertActiveProjectMember, requireProjectEditor } from "./project-helpers.ts";
 
 interface DecisionRow {
   id: string;
@@ -72,19 +72,7 @@ async function assertActiveProjectReviewer(
   projectId: string,
   reviewerId: string,
 ): Promise<void> {
-  const trimmed = reviewerId.trim();
-  if (!trimmed) {
-    throw new ValidationError("Reviewer is required to confirm a decision");
-  }
-  const memberRes = await tx.query<{ user_id: string }>(
-    `SELECT user_id
-     FROM project_memberships
-     WHERE project_id = $1 AND user_id = $2 AND revoked_at IS NULL`,
-    [projectId, trimmed],
-  );
-  if (memberRes.rows.length === 0) {
-    throw new ValidationError("Reviewer must be an active member of this project");
-  }
+  await assertActiveProjectMember(tx, projectId, reviewerId, "Reviewer");
 }
 
 export async function createDecisionDraft(
@@ -98,8 +86,9 @@ export async function createDecisionDraft(
 
   try {
     return await withUserContext(db, userId, async (tx) => {
+      await requireProjectEditor(tx, projectId);
       const projRes = await tx.query<{ workspace_id: string }>(
-        `SELECT workspace_id FROM projects WHERE id = $1`,
+        `SELECT workspace_id FROM projects WHERE id = $1 FOR UPDATE`,
         [projectId],
       );
       const project = projRes.rows[0];
@@ -177,11 +166,10 @@ export async function confirmDecisionDraft(
       );
       const existing = existingRes.rows[0];
       if (!existing) throw new AccessDeniedError("Decision not found or not accessible");
+      await requireProjectEditor(tx, projectId);
       if (existing.status !== "draft") {
         throw new ConflictError("Only draft decisions can be confirmed");
       }
-
-      await requireProjectEditor(tx, projectId);
 
       const existingConfirmedRes = await tx.query<{ id: string }>(
         `SELECT id FROM decisions
@@ -267,12 +255,14 @@ export async function supersedeDecision(
       );
       const existing = existingRes.rows[0];
       if (!existing) throw new AccessDeniedError("Decision not found or not accessible");
+      await requireProjectEditor(tx, projectId);
       if (existing.status !== "confirmed") {
         throw new ConflictError("Only confirmed decisions can be superseded");
       }
 
-      await requireProjectEditor(tx, projectId);
       await assertActiveProjectReviewer(tx, projectId, input.reviewerId);
+
+      await tx.query(`SELECT id FROM projects WHERE id = $1 FOR UPDATE`, [projectId]);
 
       const maxRevRes = await tx.query<{ max_rev: number | null }>(
         `SELECT max(revision_number) AS max_rev

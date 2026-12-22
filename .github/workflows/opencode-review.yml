@@ -9,8 +9,9 @@
 # so the review shows as the OpenCode app bot. The job's own GITHUB_TOKEN is
 # read-only except `pull-requests: write`, which is used only for the "OpenCode
 # unavailable" notice (an issue comment on the PR, posted as github-actions[bot]).
-# Every script that holds a token runs from the PR's BASE revision (_trusted),
-# never from the PR head, because the repo is public.
+# Every script that holds a token runs from the DEFAULT BRANCH (_trusted), never
+# from the PR head, because the repo is public. Not from base.sha: that is frozen in
+# the event, so a re-run would keep old tooling, and the base can be any branch.
 #
 # Model auth: Console service account "<repo> PR Review" (OIDC, pinned to this
 # repo's ID, pull_request runs only, permission Models: Request). No repo
@@ -56,16 +57,16 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-      - name: Checkout trusted tooling (PR base revision)
+      - name: Checkout trusted tooling (default branch)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ github.event.repository.default_branch }}
           path: _trusted-base
           sparse-checkout: .github
           persist-credentials: false
       - name: Select trusted tooling
         # Scripts that hold a token (the shared action, app-token.sh, post.py)
-        # run only from the base revision, never from the PR head. Fallback to
+        # run only from the default branch, never from the PR head. Fallback to
         # the head copy happens only while the base has no tooling yet (the PR
         # that introduces it).
         run: |
@@ -191,10 +192,10 @@ jobs:
       issues: read
       checks: read
     steps:
-      - name: Checkout trusted gate (PR base revision)
+      - name: Checkout trusted gate (default branch)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ github.event.repository.default_branch }}
           path: _trusted-base
           sparse-checkout: |
             .claude
@@ -218,7 +219,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          # The hook and .claude/t4.json always come from the base revision.
+          # The base this run (and its review) was started for; the script wants main.
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          # The hook and .claude/t4.json always come from the default branch.
           CLAUDE_PROJECT_DIR: ${{ github.workspace }}/_trusted-base
         run: |
           set -euo pipefail
@@ -227,4 +231,4 @@ jobs:
             echo "::warning::The base revision has no merge-gate-check.sh yet (bootstrap); using the PR head copy."
             script=_head/.github/opencode/merge-gate-check.sh
           fi
-          bash "$script" "$PR" "$HEAD_SHA" "$GITHUB_REPOSITORY"
+          bash "$script" "$PR" "$HEAD_SHA" "$GITHUB_REPOSITORY" "$BASE_REF" "$DEFAULT_BRANCH"

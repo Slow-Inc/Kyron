@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / ".github" / "opencode" / "merge-gate-check.sh"
 BASH = shutil.which("bash") or "bash"
 HEAD = "c" * 40
+ARGS = ("7", HEAD, "Slow-Inc/Kyron", "main", "main")
 DENY = (
     '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny",'
     '"permissionDecisionReason":"OpenCode merge gate (t4-opencode-gate): PR #7 cannot merge yet:\\n'
@@ -36,10 +37,19 @@ class MergeGateCheckTest(unittest.TestCase):
         hook.write_text(f'#!/bin/bash\ncat > "{self.tmp.as_posix()}/stdin"\n{body}\n', encoding="utf-8", newline="\n")
         return hook
 
-    def run_check(self, hook: Path, *args: str):
-        env = dict(os.environ, T4OC_HOOK=hook.as_posix())
+    def fake_gh(self, body: str) -> str:
+        """A PATH whose `gh` runs `body`."""
+        fake = self.tmp / "bin"
+        fake.mkdir(exist_ok=True)
+        gh = fake / "gh"
+        gh.write_text(f"#!/bin/bash\n{body}\n", encoding="utf-8", newline="\n")
+        gh.chmod(0o755)
+        return f"{fake.as_posix()}{os.pathsep}{os.environ['PATH']}"
+
+    def run_check(self, hook: Path, *args: str, gh: str = "echo main"):
+        env = dict(os.environ, T4OC_HOOK=hook.as_posix(), PATH=self.fake_gh(gh))
         return subprocess.run(
-            [BASH, SCRIPT.as_posix(), *(args or ("7", HEAD, "Slow-Inc/Kyron"))],
+            [BASH, SCRIPT.as_posix(), *(args or ARGS)],
             capture_output=True,
             text=True,
             env=env,
@@ -106,15 +116,14 @@ class MergeGateCheckTest(unittest.TestCase):
         # The real hook with a gh that always fails: it must get past its command parser
         # and fail closed at the first API call. A parser change that refused the
         # synthetic command would deny with a different reason, and this test would see it.
-        fake = self.tmp / "bin"
-        fake.mkdir()
-        gh = fake / "gh"
-        gh.write_text('#!/bin/bash\necho "fake gh: offline" >&2\nexit 1\n', encoding="utf-8", newline="\n")
-        gh.chmod(0o755)
-        env = dict(os.environ, CLAUDE_PROJECT_DIR=ROOT.as_posix(), PATH=f"{fake.as_posix()}{os.pathsep}{os.environ['PATH']}")
+        # Only the script's own base lookup succeeds.
+        path = self.fake_gh(
+            'case "$*" in *baseRefName*) echo main ;; *) echo "fake gh: offline" >&2; exit 1 ;; esac'
+        )
+        env = dict(os.environ, CLAUDE_PROJECT_DIR=ROOT.as_posix(), PATH=path)
         env.pop("T4OC_HOOK", None)
         result = subprocess.run(
-            [BASH, SCRIPT.as_posix(), "7", HEAD, "Slow-Inc/Kyron"],
+            [BASH, SCRIPT.as_posix(), *ARGS],
             capture_output=True, text=True, env=env, check=False,
         )
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
@@ -137,11 +146,49 @@ class MergeGateCheckTest(unittest.TestCase):
             ("7", HEAD, "Slow-Inc/"),
             ("7", HEAD, ""),
         )
+        cases = tuple((*c, "main", "main") for c in cases) + (
+            ("7", HEAD, "Slow-Inc/Kyron"),
+            ("7", HEAD, "Slow-Inc/Kyron", "main"),
+            ("7", HEAD, "Slow-Inc/Kyron", "", ""),
+        )
         for args in cases:
             with self.subTest(args=args):
                 result = self.run_check(self.stub("exit 0"), *args)
                 self.assertEqual(result.returncode, 1)
                 self.assertFalse((self.tmp / "stdin").exists())
+
+    def test_run_started_for_another_base_is_red_even_after_a_retarget(self):
+        # The live base is already main; the review of this run compared with "feature".
+        result = self.run_check(self.stub("exit 0"), *ARGS[:3], "feature", "main")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("close and reopen", result.stdout)
+        self.assertFalse((self.tmp / "stdin").exists())
+
+    def test_live_base_that_is_not_main_is_red(self):
+        result = self.run_check(self.stub("exit 0"), gh="echo feature")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertFalse((self.tmp / "stdin").exists())
+
+    def test_base_changed_while_the_hook_ran_is_red(self):
+        seen = (self.tmp / "seen").as_posix()
+        gh = f'if [ -e "{seen}" ]; then echo feature; else touch "{seen}"; echo main; fi'
+        result = self.run_check(self.stub("exit 0"), gh=gh)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertTrue((self.tmp / "stdin").exists())
+
+    def test_base_lookup_failure_is_red(self):
+        for gh in ("exit 1", "echo main; exit 1", "exit 0"):
+            with self.subTest(gh=gh):
+                result = self.run_check(self.stub("exit 0"), gh=gh)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("::error::", result.stdout)
+
+    def test_workflow_takes_trusted_tooling_from_the_default_branch(self):
+        # base.sha is frozen in the event, so a re-run would keep an old gate.
+        workflow = (ROOT / ".github/workflows/opencode-review.yml").read_text(encoding="utf-8")
+        self.assertNotIn("ref: ${{ github.event.pull_request.base.sha }}", workflow)
+        self.assertEqual(workflow.count("ref: ${{ github.event.repository.default_branch }}"), 2)
+        self.assertIn('"$GITHUB_REPOSITORY" "$BASE_REF" "$DEFAULT_BRANCH"', workflow)
 
 
 if __name__ == "__main__":

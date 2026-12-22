@@ -27,6 +27,7 @@ BOT_REVIEW_ID = 101
 # variable gets page 2; the first call gets page 1.
 FAKE_GH = r"""#!/bin/bash
 printf '%s\n' "$*" >> "$FIX/calls.log"
+case "$*" in *baseRefName*) echo main; exit 0 ;; esac  # merge-gate-check.sh's base lookup
 case "$1 $2" in
   "pr view") cat "$FIX/view.json"; exit 0 ;;
   "api graphql")
@@ -106,7 +107,7 @@ class GateBase(unittest.TestCase):
     def run_gate(self):
         env = dict(os.environ, FIX=self.fix.as_posix(), PATH=self.path,
                    CLAUDE_PROJECT_DIR=self.proj.as_posix(), T4OC_HOOK=HOOK.as_posix())
-        return subprocess.run([BASH, SCRIPT.as_posix(), "7", HEAD, "Slow-Inc/Kyron"],
+        return subprocess.run([BASH, SCRIPT.as_posix(), "7", HEAD, "Slow-Inc/Kyron", "main", "main"],
                               capture_output=True, text=True, env=env, check=False)
 
     def calls(self):

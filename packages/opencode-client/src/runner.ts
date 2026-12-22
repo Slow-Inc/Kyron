@@ -108,17 +108,29 @@ export async function runScopedAssistant(
   combinedSignal.addEventListener("abort", onAbort, { once: true });
 
   try {
-    const session = await raceWithAbort(
-      input.transport.createSession(
-        {
-          title: `kyron:${input.scope.projectId}:${input.scope.conversationId}`,
-          allowTools: input.allowTools ?? [],
-          grantToken: grant.token,
-        },
-        combinedSignal,
-      ),
+    const createPromise = input.transport.createSession(
+      {
+        title: `kyron:${input.scope.projectId}:${input.scope.conversationId}`,
+        allowTools: input.allowTools ?? [],
+        grantToken: grant.token,
+      },
       combinedSignal,
     );
+    // If abort/timeout fires while createSession is in flight and it later resolves, still clean up the remote session.
+    void createPromise
+      .then((lateSession) => {
+        if (combinedSignal.aborted && sessionID === null) {
+          void input.transport
+            .abortSession(lateSession.id, AbortSignal.timeout(3_000))
+            .catch(() => false);
+          void input.transport
+            .deleteSession(lateSession.id, AbortSignal.timeout(3_000))
+            .catch(() => {});
+        }
+      })
+      .catch(() => {});
+
+    const session = await raceWithAbort(createPromise, combinedSignal);
     sessionID = session.id;
 
     const response = await raceWithAbort(

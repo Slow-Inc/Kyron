@@ -65,17 +65,6 @@ export function formatCitedReply(
 }
 
 export async function askKyron(input: AskKyronInput): Promise<AskKyronResult> {
-  if (input.quota) {
-    const quotaCheck = input.quota.consume(`${input.projectId}:${input.actorUserId}`);
-    if (!quotaCheck.ok) {
-      return {
-        status: "rejected",
-        code: "quota_exceeded",
-        safeMessage: "เกินโควตาคำถามในช่วงเวลานี้ กรุณารอสักครู่แล้วลองใหม่",
-      };
-    }
-  }
-
   const actorProjects = await listAccessibleProjects(input.db, input.actorUserId);
   const targetProject = actorProjects.find((item) => item.id === input.projectId);
   if (!targetProject) {
@@ -103,6 +92,18 @@ export async function askKyron(input: AskKyronInput): Promise<AskKyronResult> {
             "งดตอบข้อมูลโครงการส่วนตัวในห้องที่มีผู้ที่ไม่มีสิทธิ์เข้าถึง กรุณาถามในห้องที่ได้รับอนุญาตหรือบนเว็บ KYRON",
         };
       }
+    }
+  }
+
+  // Consume quota only after authorization and audience privacy checks pass.
+  if (input.quota) {
+    const quotaCheck = input.quota.consume(`${input.projectId}:${input.actorUserId}`);
+    if (!quotaCheck.ok) {
+      return {
+        status: "rejected",
+        code: "quota_exceeded",
+        safeMessage: "เกินโควตาคำถามในช่วงเวลานี้ กรุณารอสักครู่แล้วลองใหม่",
+      };
     }
   }
 

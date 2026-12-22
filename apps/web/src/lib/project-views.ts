@@ -48,8 +48,7 @@ export function classifyViewStates(data: {
         ? "stale"
         : "ready";
 
-  const api: ViewStateKind =
-    data.apiPlans.length === 0 ? "empty" : data.githubIsStale ? "stale" : "ready";
+  const api: ViewStateKind = data.apiPlans.length === 0 ? "empty" : "ready";
 
   const github: ViewStateKind =
     data.githubTotal === 0 ? "empty" : data.githubIsStale ? "stale" : "ready";

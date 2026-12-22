@@ -205,11 +205,29 @@ describe("P3-03 (#40): Discord & Web KYRON Q&A with dated citations, audience ch
         citations: [{ id: "github:pr-101", url: "https://github.com/Slow-Inc/Kyron/pull/101" }],
       });
 
-      // 7. Enforced UsageQuotaTracker returns HTTP 429 quota_exceeded when limit is reached.
+      // 7. Enforced UsageQuotaTracker returns HTTP 429 quota_exceeded when limit is reached,
+      //    and withheld_private requests do not burn quota before authorization checks.
+      const sharedQuota = new UsageQuotaTracker({ maxRuns: 1, windowMs: 60_000 });
+      const withheldBeforeQuota = await handleDiscordMessage(
+        {
+          botUserId: "bot-kyron",
+          authorExternalId: "disc-lead-1",
+          channelId: "ch-public",
+          projectId: "proj-alpha",
+          content: "<@bot-kyron> สถานะ PR 101",
+          audienceExternalIds: ["disc-lead-1", "disc-other-3"],
+        },
+        { db, transport, quota: sharedQuota },
+      );
+      expect(withheldBeforeQuota.ignored).toBe(false);
+      if (!withheldBeforeQuota.ignored) {
+        expect(withheldBeforeQuota.result.status).toBe("withheld_private");
+      }
+
       const tightApp = buildApp(config, {
         db,
         assistantTransport: transport,
-        assistantQuota: new UsageQuotaTracker({ maxRuns: 1, windowMs: 60_000 }),
+        assistantQuota: sharedQuota,
       });
       try {
         const first = await tightApp.inject({

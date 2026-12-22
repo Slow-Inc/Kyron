@@ -2,8 +2,12 @@ import { PGlite } from "@electric-sql/pglite";
 import { ConfigError, parseApiConfig } from "@kyron/config";
 import {
   applyMigrations,
+  confirmDecisionDraft,
+  createDecisionDraft,
   type GitHubInstallationVerifier,
   type GitHubSyncSource,
+  supersedeDecision,
+  uploadDocumentRevision,
 } from "@kyron/database";
 import { type OpenCodeSessionTransport, UsageQuotaTracker } from "@kyron/opencode-client";
 import { buildApp } from "./app.ts";
@@ -67,6 +71,82 @@ async function createLocalSeededDb() {
       ('proj-alpha', 'ws-1', 'repo-1', 'pr', 1, 'fresh', '2026-12-19T04:00:00.000Z'),
       ('proj-beta', 'ws-1', 'repo-2', 'pr', 2, 'stale', '2026-12-19T01:00:00.000Z');
   `);
+
+  // Seed P4-01/02/03/04 documents, indexed passages, confirmed/superseded decision chain, and a draft decision.
+  const alphaDoc1 = await uploadDocumentRevision(db, "user-lead", "proj-alpha", {
+    title: "GitHub Sync Architecture",
+    filename: "sync-architecture-v1.md",
+    mimeType: "text/markdown",
+    content: [
+      "# GitHub Sync Architecture v1",
+      "Initial rollout uses scheduled 5-minute polling so we can ship safely before webhook signing is ready.",
+      "หมายเหตุฉบับ 1: ใช้ polling ทุก 5 นาทีชั่วคราวก่อนเปิดรับ signed webhook",
+    ].join("\n\n"),
+  });
+  const alphaDoc2 = await uploadDocumentRevision(db, "user-lead", "proj-alpha", {
+    documentId: alphaDoc1.documentId,
+    title: "GitHub Sync Architecture",
+    filename: "sync-architecture-v2.md",
+    mimeType: "text/markdown",
+    content: [
+      "# GitHub Sync Architecture v2",
+      "Switched to HMAC-SHA256 signed GitHub App webhooks with polling fallback to remove 5-minute staleness during release windows.",
+      "สรุปฉบับ 2: เปลี่ยนจาก polling เป็น signed webhook พร้อม fallback เพื่อลดความล่าช้าช่วงตรวจรับปล่อยงาน",
+    ].join("\n\n"),
+  });
+
+  const syncDraft = await createDecisionDraft(db, "user-lead", "proj-alpha", {
+    decisionKey: "sync-transport",
+    title: "GitHub sync transport",
+    decision: "Use scheduled 5-minute polling",
+    rationale: "Simpler initial setup before HMAC-SHA256 webhook verification was complete",
+    alternatives: ["Signed GitHub App webhooks", "Manual refresh"],
+    sourceLocators: [alphaDoc1.sourceLocator],
+  });
+  const syncRev1 = await confirmDecisionDraft(db, "user-lead", "proj-alpha", syncDraft.id, {
+    reviewerId: "user-dev",
+    effectiveAt: "2026-10-01T09:00:00.000Z",
+  });
+  await supersedeDecision(db, "user-lead", "proj-alpha", syncRev1.id, {
+    title: "GitHub sync transport",
+    decision: "Use signed GitHub App webhooks with polling fallback",
+    rationale: "5-minute polling lag delayed API readiness verification during release windows",
+    alternatives: ["1-minute polling", "Webhooks only without fallback"],
+    sourceLocators: [alphaDoc2.sourceLocator, "https://github.com/Slow-Inc/Kyron/pull/101"],
+    reviewerId: "user-lead",
+    effectiveAt: "2026-11-15T10:30:00.000Z",
+  });
+
+  // Unconfirmed draft for demonstrating abstention (UNKNOWN) and manual confirmation guard.
+  await createDecisionDraft(db, "user-lead", "proj-alpha", {
+    decisionKey: "draft-log-retention",
+    title: "Draft log retention window",
+    decision: "Retain debug audit payloads for 14 days",
+    rationale: "Draft proposal awaiting security review and source spec",
+    alternatives: ["7 days", "30 days"],
+    sourceLocators: [],
+  });
+
+  // Seed private doc + decision in proj-beta for cross-project ACL isolation demo.
+  const betaDoc = await uploadDocumentRevision(db, "user-lead", "proj-beta", {
+    title: "Beacon Billing Rounding Policy",
+    filename: "billing-rounding-v1.md",
+    mimeType: "text/markdown",
+    content: "Beacon Billing rounds VAT invoices using half-even banker's rounding.",
+  });
+  const betaDraft = await createDecisionDraft(db, "user-lead", "proj-beta", {
+    decisionKey: "billing-rounding",
+    title: "VAT invoice rounding",
+    decision: "Use half-even banker's rounding",
+    rationale: "Matches accounting ledger reconciliation requirements",
+    alternatives: ["Half-up rounding"],
+    sourceLocators: [betaDoc.sourceLocator],
+  });
+  await confirmDecisionDraft(db, "user-lead", "proj-beta", betaDraft.id, {
+    reviewerId: "user-lead",
+    effectiveAt: "2026-11-01T09:00:00.000Z",
+  });
+
   return db;
 }
 
@@ -77,12 +157,81 @@ function createLocalGroundedTransport(): OpenCodeSessionTransport {
       return { id: `local-sess-${++seq}` };
     },
     async prompt({ text }) {
-      const citationMatch = text.match(/\[(github:[^\]]+|feature:[^\]]+|evidence:[^\]]+)\]/);
-      if (!citationMatch?.[1]) {
+      const questionMatch = text.match(/Question:\s*(.+)$/);
+      const question = (questionMatch?.[1] ?? "").toLowerCase();
+      const citationLines = text
+        .split("\n")
+        .filter((line) => /^\[(decision|passage|github|feature|evidence):/.test(line));
+
+      const findCitation = (prefix: string) => {
+        const line = citationLines.find((item) => item.startsWith(`[${prefix}`));
+        const match = line?.match(/^\[([^\]]+)\]/);
+        return match?.[1] ?? null;
+      };
+
+      // Abstain cleanly when asking about draft-only / unconfirmed topics.
+      if (
+        question.includes("draft") ||
+        question.includes("retention") ||
+        question.includes("ร่าง")
+      ) {
+        return { text: "UNKNOWN" };
+      }
+
+      // Decision rationale questions (respecting asOf revision present in permitted citations).
+      if (
+        question.includes("sync-transport") ||
+        question.includes("webhook") ||
+        question.includes("polling") ||
+        question.includes("มติ") ||
+        question.includes("เหตุผล") ||
+        question.includes("decision")
+      ) {
+        const decR1 = findCitation("decision:sync-transport:r1");
+        const decR2 = findCitation("decision:sync-transport:r2");
+        if (decR1 && !decR2) {
+          return {
+            text: `ณ ช่วงเวลานั้นทีมใช้ scheduled 5-minute polling เนื่องจากยังไม่พร้อมเปิดระบบยืนยันลายเซ็น webhook [${decR1}]`,
+          };
+        }
+        if (decR2) {
+          const passage = findCitation("passage:");
+          const suffix = passage ? ` [${passage}]` : "";
+          return {
+            text: `ทีมเปลี่ยนจาก 5-minute polling เป็น signed GitHub App webhooks พร้อม polling fallback เพราะความล่าช้า 5 นาทีกระทบช่วงตรวจรับปล่อยงาน [${decR2}]${suffix}`,
+          };
+        }
+        const anyDecision = findCitation("decision:");
+        if (anyDecision) {
+          return {
+            text: `พบมติที่ยืนยันแล้วในโครงการนี้ [${anyDecision}]`,
+          };
+        }
+        return { text: "UNKNOWN" };
+      }
+
+      const prMatch = question.match(/pr[\s#-]*(\d+)/);
+      if (prMatch?.[1]) {
+        const exactPr = findCitation(`github:pr-${prMatch[1]}`);
+        if (exactPr) {
+          return {
+            text: `PR #${prMatch[1]} สถานะล่าสุดคือ merged แล้วตามหลักฐาน GitHub [${exactPr}]`,
+          };
+        }
+      }
+
+      const preferred =
+        findCitation("github:pr-") ??
+        findCitation("github:") ??
+        findCitation("decision:") ??
+        findCitation("passage:") ??
+        findCitation("feature:") ??
+        findCitation("evidence:");
+      if (!preferred) {
         return { text: "UNKNOWN" };
       }
       return {
-        text: `พบหลักฐานล่าสุดในโครงการนี้แล้ว (โหมดตัวอย่างในเครื่อง) [${citationMatch[1]}]`,
+        text: `พบหลักฐานล่าสุดในโครงการนี้แล้ว (โหมดตัวอย่างในเครื่อง) [${preferred}]`,
       };
     },
     async abortSession() {

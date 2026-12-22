@@ -347,6 +347,114 @@ export const ProjectProgressProjectionSchema = z.object({
   features: z.array(FeatureProgressProjectionSchema),
 });
 
+export const AllowedDocumentMimeSchema = z.enum([
+  "text/markdown",
+  "text/plain",
+  "application/json",
+  "application/pdf",
+]);
+
+export const DocumentRevisionStatusSchema = z.enum(["active", "revoked"]);
+
+export const DocumentRevisionSchema = z.object({
+  id: z.string().min(1),
+  documentId: z.string().min(1),
+  projectId: z.string().min(1),
+  title: z.string().min(1),
+  revisionNumber: z.number().int().min(1),
+  filename: z.string().min(1),
+  mimeType: AllowedDocumentMimeSchema,
+  sizeBytes: z.number().int().min(1),
+  sha256: z.string().length(64),
+  sourceLocator: z.string().min(1),
+  content: z.string(),
+  status: DocumentRevisionStatusSchema,
+  uploadedBy: z.string().min(1),
+  createdAt: z.string().min(1),
+});
+
+export const UploadDocumentRevisionRequestSchema = z.object({
+  documentId: z.string().trim().min(1).optional(),
+  title: z.string().trim().min(1),
+  filename: z.string().trim().min(1),
+  mimeType: z.string().trim().min(1),
+  content: z.string(),
+});
+
+export const DecisionStatusSchema = z.enum(["draft", "confirmed", "superseded"]);
+
+export const DecisionRecordSchema = z.object({
+  id: z.string().min(1),
+  projectId: z.string().min(1),
+  decisionKey: z.string().min(1),
+  revisionNumber: z.number().int().min(1),
+  title: z.string().min(1),
+  decision: z.string().min(1),
+  rationale: z.string().min(1),
+  alternatives: z.array(z.string()),
+  sourceLocators: z.array(z.string()),
+  status: DecisionStatusSchema,
+  reviewerId: z.string().min(1).nullable(),
+  effectiveAt: z.string().nullable(),
+  supersededById: z.string().min(1).nullable(),
+  supersededAt: z.string().nullable(),
+  createdBy: z.string().min(1),
+  createdAt: z.string().min(1),
+});
+
+export const CreateDecisionDraftRequestSchema = z.object({
+  decisionKey: z.string().trim().min(1),
+  title: z.string().trim().min(1),
+  decision: z.string().trim().min(1),
+  rationale: z.string().trim().min(1),
+  alternatives: z.array(z.string().trim().min(1)).default([]),
+  sourceLocators: z.array(z.string().trim().min(1)).default([]),
+});
+
+export const ConfirmDecisionRequestSchema = z.object({
+  reviewerId: z.string().trim().min(1),
+  effectiveAt: z.string().datetime().optional(),
+  sourceLocators: z.array(z.string().trim().min(1)).optional(),
+});
+
+export const SupersedeDecisionRequestSchema = z.object({
+  title: z.string().trim().min(1),
+  decision: z.string().trim().min(1),
+  rationale: z.string().trim().min(1),
+  alternatives: z.array(z.string().trim().min(1)).default([]),
+  sourceLocators: z.array(z.string().trim().min(1)).min(1),
+  reviewerId: z.string().trim().min(1),
+  effectiveAt: z.string().datetime().optional(),
+});
+
+export const DocumentPassageHitSchema = z.object({
+  passageId: z.string().min(1),
+  documentId: z.string().min(1),
+  revisionId: z.string().min(1),
+  projectId: z.string().min(1),
+  title: z.string().min(1),
+  revisionNumber: z.number().int().min(1),
+  passageIndex: z.number().int().min(0),
+  sourceLocator: z.string().min(1),
+  passageLocator: z.string().min(1),
+  snippet: z.string().min(1),
+  charStart: z.number().int().min(0),
+  charEnd: z.number().int().min(1),
+  embeddingVersion: z.string().min(1),
+  lexicalScore: z.number().min(0).max(1),
+  vectorScore: z.number().min(0).max(1),
+  hybridScore: z.number().min(0).max(1),
+  createdAt: z.string().min(1),
+});
+
+export const DocumentSearchResponseSchema = z.object({
+  projectId: z.string().min(1),
+  query: z.string().min(1),
+  embeddingVersion: z.string().min(1),
+  searchMode: z.literal("hybrid"),
+  hits: z.array(DocumentPassageHitSchema),
+});
+
 export const SeededProjectSchema = z.object({
   id: z.string().min(1),
   slug: z.string().min(1),
@@ -421,6 +529,17 @@ export type ProgressScope = z.infer<typeof ProgressScopeSchema>;
 export type ProgressUncertainty = z.infer<typeof ProgressUncertaintySchema>;
 export type FeatureProgressProjection = z.infer<typeof FeatureProgressProjectionSchema>;
 export type ProjectProgressProjection = z.infer<typeof ProjectProgressProjectionSchema>;
+export type AllowedDocumentMime = z.infer<typeof AllowedDocumentMimeSchema>;
+export type DocumentRevisionStatus = z.infer<typeof DocumentRevisionStatusSchema>;
+export type DocumentRevision = z.infer<typeof DocumentRevisionSchema>;
+export type UploadDocumentRevisionRequest = z.infer<typeof UploadDocumentRevisionRequestSchema>;
+export type DecisionStatus = z.infer<typeof DecisionStatusSchema>;
+export type DecisionRecord = z.infer<typeof DecisionRecordSchema>;
+export type CreateDecisionDraftRequest = z.infer<typeof CreateDecisionDraftRequestSchema>;
+export type ConfirmDecisionRequest = z.infer<typeof ConfirmDecisionRequestSchema>;
+export type SupersedeDecisionRequest = z.infer<typeof SupersedeDecisionRequestSchema>;
+export type DocumentPassageHit = z.infer<typeof DocumentPassageHitSchema>;
+export type DocumentSearchResponse = z.infer<typeof DocumentSearchResponseSchema>;
 export type SeededProject = z.infer<typeof SeededProjectSchema>;
 export type SeededWorkspace = z.infer<typeof SeededWorkspaceSchema>;
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;

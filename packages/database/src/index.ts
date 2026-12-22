@@ -24,6 +24,31 @@ export {
   recordAuditAndOutbox,
 } from "./audit-outbox.ts";
 export {
+  confirmDecisionDraft,
+  createDecisionDraft,
+  type DecisionTimelineResult,
+  getConfirmedDecisionsAsOf,
+  listProjectDecisions,
+  supersedeDecision,
+} from "./decisions.ts";
+export {
+  chunkDocumentContent,
+  createFixtureLexicalEmbedder,
+  type EmbeddingProvider,
+  FIXTURE_LEXICAL_EMBEDDER,
+  indexRevisionPassages,
+  type SearchDocumentPassagesOptions,
+  searchDocumentPassages,
+  type TextPassageChunk,
+} from "./document-search.ts";
+export {
+  getDocumentRevision,
+  listDocumentRevisions,
+  revokeDocumentRevision,
+  uploadDocumentRevision,
+  validateSafeDocumentUpload,
+} from "./documents.ts";
+export {
   assertApprovedGitHubRepoAccess,
   bindGitHubRepository,
   type GitHubInstallationVerifier,

@@ -2,6 +2,7 @@
 
 import type {
   AccessibleProject,
+  DocumentSearchResponse,
   IntegrationCapability,
   ProgressScope,
   ProviderCatalogEntry,
@@ -10,6 +11,7 @@ import type {
   SeededWorkspace,
 } from "@kyron/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { buildEvidenceTraceChains } from "../lib/evidence-graph";
 import {
   buildProjectTabHref,
   createInitialSwitcherState,
@@ -56,13 +58,36 @@ export interface WorkspaceShellProps {
   initialProjectId?: string | null;
 }
 
+interface KyronCitationItem {
+  id: string;
+  label: string;
+  url: string;
+  observedAt: string;
+}
+
 interface KyronWebReply {
   status: string;
   answer?: string;
+  citations?: KyronCitationItem[];
   formattedReply?: string;
   safeMessage?: string;
   observedAt?: string;
 }
+
+const DECISION_STATUS_META: Record<string, { label: string; tone: string }> = {
+  confirmed: {
+    label: "ยืนยันแล้ว (Confirmed)",
+    tone: "bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200",
+  },
+  superseded: {
+    label: "ถูกแทนที่ (Superseded)",
+    tone: "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200",
+  },
+  draft: {
+    label: "ร่าง (Draft — ยังไม่ยืนยัน)",
+    tone: "bg-slate-200 text-slate-800 dark:bg-slate-800 dark:text-slate-200",
+  },
+};
 
 export function WorkspaceShell({
   apiBaseUrl,
@@ -89,8 +114,13 @@ export function WorkspaceShell({
   const [linkExternalId, setLinkExternalId] = useState("");
   const switchRequestSeqRef = useRef(0);
   const [kyronQuestion, setKyronQuestion] = useState("สถานะ PR 101 เป็นอย่างไร");
+  const [kyronAsOf, setKyronAsOf] = useState<string>("");
   const [kyronReply, setKyronReply] = useState<KyronWebReply | null>(null);
   const [kyronBusy, setKyronBusy] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("signed webhook");
+  const [searchResult, setSearchResult] = useState<DocumentSearchResponse | null>(null);
+  const [searchBusy, setSearchBusy] = useState(false);
+  const [highlightedLocator, setHighlightedLocator] = useState<string | null>(null);
 
   const syncUrl = useCallback((nextTab: WorkspaceTab, projectId: string | null) => {
     if (typeof window === "undefined") return;
@@ -110,6 +140,8 @@ export function WorkspaceShell({
       setViewsError(null);
       setKyronReply(null);
       setGithubPage(nextGithubPage);
+      setSearchResult(null);
+      setHighlightedLocator(null);
       syncUrl(tab, projectId);
 
       let loaded = false;
@@ -262,6 +294,8 @@ export function WorkspaceShell({
     setKyronBusy(true);
     setKyronReply(null);
     try {
+      const payload: { question: string; asOf?: string } = { question: kyronQuestion.trim() };
+      if (kyronAsOf) payload.asOf = kyronAsOf;
       const res = await fetch(
         new URL(`/api/v1/projects/${switcher.activeProject.id}/kyron/ask`, apiBaseUrl),
         {
@@ -270,7 +304,7 @@ export function WorkspaceShell({
             "content-type": "application/json",
             authorization: `Bearer ${token}`,
           },
-          body: JSON.stringify({ question: kyronQuestion.trim() }),
+          body: JSON.stringify(payload),
         },
       );
       const body = (await res.json()) as KyronWebReply;
@@ -280,6 +314,75 @@ export function WorkspaceShell({
     } finally {
       setKyronBusy(false);
     }
+  };
+
+  const handleSearchDocuments = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!token || !switcher.activeProject || !searchQuery.trim()) return;
+    setSearchBusy(true);
+    setActionMessage(null);
+    try {
+      const url = new URL(
+        `/api/v1/projects/${switcher.activeProject.id}/documents/search`,
+        apiBaseUrl,
+      );
+      url.searchParams.set("q", searchQuery.trim());
+      const res = await fetch(url, {
+        headers: { authorization: `Bearer ${token}` },
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        setActionMessage(err.error ?? "ค้นหาเอกสารไม่สำเร็จ");
+        return;
+      }
+      const data = (await res.json()) as DocumentSearchResponse;
+      setSearchResult(data);
+    } catch {
+      setActionMessage("เชื่อมต่อ API สำหรับค้นหาเอกสารไม่สำเร็จ");
+    } finally {
+      setSearchBusy(false);
+    }
+  };
+
+  const handleConfirmDraft = async (decisionId: string, sourceLocator?: string) => {
+    if (!token || !switcher.activeProject) return;
+    setActionMessage(null);
+    try {
+      const res = await fetch(
+        new URL(
+          `/api/v1/projects/${switcher.activeProject.id}/decisions/${decisionId}/confirm`,
+          apiBaseUrl,
+        ),
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            reviewerId: "user-lead",
+            ...(sourceLocator ? { sourceLocators: [sourceLocator] } : {}),
+          }),
+        },
+      );
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setActionMessage(`ยืนยันร่างไม่สำเร็จ (${res.status}): ${body.error ?? "ขาดหลักฐานหรือผู้ตรวจ"}`);
+        return;
+      }
+      setActionMessage("ยืนยันมติเรียบร้อยแล้ว");
+      await loadSingleProject(token, switcher.activeProject.id);
+    } catch {
+      setActionMessage("ไม่สามารถเชื่อมต่อ API เพื่อยืนยันมติได้");
+    }
+  };
+
+  const handleInspectLocator = (locator: string) => {
+    const base = locator.split("#")[0] ?? locator;
+    setHighlightedLocator(base);
+    setTab("knowledge");
+    syncUrl("knowledge", switcher.selectedProjectId);
   };
 
   useEffect(() => {
@@ -334,6 +437,7 @@ export function WorkspaceShell({
               ["overview", "ภาพรวมและงาน (Overview)"],
               ["api", "ความพร้อม API (Readiness)"],
               ["github", "ความเคลื่อนไหว GitHub"],
+              ["knowledge", "คลังความรู้และมติ (Knowledge)"],
               ["kyron", "ถาม KYRON (Web Q&A)"],
               ["integrations", "เชื่อมต่อแอป (Integrations)"],
               ["onboarding", "เริ่มต้นใช้งาน (Onboarding)"],
@@ -748,6 +852,254 @@ export function WorkspaceShell({
           </section>
         )}
 
+        {tab === "knowledge" && (!token || switcher.status === "ready") && (
+          <section className="space-y-6">
+            <header>
+              <h1 className="text-2xl font-semibold tracking-tight">
+                คลังความรู้ ค้นข้ามฉบับ และกราฟหลักฐานมติ
+              </h1>
+              <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+                ค้นข้อความจากเอกสารหลายรุ่นพร้อมระบุรุ่น embedding และตามรอยมติกลับไปยังหลักฐานต้นทาง
+              </p>
+            </header>
+
+            {!token ? (
+              <p className="text-sm text-slate-500">เข้าสู่ระบบเพื่อดูเอกสารและประวัติมติของโครงการ</p>
+            ) : !views ? (
+              <p className="text-sm text-slate-500">กำลังโหลดข้อมูลคลังความรู้...</p>
+            ) : (
+              <>
+                <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+                  <h2 className="text-base font-semibold">
+                    ค้นหาเอกสารข้ามฉบับ (Hybrid Passage Search)
+                  </h2>
+                  <form onSubmit={handleSearchDocuments} className="mt-3 flex flex-wrap gap-2">
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(event) => setSearchQuery(event.target.value)}
+                      placeholder="ค้นหาคำสำคัญ เช่น signed webhook หรือ ลดความล่าช้า"
+                      className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                    />
+                    <button
+                      type="submit"
+                      disabled={searchBusy || !searchQuery.trim()}
+                      className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:bg-slate-300 dark:disabled:bg-slate-800"
+                    >
+                      {searchBusy ? "กำลังค้นหา..." : "ค้นข้ามฉบับ"}
+                    </button>
+                  </form>
+
+                  {searchResult && (
+                    <div className="mt-4 space-y-2.5">
+                      <p className="font-mono text-xs text-slate-500">
+                        mode={searchResult.searchMode} · embedding={searchResult.embeddingVersion} ·
+                        hits={searchResult.hits.length}
+                      </p>
+                      {searchResult.hits.length === 0 ? (
+                        <p className="text-xs text-slate-500">ไม่พบข้อความที่ตรงคำค้นในโครงการนี้</p>
+                      ) : (
+                        searchResult.hits.map((hit) => (
+                          <article
+                            key={hit.passageId}
+                            className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs dark:border-slate-800 dark:bg-slate-950"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-semibold text-slate-900 dark:text-slate-100">
+                                {hit.title} · rev {hit.revisionNumber} (#p={hit.passageIndex})
+                              </span>
+                              <span className="font-mono text-[11px] text-indigo-700 dark:text-indigo-300">
+                                hybrid={hit.hybridScore} · {hit.embeddingVersion}
+                              </span>
+                            </div>
+                            <p className="mt-1.5 text-slate-700 dark:text-slate-300">
+                              {hit.snippet}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => handleInspectLocator(hit.sourceLocator)}
+                              className="mt-2 font-mono text-[11px] text-indigo-600 hover:underline dark:text-indigo-400"
+                            >
+                              เปิดต้นทาง: {hit.passageLocator}
+                            </button>
+                          </article>
+                        ))
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-4">
+                  <h2 className="text-base font-semibold">
+                    กราฟหลักฐานและประวัติมติ (Decision Memory & Evidence Trace Graph)
+                  </h2>
+                  {views.decisions.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500 dark:border-slate-700">
+                      ยังไม่มีมติในโครงการนี้
+                    </div>
+                  ) : (
+                    buildEvidenceTraceChains(
+                      views.decisions,
+                      views.documents,
+                      views.githubActivity.items,
+                    ).map((chain) => (
+                      <article
+                        key={chain.decisionKey}
+                        className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <h3 className="text-base font-semibold">{chain.title}</h3>
+                            <p className="font-mono text-xs text-slate-500">
+                              key={chain.decisionKey}
+                            </p>
+                          </div>
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                              DECISION_STATUS_META[chain.currentStatus]?.tone ?? ""
+                            }`}
+                          >
+                            {DECISION_STATUS_META[chain.currentStatus]?.label ??
+                              chain.currentStatus}
+                          </span>
+                        </div>
+
+                        <ol className="mt-4 space-y-3 border-l-2 border-indigo-200 pl-4 dark:border-indigo-900">
+                          {chain.steps.map(({ decision, evidenceNodes }) => (
+                            <li
+                              key={decision.id}
+                              className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs dark:border-slate-800 dark:bg-slate-950"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                                  Rev {decision.revisionNumber} · {decision.status}
+                                </span>
+                                <span className="font-mono text-[11px] text-slate-500">
+                                  reviewer={decision.reviewerId ?? "(none)"} · effective=
+                                  {decision.effectiveAt ?? "(draft)"}
+                                </span>
+                              </div>
+                              <p className="mt-1.5 text-sm font-medium text-slate-900 dark:text-slate-100">
+                                {decision.decision}
+                              </p>
+                              <p className="mt-1 text-slate-600 dark:text-slate-400">
+                                เหตุผล: {decision.rationale}
+                              </p>
+                              {decision.alternatives.length > 0 && (
+                                <p className="mt-1 text-slate-500">
+                                  ทางเลือกที่พิจารณา: {decision.alternatives.join(" · ")}
+                                </p>
+                              )}
+
+                              <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                                <span className="font-mono text-[11px] text-slate-500">
+                                  หลักฐาน (Graph edges):
+                                </span>
+                                {evidenceNodes.length === 0 ? (
+                                  <span className="rounded bg-rose-100 px-2 py-0.5 text-[11px] text-rose-800 dark:bg-rose-950 dark:text-rose-200">
+                                    ยังไม่มีหลักฐาน (ยืนยันไม่ได้)
+                                  </span>
+                                ) : (
+                                  evidenceNodes.map((node) =>
+                                    node.href ? (
+                                      <a
+                                        key={node.locator}
+                                        href={node.href}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="rounded-md bg-indigo-100 px-2 py-0.5 font-mono text-[11px] text-indigo-900 hover:underline dark:bg-indigo-950 dark:text-indigo-200"
+                                      >
+                                        ↗ {node.label}
+                                      </a>
+                                    ) : (
+                                      <button
+                                        key={node.locator}
+                                        type="button"
+                                        onClick={() => handleInspectLocator(node.locator)}
+                                        className="rounded-md bg-cyan-100 px-2 py-0.5 font-mono text-[11px] text-cyan-900 hover:underline dark:bg-cyan-950 dark:text-cyan-200"
+                                      >
+                                        📄 {node.label}
+                                      </button>
+                                    ),
+                                  )
+                                )}
+                              </div>
+
+                              {decision.status === "draft" && (
+                                <div className="mt-3 flex flex-wrap gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleConfirmDraft(decision.id)}
+                                    className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                                  >
+                                    ทดลองยืนยันโดยไม่มีหลักฐาน (ต้องถูกบล็อก)
+                                  </button>
+                                  {views.documents[0] && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void handleConfirmDraft(
+                                          decision.id,
+                                          views.documents[0]?.sourceLocator,
+                                        )
+                                      }
+                                      className="rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-700"
+                                    >
+                                      ยืนยันมติพร้อมแนบหลักฐาน
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </li>
+                          ))}
+                        </ol>
+                      </article>
+                    ))
+                  )}
+                </div>
+
+                <div className="space-y-3">
+                  <h2 className="text-base font-semibold">
+                    เอกสารต้นทางหลายรุ่น (Versioned Source Documents)
+                  </h2>
+                  {views.documents.length === 0 ? (
+                    <p className="text-sm text-slate-500">ยังไม่มีเอกสารในโครงการนี้</p>
+                  ) : (
+                    views.documents.map((doc) => {
+                      const isHighlighted = highlightedLocator === doc.sourceLocator;
+                      return (
+                        <article
+                          key={doc.id}
+                          className={`rounded-xl border p-4 text-xs transition ${
+                            isHighlighted
+                              ? "border-indigo-500 bg-indigo-50/60 ring-2 ring-indigo-300 dark:bg-indigo-950/40 dark:ring-indigo-800"
+                              : "border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-sm font-semibold">
+                              {doc.title} · rev {doc.revisionNumber} ({doc.filename})
+                            </span>
+                            <span className="font-mono text-[11px] text-slate-500">
+                              sha256={doc.sha256.slice(0, 12)}…
+                            </span>
+                          </div>
+                          <p className="mt-1 font-mono text-[11px] text-indigo-700 dark:text-indigo-300">
+                            {doc.sourceLocator}
+                          </p>
+                          <pre className="mt-2 whitespace-pre-wrap rounded-lg bg-slate-100 p-2.5 font-sans text-xs text-slate-700 dark:bg-slate-950 dark:text-slate-300">
+                            {doc.content}
+                          </pre>
+                        </article>
+                      );
+                    })
+                  )}
+                </div>
+              </>
+            )}
+          </section>
+        )}
+
         {tab === "kyron" && (!token || switcher.status === "ready") && (
           <section className="max-w-2xl space-y-5">
             <header>
@@ -758,7 +1110,69 @@ export function WorkspaceShell({
                 ทุกคำตอบอ้างอิงหลักฐานที่มีสิทธิ์ในโครงการนี้เท่านั้น หากไม่ยืนยันจะตอบ UNKNOWN
               </p>
             </header>
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setKyronQuestion("สถานะ PR 101 เป็นอย่างไร");
+                  setKyronAsOf("");
+                }}
+                className="rounded-full border border-slate-300 bg-white px-3 py-1 text-xs hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900"
+              >
+                ตัวอย่าง: สถานะ GitHub PR 101
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setKyronQuestion("ทำไมทีมถึงเปลี่ยน sync-transport จาก polling เป็น webhook");
+                  setKyronAsOf("2026-12-01T00:00:00.000Z");
+                }}
+                className="rounded-full border border-slate-300 bg-white px-3 py-1 text-xs hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900"
+              >
+                ตัวอย่าง: เหตุผลเปลี่ยนมติ (ธ.ค. 2026)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setKyronQuestion("ในเดือนตุลาคม 2026 ทีมใช้ sync-transport แบบไหน");
+                  setKyronAsOf("2026-10-15T00:00:00.000Z");
+                }}
+                className="rounded-full border border-slate-300 bg-white px-3 py-1 text-xs hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900"
+              >
+                ตัวอย่าง: มติ ณ ต.ค. 2026 (Rev 1)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setKyronQuestion("นโยบาย draft-log-retention ยืนยันแล้วหรือยัง");
+                  setKyronAsOf("");
+                }}
+                className="rounded-full border border-slate-300 bg-white px-3 py-1 text-xs hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900"
+              >
+                ตัวอย่าง: ทดสอบงดตอบร่าง (UNKNOWN)
+              </button>
+            </div>
+
             <form onSubmit={handleAskKyron} className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <label
+                  htmlFor="kyron-as-of"
+                  className="font-medium text-slate-600 dark:text-slate-400"
+                >
+                  ช่วงเวลาที่อ้างอิงมติ (asOf):
+                </label>
+                <select
+                  id="kyron-as-of"
+                  value={kyronAsOf}
+                  onChange={(event) => setKyronAsOf(event.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
+                >
+                  <option value="">ล่าสุด (Current)</option>
+                  <option value="2026-10-15T00:00:00.000Z">ตุลาคม 2026 (2026-10-15)</option>
+                  <option value="2026-12-01T00:00:00.000Z">ธันวาคม 2026 (2026-12-01)</option>
+                </select>
+              </div>
               <textarea
                 rows={3}
                 value={kyronQuestion}
@@ -774,9 +1188,61 @@ export function WorkspaceShell({
               </button>
             </form>
             {kyronReply && (
-              <pre className="whitespace-pre-wrap rounded-xl border border-slate-200 bg-white p-4 font-sans text-sm dark:border-slate-800 dark:bg-slate-900">
-                {kyronReply.formattedReply ?? kyronReply.safeMessage ?? kyronReply.answer}
-              </pre>
+              <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 text-sm dark:border-slate-800 dark:bg-slate-900">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 font-mono font-medium ${
+                      kyronReply.status === "answered"
+                        ? "bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200"
+                        : "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200"
+                    }`}
+                  >
+                    status={kyronReply.status}
+                  </span>
+                  {kyronReply.observedAt && (
+                    <span className="font-mono text-slate-500">
+                      Observed: {kyronReply.observedAt}
+                    </span>
+                  )}
+                </div>
+                <p className="whitespace-pre-wrap text-slate-900 dark:text-slate-100">
+                  {kyronReply.answer ?? kyronReply.safeMessage ?? kyronReply.formattedReply}
+                </p>
+                {kyronReply.citations && kyronReply.citations.length > 0 && (
+                  <div className="space-y-1.5 border-t border-slate-200 pt-3 dark:border-slate-800">
+                    <p className="text-xs font-medium text-slate-500">
+                      แหล่งหลักฐานอ้างอิง (คลิกตรวจย้อนได้):
+                    </p>
+                    <ul className="space-y-1 text-xs">
+                      {kyronReply.citations.map((citation) => (
+                        <li key={citation.id} className="flex flex-wrap items-center gap-2">
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] dark:bg-slate-800">
+                            [{citation.id}]
+                          </span>
+                          {/^https?:\/\//i.test(citation.url) ? (
+                            <a
+                              href={citation.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-indigo-600 hover:underline dark:text-indigo-400"
+                            >
+                              {citation.label} ↗
+                            </a>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleInspectLocator(citation.url)}
+                              className="text-left text-indigo-600 hover:underline dark:text-indigo-400"
+                            >
+                              {citation.label} ({citation.url})
+                            </button>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
             )}
           </section>
         )}

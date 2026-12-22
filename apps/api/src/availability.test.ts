@@ -259,6 +259,29 @@ describe("P6-02 (#55): Mutual availability across time zones & DST without title
         },
       });
       expect(hugeWindowRes.statusCode).toBe(400);
+
+      // 6. DST fall-back repeated local hour (America/New_York 2026-11-01 05:30Z-06:30Z = 01:30 EDT -> 01:30 EST)
+      // MUST be accepted as a valid 60-minute slot.
+      simulateNyProviderError = false;
+      const fallBackRes = await app.inject({
+        method: "POST",
+        url: "/api/v1/projects/proj-alpha/scheduling/availability",
+        headers: { authorization: `Bearer ${bkkToken}` },
+        payload: {
+          participantIds: ["user-ny"],
+          windowStart: "2026-11-01T05:30:00.000Z",
+          windowEnd: "2026-11-01T06:30:00.000Z",
+          durationMinutes: 60,
+          stepMinutes: 60,
+          participantTimeZones: { "user-ny": "America/New_York" },
+          workStartHour: 0,
+          workEndHour: 24,
+        },
+      });
+      expect(fallBackRes.statusCode).toBe(200);
+      const fallBackBody = fallBackRes.json() as MutualAvailabilityResponse;
+      expect(fallBackBody.slots).toHaveLength(1);
+      expect(fallBackBody.slots[0]?.start).toBe("2026-11-01T05:30:00.000Z");
     } finally {
       await app.close();
       await db.close();

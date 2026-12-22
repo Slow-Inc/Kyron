@@ -109,17 +109,26 @@ describe("P6-03 (#56): Scheduling card responses bound to actor, request, versio
       expect(expiredRes.statusCode).toBe(409);
       currentNow = new Date("2026-12-20T10:00:00.000Z");
 
-      // Participant A accepts v1 -> stays pending (waiting for B).
+      // Participant A accepts v1 with idempotencyKey -> stays pending (waiting for B).
       const aAccept = await app.inject({
         method: "POST",
         url: `/api/v1/projects/proj-alpha/scheduling/requests/${req1.id}/respond`,
         headers: { authorization: `Bearer ${aToken}` },
-        payload: { action: "accept", expectedVersion: 1 },
+        payload: { action: "accept", expectedVersion: 1, idempotencyKey: "shared-key-1" },
       });
       expect(aAccept.statusCode).toBe(200);
       expect((aAccept.json() as { request: SchedulingRequestRecord }).request.status).toBe(
         "pending",
       );
+
+      // Reusing the same idempotencyKey by another actor on the same request is rejected (409, never 500).
+      const bKeyCollision = await app.inject({
+        method: "POST",
+        url: `/api/v1/projects/proj-alpha/scheduling/requests/${req1.id}/respond`,
+        headers: { authorization: `Bearer ${bToken}` },
+        payload: { action: "accept", expectedVersion: 1, idempotencyKey: "shared-key-1" },
+      });
+      expect(bKeyCollision.statusCode).toBe(409);
 
       // Replay by participant A on v1 is rejected (409).
       const aReplay = await app.inject({

@@ -106,7 +106,8 @@ function isWithinWorkingHours(
   const maxEnd = workEndHour * 60;
 
   if (sameLocalDay) {
-    return startMinutes >= minStart && endMinutes <= maxEnd && endMinutes > startMinutes;
+    // Compare UTC timestamps (endMs > startMs) so DST fall-back repeated local hours stay valid.
+    return startMinutes >= minStart && endMinutes <= maxEnd && endMs > startMs;
   }
   // Allow slot ending cleanly at local midnight only when workEndHour === 24.
   if (workEndHour === 24 && endParts.hour === 0 && endParts.minute === 0) {

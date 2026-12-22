@@ -1678,7 +1678,7 @@ export function WorkspaceShell({
                         </p>
                       )}
                       <div className="mt-3 flex flex-wrap gap-2">
-                        {req.status === "pending" && (
+                        {req.status === "pending" && Boolean(inboxMatch?.needsAction) && (
                           <>
                             <button
                               type="button"
@@ -1719,15 +1719,16 @@ export function WorkspaceShell({
                             </button>
                           </>
                         )}
-                        {req.status === "approved" && (
-                          <button
-                            type="button"
-                            onClick={() => void handleBookSchedulingRequest(req.id)}
-                            className="rounded-md bg-indigo-600 px-3 py-1 text-xs font-medium text-white hover:bg-indigo-700"
-                          >
-                            ตรวจเวลาซ้ำและจองนัด (Book Approved)
-                          </button>
-                        )}
+                        {req.status === "approved" &&
+                          (isManager || req.organizerId === sessionUserId) && (
+                            <button
+                              type="button"
+                              onClick={() => void handleBookSchedulingRequest(req.id)}
+                              className="rounded-md bg-indigo-600 px-3 py-1 text-xs font-medium text-white hover:bg-indigo-700"
+                            >
+                              ตรวจเวลาซ้ำและจองนัด (Book Approved)
+                            </button>
+                          )}
                       </div>
                     </article>
                   );

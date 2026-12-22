@@ -72,13 +72,14 @@ describe("P6-04 (#57): Rechecked single booking, conflict blocking & uncertain-r
       },
     };
 
+    let currentNow = new Date("2026-12-20T10:00:00.000Z");
     const app = buildApp(config, {
       db,
       sessionSecret: "test-booking-secret-0123456789",
       calendarEncryptionSecret: "test-booking-aes-secret-0123456789",
       freeBusyProvider,
       calendarBookingProvider,
-      clock: () => new Date("2026-12-20T10:00:00.000Z"),
+      clock: () => currentNow,
     });
 
     async function login(email: string): Promise<string> {
@@ -265,6 +266,37 @@ describe("P6-04 (#57): Rechecked single booking, conflict blocking & uncertain-r
       expect(conflictBody.outcome).toBe("conflict");
       expect(conflictBody.conflictingParticipants).toEqual(["user-dev"]);
       expect(conflictBody.request.status).toBe("conflict");
+      expect(createCalls).toBe(2);
+
+      // --- Scenario D: Booking an approved request after expiresAt is rejected (409) ---
+      devBusySlots = [];
+      const req4Res = await app.inject({
+        method: "POST",
+        url: "/api/v1/projects/proj-alpha/scheduling/requests",
+        headers: { authorization: `Bearer ${orgToken}` },
+        payload: {
+          title: "Expired Approved Booking",
+          slotStart: "2026-12-25T09:00:00.000Z",
+          slotEnd: "2026-12-25T10:00:00.000Z",
+          participantIds: ["user-dev"],
+          expiresAt: "2026-12-21T18:00:00.000Z",
+        },
+      });
+      const { request: req4 } = req4Res.json() as { request: SchedulingRequestRecord };
+      await app.inject({
+        method: "POST",
+        url: `/api/v1/projects/proj-alpha/scheduling/requests/${req4.id}/respond`,
+        headers: { authorization: `Bearer ${devToken}` },
+        payload: { action: "accept", expectedVersion: 1 },
+      });
+
+      currentNow = new Date("2026-12-22T00:00:00.000Z");
+      const expiredBook = await app.inject({
+        method: "POST",
+        url: `/api/v1/projects/proj-alpha/scheduling/requests/${req4.id}/book`,
+        headers: { authorization: `Bearer ${orgToken}` },
+      });
+      expect(expiredBook.statusCode).toBe(409);
       expect(createCalls).toBe(2);
     } finally {
       await app.close();

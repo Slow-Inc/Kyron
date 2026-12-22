@@ -209,7 +209,7 @@ describe("P6-05 (#58): Synchronized scheduling inbox status & deduplicated card 
       expect(inboxApproved?.version).toBe(schedApproved?.version);
       expect(inboxApproved?.needsAction).toBe(false);
 
-      // 7. Cross-project user sees zero items from proj-alpha in their inbox.
+      // 7. Cross-project user sees zero items from proj-alpha in their inbox, and repeated projectId returns 400.
       const otherInboxRes = await app.inject({
         method: "GET",
         url: "/api/v1/inbox/scheduling",
@@ -217,6 +217,13 @@ describe("P6-05 (#58): Synchronized scheduling inbox status & deduplicated card 
       });
       expect(otherInboxRes.statusCode).toBe(200);
       expect((otherInboxRes.json() as { items: SchedulingInboxItem[] }).items).toEqual([]);
+
+      const repeatedInboxProj = await app.inject({
+        method: "GET",
+        url: "/api/v1/inbox/scheduling?projectId=a&projectId=b",
+        headers: { authorization: `Bearer ${devToken}` },
+      });
+      expect(repeatedInboxProj.statusCode).toBe(400);
     } finally {
       await app.close();
       await db.close();

@@ -234,8 +234,9 @@ export async function respondToSchedulingCard(
     }
 
     // 5. Replay protection: actor cannot respond twice to the same version, nor reuse an idempotencyKey.
-    const responseKey =
-      input.idempotencyKey?.trim() || `${requestId}:v${req.version}:${actorUserId}`;
+    const responseKey = input.idempotencyKey?.trim()
+      ? `${projectId}:${requestId}:${input.idempotencyKey.trim()}`
+      : `${requestId}:v${req.version}:${actorUserId}`;
     const existingResp = await tx.query<{ id: string }>(
       `SELECT id FROM scheduling_responses
        WHERE (request_id = $1 AND request_version = $2 AND actor_user_id = $3)
@@ -247,24 +248,33 @@ export async function respondToSchedulingCard(
     }
 
     const responseId = `sresp-${randomUUID()}`;
-    const insertedResp = await tx.query<SchedulingResponseRow>(
-      `INSERT INTO scheduling_responses
-         (id, workspace_id, project_id, request_id, actor_user_id, request_version, action, reason, response_key)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-       RETURNING id, request_id, project_id, actor_user_id, request_version, action, reason, created_at`,
-      [
-        responseId,
-        req.workspace_id,
-        projectId,
-        requestId,
-        actorUserId,
-        req.version,
-        input.action,
-        trimmedReason,
-        responseKey,
-      ],
-    );
-    const responseRow = insertedResp.rows[0];
+    let responseRow: SchedulingResponseRow | undefined;
+    try {
+      const insertedResp = await tx.query<SchedulingResponseRow>(
+        `INSERT INTO scheduling_responses
+           (id, workspace_id, project_id, request_id, actor_user_id, request_version, action, reason, response_key)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         RETURNING id, request_id, project_id, actor_user_id, request_version, action, reason, created_at`,
+        [
+          responseId,
+          req.workspace_id,
+          projectId,
+          requestId,
+          actorUserId,
+          req.version,
+          input.action,
+          trimmedReason,
+          responseKey,
+        ],
+      );
+      responseRow = insertedResp.rows[0];
+    } catch (error: unknown) {
+      const pgCode = (error as { code?: string } | null)?.code;
+      if (pgCode === "23505") {
+        throw new ConflictError("Duplicate or replayed scheduling card response rejected");
+      }
+      throw error;
+    }
     if (!responseRow) throw new AccessDeniedError("Unable to record scheduling response");
 
     const allResponses = await loadRequestResponses(tx, projectId, requestId);
@@ -395,6 +405,7 @@ export async function bookApprovedSchedulingRequest(
     encryptionSecret: string;
     freeBusyProvider: FreeBusyProvider;
     bookingProvider: CalendarBookingProvider;
+    now?: () => Date;
   },
 ): Promise<BookSchedulingOutcome> {
   const lockKey = `${projectId}:${requestId}`;
@@ -423,6 +434,7 @@ async function bookApprovedSchedulingRequestUnlocked(
     encryptionSecret: string;
     freeBusyProvider: FreeBusyProvider;
     bookingProvider: CalendarBookingProvider;
+    now?: () => Date;
   },
 ): Promise<BookSchedulingOutcome> {
   // 1. Load request, verify organizer/manager permission, and check status.
@@ -473,6 +485,12 @@ async function bookApprovedSchedulingRequestUnlocked(
     throw new ConflictError(
       `Only approved scheduling requests can be booked (current status: ${req.status})`,
     );
+  }
+
+  const nowMs = (options.now ? options.now() : new Date()).getTime();
+  const expiresMs = Date.parse(toIso(req.expires_at));
+  if (nowMs > expiresMs) {
+    throw new ConflictError("Scheduling request has expired and cannot be booked");
   }
 
   const slotStartIso = toIso(req.slot_start);

@@ -197,13 +197,20 @@ describe("P7-01 (#59): My Work assigned scope reflects reassignments & weights w
       expect(leadAfterReassign.progressPercent).toBe(0);
       expect(leadAfterReassign.tasks.map((t) => t.taskId)).toEqual([standalone.id]);
 
-      // 4. Cross-project user cannot query proj-alpha My Work (403).
+      // 4. Cross-project user cannot query proj-alpha My Work (403) and repeated projectId returns 400.
       const crossRes = await app.inject({
         method: "GET",
         url: "/api/v1/my-work?projectId=proj-alpha",
         headers: { authorization: `Bearer ${otherToken}` },
       });
       expect(crossRes.statusCode).toBe(403);
+
+      const repeatedProjRes = await app.inject({
+        method: "GET",
+        url: "/api/v1/my-work?projectId=a&projectId=b",
+        headers: { authorization: `Bearer ${devToken}` },
+      });
+      expect(repeatedProjRes.statusCode).toBe(400);
     } finally {
       await app.close();
       await db.close();

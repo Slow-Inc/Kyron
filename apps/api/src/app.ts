@@ -1402,6 +1402,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
           encryptionSecret: calendarEncryptionSecret,
           freeBusyProvider,
           bookingProvider: calendarBookingProvider,
+          now: clock,
         });
         if (result.outcome === "conflict") {
           return reply.code(409).send(result);
@@ -1427,9 +1428,12 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     if (!db) return reply.code(503).send({ error: "Database not configured" });
     const actor = await resolveRequestActor(request, db, sessionSecret);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
-    const query = request.query as { projectId?: string };
+    const query = request.query as { projectId?: unknown };
+    if (query.projectId !== undefined && typeof query.projectId !== "string") {
+      return reply.code(400).send({ error: "Invalid projectId parameter" });
+    }
     const items = await listUserSchedulingInbox(db, actor.userId, {
-      projectId: query.projectId,
+      projectId: query.projectId?.trim() || undefined,
     });
     return { items };
   });
@@ -1483,10 +1487,13 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     if (!db) return reply.code(503).send({ error: "Database not configured" });
     const actor = await resolveRequestActor(request, db, sessionSecret);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
-    const query = request.query as { projectId?: string };
+    const query = request.query as { projectId?: unknown };
+    if (query.projectId !== undefined && typeof query.projectId !== "string") {
+      return reply.code(400).send({ error: "Invalid projectId parameter" });
+    }
     try {
       const myWork = await getMyWorkProjection(db, actor.userId, {
-        projectId: query.projectId,
+        projectId: query.projectId?.trim() || undefined,
       });
       return myWork;
     } catch (error) {

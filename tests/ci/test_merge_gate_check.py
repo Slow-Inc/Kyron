@@ -16,6 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / ".github" / "opencode" / "merge-gate-check.sh"
+WORKFLOW = ROOT / ".github" / "workflows" / "opencode-review.yml"
 BASH = shutil.which("bash") or "bash"
 HEAD = "c" * 40
 ARGS = ("7", HEAD, "Slow-Inc/Kyron", "main", "main")
@@ -185,10 +186,29 @@ class MergeGateCheckTest(unittest.TestCase):
 
     def test_workflow_takes_trusted_tooling_from_the_default_branch(self):
         # base.sha is frozen in the event, so a re-run would keep an old gate.
-        workflow = (ROOT / ".github/workflows/opencode-review.yml").read_text(encoding="utf-8")
+        workflow = WORKFLOW.read_text(encoding="utf-8")
         self.assertNotIn("ref: ${{ github.event.pull_request.base.sha }}", workflow)
         self.assertEqual(workflow.count("ref: ${{ github.event.repository.default_branch }}"), 2)
-        self.assertIn('"$GITHUB_REPOSITORY" "$BASE_REF" "$DEFAULT_BRANCH"', workflow)
+
+    def test_workflow_gate_step_is_wired_to_the_event_base(self):
+        gate = WORKFLOW.read_text(encoding="utf-8").split("\n  opencode-gate:\n")[1]
+        lines = [line.strip() for line in gate.splitlines()]
+        self.assertIn("BASE_REF: ${{ github.event.pull_request.base.ref }}", lines)
+        self.assertIn("DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}", lines)
+        self.assertEqual(
+            lines[-1], 'bash "$script" "$PR" "$HEAD_SHA" "$GITHUB_REPOSITORY" "$BASE_REF" "$DEFAULT_BRANCH"')
+
+    def test_review_covers_only_the_diff_against_the_default_branch(self):
+        # The hook accepts any OpenCode review at the head, so a review of another
+        # base's diff must never be posted.
+        review = WORKFLOW.read_text(encoding="utf-8").split("\n  opencode-gate:\n")[0]
+        condition = review.split("    if: >-\n")[1].split("    runs-on:")[0]
+        self.assertIn("&& github.event.pull_request.base.ref == github.event.repository.default_branch", condition)
+        self.assertNotIn("||", condition)
+        # The live base is checked after the last diff download, before the prompt exists.
+        check = review.index('--json baseRefName --jq .baseRefName)" != "$DEFAULT_BRANCH" ]')
+        self.assertLess(review.rindex("gh pr diff"), check)
+        self.assertLess(check, review.index('cat > "$ctx/prompt.md"'))
 
 
 if __name__ == "__main__":

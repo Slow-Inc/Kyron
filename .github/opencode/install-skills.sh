@@ -11,7 +11,7 @@
 #
 # Every project skill directory OpenCode reads (.opencode/ as a whole, .claude/skills,
 # .agents/skills; docs/research/2026-08-11-opencode-compatibility-survey.md) and the
-# project config files (opencode.json, opencode.jsonc) are removed first. The action passes the skills next to its own copy (the base
+# project config files (opencode.json, opencode.jsonc) are removed first. The action passes the skills next to its own copy (the trusted
 # revision for PR events), so a pull request cannot rewrite the reviewer that
 # reviews it through any of them.
 set -euo pipefail

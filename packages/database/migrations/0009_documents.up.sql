@@ -35,7 +35,42 @@ CREATE TABLE document_revisions (
   CONSTRAINT document_revisions_doc_rev_unique UNIQUE (document_id, revision_number)
 );
 
-GRANT SELECT, INSERT, UPDATE, DELETE ON documents, document_revisions TO kyron_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON documents TO kyron_app;
+GRANT SELECT, INSERT, UPDATE ON document_revisions TO kyron_app;
+
+CREATE OR REPLACE FUNCTION kyron_enforce_document_revision_immutability()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  IF NEW.id IS DISTINCT FROM OLD.id
+     OR NEW.workspace_id IS DISTINCT FROM OLD.workspace_id
+     OR NEW.project_id IS DISTINCT FROM OLD.project_id
+     OR NEW.document_id IS DISTINCT FROM OLD.document_id
+     OR NEW.revision_number IS DISTINCT FROM OLD.revision_number
+     OR NEW.filename IS DISTINCT FROM OLD.filename
+     OR NEW.mime_type IS DISTINCT FROM OLD.mime_type
+     OR NEW.size_bytes IS DISTINCT FROM OLD.size_bytes
+     OR NEW.sha256 IS DISTINCT FROM OLD.sha256
+     OR NEW.source_locator IS DISTINCT FROM OLD.source_locator
+     OR NEW.content IS DISTINCT FROM OLD.content
+     OR NEW.uploaded_by IS DISTINCT FROM OLD.uploaded_by
+     OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
+    RAISE EXCEPTION 'document_revisions immutable columns cannot be modified';
+  END IF;
+
+  IF OLD.status = 'revoked' OR NEW.status <> 'revoked' THEN
+    RAISE EXCEPTION 'document_revisions only allow active -> revoked transition';
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER document_revisions_immutability_trg
+  BEFORE UPDATE ON document_revisions
+  FOR EACH ROW
+  EXECUTE FUNCTION kyron_enforce_document_revision_immutability();
 
 ALTER TABLE documents ENABLE ROW LEVEL SECURITY;
 ALTER TABLE documents FORCE ROW LEVEL SECURITY;

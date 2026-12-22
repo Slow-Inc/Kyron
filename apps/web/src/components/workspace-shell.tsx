@@ -11,7 +11,7 @@ import type {
   SeededWorkspace,
 } from "@kyron/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { buildEvidenceTraceChains } from "../lib/evidence-graph";
+import { buildConfirmDecisionPayload, buildEvidenceTraceChains } from "../lib/evidence-graph";
 import {
   buildProjectTabHref,
   createInitialSwitcherState,
@@ -99,6 +99,7 @@ export function WorkspaceShell({
   const [tab, setTab] = useState<WorkspaceTab>(initialTab);
   const [email, setEmail] = useState("lead@example.com");
   const [token, setToken] = useState<string | null>(null);
+  const [sessionUserId, setSessionUserId] = useState<string | null>(null);
   const [userLabel, setUserLabel] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [projects, setProjects] = useState<AccessibleProject[]>([]);
@@ -121,6 +122,9 @@ export function WorkspaceShell({
   const [searchResult, setSearchResult] = useState<DocumentSearchResponse | null>(null);
   const [searchBusy, setSearchBusy] = useState(false);
   const [highlightedLocator, setHighlightedLocator] = useState<string | null>(null);
+  const [selectedEvidenceByDecision, setSelectedEvidenceByDecision] = useState<
+    Record<string, string>
+  >({});
 
   const syncUrl = useCallback((nextTab: WorkspaceTab, projectId: string | null) => {
     if (typeof window === "undefined") return;
@@ -193,9 +197,10 @@ export function WorkspaceShell({
       }
       const session = (await res.json()) as {
         token: string;
-        user: { displayName: string; email: string };
+        user: { id: string; displayName: string; email: string };
       };
       setToken(session.token);
+      setSessionUserId(session.user.id);
       setUserLabel(`${session.user.displayName} (${session.user.email})`);
 
       const listRes = await fetch(new URL("/api/v1/projects", apiBaseUrl), {
@@ -346,7 +351,7 @@ export function WorkspaceShell({
   };
 
   const handleConfirmDraft = async (decisionId: string, sourceLocator?: string) => {
-    if (!token || !switcher.activeProject) return;
+    if (!token || !switcher.activeProject || !sessionUserId) return;
     setActionMessage(null);
     try {
       const res = await fetch(
@@ -360,10 +365,7 @@ export function WorkspaceShell({
             "content-type": "application/json",
             authorization: `Bearer ${token}`,
           },
-          body: JSON.stringify({
-            reviewerId: "user-lead",
-            ...(sourceLocator ? { sourceLocators: [sourceLocator] } : {}),
-          }),
+          body: JSON.stringify(buildConfirmDecisionPayload(sessionUserId, sourceLocator)),
         },
       );
       const body = (await res.json().catch(() => ({}))) as { error?: string };
@@ -1011,6 +1013,14 @@ export function WorkspaceShell({
                                       >
                                         ↗ {node.label}
                                       </a>
+                                    ) : node.unavailable ? (
+                                      <span
+                                        key={node.locator}
+                                        title="เอกสารถูกเพิกถอนหรือไม่พร้อมใช้งาน"
+                                        className="rounded-md bg-rose-100 px-2 py-0.5 font-mono text-[11px] text-rose-900 dark:bg-rose-950 dark:text-rose-200"
+                                      >
+                                        ⚠ {node.label}
+                                      </span>
                                     ) : (
                                       <button
                                         key={node.locator}
@@ -1026,7 +1036,7 @@ export function WorkspaceShell({
                               </div>
 
                               {decision.status === "draft" && (
-                                <div className="mt-3 flex flex-wrap gap-2">
+                                <div className="mt-3 flex flex-wrap items-center gap-2">
                                   <button
                                     type="button"
                                     onClick={() => void handleConfirmDraft(decision.id)}
@@ -1034,19 +1044,43 @@ export function WorkspaceShell({
                                   >
                                     ทดลองยืนยันโดยไม่มีหลักฐาน (ต้องถูกบล็อก)
                                   </button>
-                                  {views.documents[0] && (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        void handleConfirmDraft(
-                                          decision.id,
-                                          views.documents[0]?.sourceLocator,
-                                        )
-                                      }
-                                      className="rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-700"
-                                    >
-                                      ยืนยันมติพร้อมแนบหลักฐาน
-                                    </button>
+                                  {views.documents.length > 0 && (
+                                    <>
+                                      <select
+                                        aria-label={`เลือกเอกสารหลักฐานสำหรับ ${decision.title}`}
+                                        value={selectedEvidenceByDecision[decision.id] ?? ""}
+                                        onChange={(e) =>
+                                          setSelectedEvidenceByDecision((prev) => ({
+                                            ...prev,
+                                            [decision.id]: e.target.value,
+                                          }))
+                                        }
+                                        className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                                      >
+                                        <option value="">เลือกเอกสารหลักฐาน…</option>
+                                        {views.documents.map((doc) => (
+                                          <option key={doc.id} value={doc.sourceLocator}>
+                                            {doc.title} (rev {doc.revisionNumber})
+                                          </option>
+                                        ))}
+                                      </select>
+                                      <button
+                                        type="button"
+                                        disabled={
+                                          !selectedEvidenceByDecision[decision.id] &&
+                                          decision.sourceLocators.length === 0
+                                        }
+                                        onClick={() =>
+                                          void handleConfirmDraft(
+                                            decision.id,
+                                            selectedEvidenceByDecision[decision.id] || undefined,
+                                          )
+                                        }
+                                        className="rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                                      >
+                                        ยืนยันมติพร้อมแนบหลักฐาน
+                                      </button>
+                                    </>
                                   )}
                                 </div>
                               )}

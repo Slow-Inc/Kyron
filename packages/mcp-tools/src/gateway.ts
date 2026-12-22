@@ -248,12 +248,10 @@ export class KyronMcpGateway {
             `kyron://projects/${record.projectId}/decisions/${record.id}`,
           observedAt: record.effectiveAt ?? record.createdAt,
         }));
-        const latestObserved =
-          timeline.applicable[0]?.effectiveAt ?? timeline.applicable[0]?.createdAt ?? nowIso;
         return {
           ok: true,
           tool: "kyron_decisions_get_history",
-          observedAt: latestObserved,
+          observedAt: nowIso,
           data: timeline,
           citations,
         };

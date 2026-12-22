@@ -159,9 +159,6 @@ export async function askKyron(input: AskKyronInput): Promise<AskKyronResult> {
       decisionArgs,
     );
     if (decisions.ok) {
-      if (decisions.citations.length > 0) {
-        observedAt = decisions.observedAt;
-      }
       permittedCitations.push(...decisions.citations);
       evidenceLines.push(`DECISIONS: ${JSON.stringify(decisions.data)}`);
     }

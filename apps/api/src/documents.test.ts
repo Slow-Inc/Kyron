@@ -142,6 +142,21 @@ describe("P4-01 (#42): Private versioned document uploads, source locators & uns
       });
       expect(crossDownload.statusCode).toBe(403);
 
+      // 4b. Viewer and cross-project user get 403 (not 404) when attempting to revoke.
+      const viewerRevoke = await app.inject({
+        method: "POST",
+        url: `/api/v1/projects/proj-alpha/documents/revisions/${rev1.id}/revoke`,
+        headers: { authorization: `Bearer ${viewerToken}` },
+      });
+      expect(viewerRevoke.statusCode).toBe(403);
+
+      const crossRevoke = await app.inject({
+        method: "POST",
+        url: `/api/v1/projects/proj-alpha/documents/revisions/${rev1.id}/revoke`,
+        headers: { authorization: `Bearer ${otherToken}` },
+      });
+      expect(crossRevoke.statusCode).toBe(403);
+
       // 5. Revoking revision 1 immediately blocks opening it (403).
       const revokeRes = await app.inject({
         method: "POST",
@@ -156,6 +171,39 @@ describe("P4-01 (#42): Private versioned document uploads, source locators & uns
         headers: { authorization: `Bearer ${leadToken}` },
       });
       expect(openRevoked.statusCode).toBe(403);
+
+      // 6. GET /documents/revisions returns only active revisions, supports documentId filter,
+      // rejects repeated query params with 400, and denies non-members with 403.
+      const listActiveRes = await app.inject({
+        method: "GET",
+        url: `/api/v1/projects/proj-alpha/documents/revisions?documentId=${rev1.documentId}`,
+        headers: { authorization: `Bearer ${viewerToken}` },
+      });
+      expect(listActiveRes.statusCode).toBe(200);
+      const { revisions: activeRevisions } = listActiveRes.json() as {
+        revisions: Array<{ id: string; status: string }>;
+      };
+      expect(activeRevisions.map((r) => r.id)).toEqual([rev2.id]);
+      expect(activeRevisions[0]?.status).toBe("active");
+
+      const listCrossRes = await app.inject({
+        method: "GET",
+        url: "/api/v1/projects/proj-alpha/documents/revisions",
+        headers: { authorization: `Bearer ${otherToken}` },
+      });
+      expect(listCrossRes.statusCode).toBe(403);
+
+      const listRepeatedDocIdRes = await app.inject({
+        method: "GET",
+        url: "/api/v1/projects/proj-alpha/documents/revisions?documentId=a&documentId=b",
+        headers: { authorization: `Bearer ${leadToken}` },
+      });
+      expect(listRepeatedDocIdRes.statusCode).toBe(400);
+
+      // 7. DB immutability trigger blocks modifying content/sha256 on document_revisions.
+      await expect(
+        db.query("UPDATE document_revisions SET content = 'tampered' WHERE id = $1", [rev2.id]),
+      ).rejects.toThrow(/immutable/i);
     } finally {
       await app.close();
       await db.close();

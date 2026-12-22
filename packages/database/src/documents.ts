@@ -8,6 +8,7 @@ import {
 import { AccessDeniedError, ValidationError } from "./access.ts";
 import { type EmbeddingProvider, indexRevisionPassages } from "./document-search.ts";
 import { type SqlExecutor, withUserContext } from "./migrate.ts";
+import { requireProjectEditor } from "./project-helpers.ts";
 
 const MAX_DOCUMENT_BYTES = 512 * 1024;
 const ALLOWED_EXTENSIONS = new Set([".md", ".txt", ".json", ".pdf"]);
@@ -247,6 +248,7 @@ export async function revokeDocumentRevision(
 ): Promise<boolean> {
   try {
     return await withUserContext(db, userId, async (tx) => {
+      await requireProjectEditor(tx, projectId);
       const result = await tx.query<{ id: string }>(
         `UPDATE document_revisions
          SET status = 'revoked', revoked_at = now()
@@ -257,6 +259,7 @@ export async function revokeDocumentRevision(
       return result.rows.length > 0;
     });
   } catch (error: unknown) {
+    if (error instanceof AccessDeniedError) throw error;
     const message = error instanceof Error ? error.message : "";
     if (/row-level security/i.test(message)) {
       throw new AccessDeniedError("Insufficient permissions to revoke document revision");

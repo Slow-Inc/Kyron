@@ -231,11 +231,28 @@ describe("P4-04 (#45): Knowledge MCP time-scoped decision rationale & draft/hidd
       expect(askOct.statusCode).toBe(200);
       const octAnswer = askOct.json() as {
         status: string;
-        citations: Array<{ id: string; url: string }>;
+        observedAt: string;
+        citations: Array<{ id: string; url: string; observedAt: string }>;
       };
       expect(octAnswer.status).toBe("answered");
       expect(octAnswer.citations[0]?.id).toBe("decision:sync-transport:r1");
       expect(octAnswer.citations[0]?.url).toBe(doc1.sourceLocator);
+      // Answer observedAt reflects observation time, NOT the historical decision effectiveAt.
+      expect(octAnswer.observedAt).not.toBe("2026-10-01T09:00:00.000Z");
+      expect(octAnswer.citations[0]?.observedAt).toBe("2026-10-01T09:00:00.000Z");
+
+      // Malformed asOf is rejected with 400 instead of silently dropping decision evidence.
+      const askBadAsOf = await app.inject({
+        method: "POST",
+        url: "/api/v1/projects/proj-alpha/kyron/ask",
+        headers: { authorization: `Bearer ${token}` },
+        payload: {
+          question: "What sync transport decision applied?",
+          decisionKey: "sync-transport",
+          asOf: "not-a-timestamp",
+        },
+      });
+      expect(askBadAsOf.statusCode).toBe(400);
 
       const askDec = await app.inject({
         method: "POST",

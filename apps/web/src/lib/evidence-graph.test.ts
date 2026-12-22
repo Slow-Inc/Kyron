@@ -1,6 +1,10 @@
 import type { DecisionRecord, DocumentRevision, GitHubActivityItem } from "@kyron/contracts";
 import { describe, expect, it } from "vitest";
-import { buildEvidenceTraceChains } from "./evidence-graph";
+import {
+  buildConfirmDecisionPayload,
+  buildEvidenceTraceChains,
+  resolveEvidenceNode,
+} from "./evidence-graph";
 
 describe("P4-05 (#46): buildEvidenceTraceChains", () => {
   it("orders decision revisions chronologically and resolves document and GitHub evidence nodes", () => {
@@ -118,5 +122,31 @@ describe("P4-05 (#46): buildEvidenceTraceChains", () => {
         href: "https://github.com/Slow-Inc/Kyron/pull/101",
       },
     ]);
+  });
+
+  it("marks missing or revoked document locators as unavailable and builds confirm payload with session user id", () => {
+    const missing = resolveEvidenceNode(
+      "kyron://projects/proj-alpha/documents/doc-99/revisions/1",
+      [],
+      [],
+    );
+    expect(missing).toEqual({
+      locator: "kyron://projects/proj-alpha/documents/doc-99/revisions/1",
+      kind: "document",
+      label: "kyron://projects/proj-alpha/documents/doc-99/revisions/1 (unavailable or revoked)",
+      href: null,
+      unavailable: true,
+    });
+
+    expect(buildConfirmDecisionPayload("user-dev")).toEqual({ reviewerId: "user-dev" });
+    expect(
+      buildConfirmDecisionPayload(
+        "user-dev",
+        "kyron://projects/proj-alpha/documents/doc-1/revisions/2",
+      ),
+    ).toEqual({
+      reviewerId: "user-dev",
+      sourceLocators: ["kyron://projects/proj-alpha/documents/doc-1/revisions/2"],
+    });
   });
 });

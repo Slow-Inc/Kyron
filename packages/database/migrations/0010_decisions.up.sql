@@ -27,7 +27,56 @@ CREATE TABLE decisions (
   )
 );
 
+CREATE UNIQUE INDEX decisions_one_confirmed_per_key_idx
+  ON decisions (project_id, decision_key)
+  WHERE status = 'confirmed';
+
 GRANT SELECT, INSERT, UPDATE ON decisions TO kyron_app;
+
+CREATE OR REPLACE FUNCTION kyron_enforce_decision_immutability()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  IF NEW.id IS DISTINCT FROM OLD.id
+     OR NEW.workspace_id IS DISTINCT FROM OLD.workspace_id
+     OR NEW.project_id IS DISTINCT FROM OLD.project_id
+     OR NEW.decision_key IS DISTINCT FROM OLD.decision_key
+     OR NEW.revision_number IS DISTINCT FROM OLD.revision_number
+     OR NEW.title IS DISTINCT FROM OLD.title
+     OR NEW.decision IS DISTINCT FROM OLD.decision
+     OR NEW.rationale IS DISTINCT FROM OLD.rationale
+     OR NEW.alternatives IS DISTINCT FROM OLD.alternatives
+     OR NEW.created_by IS DISTINCT FROM OLD.created_by
+     OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
+    RAISE EXCEPTION 'decisions immutable columns cannot be modified';
+  END IF;
+
+  IF OLD.status = 'draft' THEN
+    IF NEW.status <> 'confirmed' THEN
+      RAISE EXCEPTION 'draft decisions can only transition to confirmed';
+    END IF;
+    RETURN NEW;
+  END IF;
+
+  IF OLD.status = 'confirmed' THEN
+    IF NEW.status <> 'superseded'
+       OR NEW.reviewer_id IS DISTINCT FROM OLD.reviewer_id
+       OR NEW.source_locators IS DISTINCT FROM OLD.source_locators
+       OR NEW.effective_at IS DISTINCT FROM OLD.effective_at THEN
+      RAISE EXCEPTION 'confirmed decisions can only transition to superseded without mutating evidence';
+    END IF;
+    RETURN NEW;
+  END IF;
+
+  RAISE EXCEPTION 'superseded decisions are immutable';
+END;
+$$;
+
+CREATE TRIGGER decisions_immutability_trg
+  BEFORE UPDATE ON decisions
+  FOR EACH ROW
+  EXECUTE FUNCTION kyron_enforce_decision_immutability();
 
 ALTER TABLE decisions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE decisions FORCE ROW LEVEL SECURITY;

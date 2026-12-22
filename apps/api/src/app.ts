@@ -891,7 +891,20 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     const audienceUserIds = Array.isArray(body?.audienceUserIds)
       ? body.audienceUserIds.filter((item): item is string => typeof item === "string")
       : undefined;
-    const asOf = typeof body?.asOf === "string" && body.asOf.trim() ? body.asOf.trim() : undefined;
+    const rawAsOf = body?.asOf;
+    let asOf: string | undefined;
+    if (rawAsOf !== undefined && rawAsOf !== null && rawAsOf !== "") {
+      if (
+        typeof rawAsOf !== "string" ||
+        !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(
+          rawAsOf.trim(),
+        ) ||
+        Number.isNaN(Date.parse(rawAsOf.trim()))
+      ) {
+        return reply.code(400).send({ error: "Invalid asOf ISO-8601 datetime" });
+      }
+      asOf = rawAsOf.trim();
+    }
     const decisionKey =
       typeof body?.decisionKey === "string" && body.decisionKey.trim()
         ? body.decisionKey.trim()
@@ -926,9 +939,17 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId } = request.params as { projectId?: string };
     if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
-    const query = request.query as { q?: string; documentId?: string; limit?: string };
-    const q = typeof query.q === "string" ? query.q.trim() : "";
-    if (!q) return reply.code(400).send({ error: "Search query parameter 'q' is required" });
+    const query = request.query as { q?: unknown; documentId?: unknown; limit?: unknown };
+    if (typeof query.q !== "string" || !query.q.trim()) {
+      return reply.code(400).send({ error: "Search query parameter 'q' is required" });
+    }
+    const q = query.q.trim();
+    if (query.documentId !== undefined && typeof query.documentId !== "string") {
+      return reply.code(400).send({ error: "Invalid documentId parameter" });
+    }
+    if (query.limit !== undefined && typeof query.limit !== "string") {
+      return reply.code(400).send({ error: "Invalid limit parameter" });
+    }
     const parsedLimit = query.limit ? Number.parseInt(query.limit, 10) : undefined;
     if (parsedLimit !== undefined && (!Number.isFinite(parsedLimit) || parsedLimit < 1)) {
       return reply.code(400).send({ error: "Invalid limit parameter" });
@@ -936,7 +957,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     try {
       const results = await searchDocumentPassages(db, actor.userId, projectId, {
         query: q,
-        documentId: query.documentId,
+        documentId: query.documentId?.trim() || undefined,
         limit: parsedLimit,
       });
       return results;
@@ -971,9 +992,17 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId } = request.params as { projectId?: string };
     if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
-    const query = request.query as { documentId?: string };
+    const query = request.query as { documentId?: unknown };
+    if (query.documentId !== undefined && typeof query.documentId !== "string") {
+      return reply.code(400).send({ error: "Invalid documentId parameter" });
+    }
     try {
-      const revisions = await listDocumentRevisions(db, actor.userId, projectId, query.documentId);
+      const revisions = await listDocumentRevisions(
+        db,
+        actor.userId,
+        projectId,
+        query.documentId?.trim() || undefined,
+      );
       return { revisions };
     } catch (error) {
       if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
@@ -1032,10 +1061,16 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId } = request.params as { projectId?: string };
     if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
-    const query = request.query as { decisionKey?: string; includeDrafts?: string };
+    const query = request.query as { decisionKey?: unknown; includeDrafts?: unknown };
+    if (query.decisionKey !== undefined && typeof query.decisionKey !== "string") {
+      return reply.code(400).send({ error: "Invalid decisionKey parameter" });
+    }
+    if (query.includeDrafts !== undefined && typeof query.includeDrafts !== "string") {
+      return reply.code(400).send({ error: "Invalid includeDrafts parameter" });
+    }
     try {
       const decisions = await listProjectDecisions(db, actor.userId, projectId, {
-        decisionKey: query.decisionKey,
+        decisionKey: query.decisionKey?.trim() || undefined,
         includeDrafts: query.includeDrafts !== "false",
       });
       return { decisions };

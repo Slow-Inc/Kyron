@@ -224,6 +224,88 @@ describe("P4-03 (#44): Decision Memory confirmation, superseding & historical pr
       });
       expect(viewerCreateRes.statusCode).toBe(403);
 
+      // 8b. Creating a second draft for an already-confirmed key cannot be confirmed directly (409).
+      const secondDraftRes = await app.inject({
+        method: "POST",
+        url: "/api/v1/projects/proj-alpha/decisions",
+        headers: { authorization: `Bearer ${leadToken}` },
+        payload: {
+          decisionKey: "sync-transport",
+          title: "Duplicate draft",
+          decision: "Try to bypass supersede",
+          rationale: "Should fail with 409",
+          sourceLocators: ["kyron://projects/proj-alpha/documents/doc-1/revisions/2"],
+        },
+      });
+      expect(secondDraftRes.statusCode).toBe(201);
+      const { decision: secondDraft } = secondDraftRes.json() as { decision: DecisionRecord };
+
+      const duplicateConfirmRes = await app.inject({
+        method: "POST",
+        url: `/api/v1/projects/proj-alpha/decisions/${secondDraft.id}/confirm`,
+        headers: { authorization: `Bearer ${leadToken}` },
+        payload: { reviewerId: "user-lead" },
+      });
+      expect(duplicateConfirmRes.statusCode).toBe(409);
+
+      // 8c. Viewer and cross-project user cannot confirm or supersede decisions (403) and state stays unchanged.
+      const viewerConfirmRes = await app.inject({
+        method: "POST",
+        url: `/api/v1/projects/proj-alpha/decisions/${secondDraft.id}/confirm`,
+        headers: { authorization: `Bearer ${viewerToken}` },
+        payload: { reviewerId: "user-lead" },
+      });
+      expect(viewerConfirmRes.statusCode).toBe(403);
+
+      const crossConfirmRes = await app.inject({
+        method: "POST",
+        url: `/api/v1/projects/proj-alpha/decisions/${secondDraft.id}/confirm`,
+        headers: { authorization: `Bearer ${otherToken}` },
+        payload: { reviewerId: "user-lead" },
+      });
+      expect(crossConfirmRes.statusCode).toBe(403);
+
+      const viewerSupersedeRes = await app.inject({
+        method: "POST",
+        url: `/api/v1/projects/proj-alpha/decisions/${current.id}/supersede`,
+        headers: { authorization: `Bearer ${viewerToken}` },
+        payload: {
+          title: "Unauthorized supersede",
+          decision: "Should fail",
+          rationale: "Viewer cannot supersede",
+          sourceLocators: ["kyron://projects/proj-alpha/documents/doc-1/revisions/2"],
+          reviewerId: "user-lead",
+        },
+      });
+      expect(viewerSupersedeRes.statusCode).toBe(403);
+
+      const crossSupersedeRes = await app.inject({
+        method: "POST",
+        url: `/api/v1/projects/proj-alpha/decisions/${current.id}/supersede`,
+        headers: { authorization: `Bearer ${otherToken}` },
+        payload: {
+          title: "Cross-project supersede",
+          decision: "Should fail",
+          rationale: "Non-member cannot supersede",
+          sourceLocators: ["kyron://projects/proj-alpha/documents/doc-1/revisions/2"],
+          reviewerId: "user-lead",
+        },
+      });
+      expect(crossSupersedeRes.statusCode).toBe(403);
+
+      // 8d. Repeated query parameters are rejected cleanly with 400 (never 500).
+      const repeatedKeyRes = await app.inject({
+        method: "GET",
+        url: "/api/v1/projects/proj-alpha/decisions?decisionKey=a&decisionKey=b",
+        headers: { authorization: `Bearer ${leadToken}` },
+      });
+      expect(repeatedKeyRes.statusCode).toBe(400);
+
+      // 8e. DB immutability trigger blocks editing immutable fields on confirmed/superseded decisions.
+      await expect(
+        db.query("UPDATE decisions SET title = 'Tampered' WHERE id = $1", [current.id]),
+      ).rejects.toThrow(/immutable/i);
+
       // 9. Cross-project user cannot list decisions in proj-alpha (403).
       const crossListRes = await app.inject({
         method: "GET",

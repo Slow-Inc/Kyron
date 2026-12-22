@@ -6,6 +6,7 @@ export interface EvidenceNode {
   label: string;
   href: string | null;
   revisionId?: string;
+  unavailable?: boolean;
 }
 
 export interface DecisionTraceStep {
@@ -59,8 +60,9 @@ export function resolveEvidenceNode(
   return {
     locator,
     kind: "document",
-    label: locator,
+    label: `${locator} (unavailable or revoked)`,
     href: null,
+    unavailable: true,
   };
 }
 
@@ -95,4 +97,15 @@ export function buildEvidenceTraceChains(
   }
 
   return chains.sort((a, b) => a.decisionKey.localeCompare(b.decisionKey));
+}
+
+export function buildConfirmDecisionPayload(
+  sessionUserId: string,
+  sourceLocator?: string,
+): { reviewerId: string; sourceLocators?: string[] } {
+  const trimmedLocator = sourceLocator?.trim();
+  return {
+    reviewerId: sessionUserId,
+    ...(trimmedLocator ? { sourceLocators: [trimmedLocator] } : {}),
+  };
 }

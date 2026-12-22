@@ -8,6 +8,7 @@ import {
 } from "@kyron/contracts";
 import { AccessDeniedError, ConflictError, ValidationError } from "./access.ts";
 import { type SqlExecutor, withUserContext } from "./migrate.ts";
+import { requireProjectEditor } from "./project-helpers.ts";
 
 interface DecisionRow {
   id: string;
@@ -180,6 +181,19 @@ export async function confirmDecisionDraft(
         throw new ConflictError("Only draft decisions can be confirmed");
       }
 
+      await requireProjectEditor(tx, projectId);
+
+      const existingConfirmedRes = await tx.query<{ id: string }>(
+        `SELECT id FROM decisions
+         WHERE project_id = $1 AND decision_key = $2 AND status = 'confirmed'`,
+        [projectId, existing.decision_key],
+      );
+      if (existingConfirmedRes.rows.length > 0) {
+        throw new ConflictError(
+          "A confirmed revision already exists for this decision key; use supersede instead",
+        );
+      }
+
       await assertActiveProjectReviewer(tx, projectId, input.reviewerId);
 
       const mergedSources =
@@ -219,6 +233,11 @@ export async function confirmDecisionDraft(
     if (/row-level security/i.test(message)) {
       throw new AccessDeniedError("Insufficient permissions to confirm decision");
     }
+    if (/decisions_one_confirmed_per_key_idx/i.test(message)) {
+      throw new ConflictError(
+        "A confirmed revision already exists for this decision key; use supersede instead",
+      );
+    }
     throw error;
   }
 }
@@ -252,6 +271,7 @@ export async function supersedeDecision(
         throw new ConflictError("Only confirmed decisions can be superseded");
       }
 
+      await requireProjectEditor(tx, projectId);
       await assertActiveProjectReviewer(tx, projectId, input.reviewerId);
 
       const maxRevRes = await tx.query<{ max_rev: number | null }>(
@@ -263,6 +283,20 @@ export async function supersedeDecision(
       const nextRevision = (maxRevRes.rows[0]?.max_rev ?? existing.revision_number) + 1;
       const newDecisionId = `dec-${randomUUID()}`;
       const effectiveAt = input.effectiveAt ?? new Date().toISOString();
+
+      const updatedPrevRes = await tx.query<DecisionRow>(
+        `UPDATE decisions
+         SET status = 'superseded',
+             superseded_by_id = $3,
+             superseded_at = $4::timestamptz
+         WHERE id = $1 AND project_id = $2 AND status = 'confirmed'
+         RETURNING id, project_id, decision_key, revision_number, title, decision, rationale,
+                   alternatives, source_locators, status, reviewer_id, effective_at,
+                   superseded_by_id, superseded_at, created_by, created_at`,
+        [decisionId, projectId, newDecisionId, effectiveAt],
+      );
+      const previous = updatedPrevRes.rows[0];
+      if (!previous) throw new AccessDeniedError("Unable to mark previous decision as superseded");
 
       const insertedRes = await tx.query<DecisionRow>(
         `INSERT INTO decisions
@@ -291,20 +325,6 @@ export async function supersedeDecision(
       );
       const current = insertedRes.rows[0];
       if (!current) throw new AccessDeniedError("Unable to create superseding decision");
-
-      const updatedPrevRes = await tx.query<DecisionRow>(
-        `UPDATE decisions
-         SET status = 'superseded',
-             superseded_by_id = $3,
-             superseded_at = $4::timestamptz
-         WHERE id = $1 AND project_id = $2 AND status = 'confirmed'
-         RETURNING id, project_id, decision_key, revision_number, title, decision, rationale,
-                   alternatives, source_locators, status, reviewer_id, effective_at,
-                   superseded_by_id, superseded_at, created_by, created_at`,
-        [decisionId, projectId, newDecisionId, effectiveAt],
-      );
-      const previous = updatedPrevRes.rows[0];
-      if (!previous) throw new AccessDeniedError("Unable to mark previous decision as superseded");
 
       return {
         previous: mapDecision(previous),

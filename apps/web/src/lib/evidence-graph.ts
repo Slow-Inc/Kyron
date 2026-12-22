@@ -81,12 +81,14 @@ export function buildEvidenceTraceChains(
   const chains: DecisionTraceChain[] = [];
   for (const [decisionKey, records] of grouped.entries()) {
     const ordered = [...records].sort((a, b) => a.revisionNumber - b.revisionNumber);
-    const latest = ordered[ordered.length - 1];
-    if (!latest) continue;
+    const activeConfirmed = [...ordered].reverse().find((r) => r.status === "confirmed");
+    const latestNonDraft = [...ordered].reverse().find((r) => r.status !== "draft");
+    const canonical = activeConfirmed ?? latestNonDraft ?? ordered[ordered.length - 1];
+    if (!canonical) continue;
     chains.push({
       decisionKey,
-      title: latest.title,
-      currentStatus: latest.status,
+      title: canonical.title,
+      currentStatus: canonical.status,
       steps: ordered.map((decision) => ({
         decision,
         evidenceNodes: decision.sourceLocators.map((loc) =>

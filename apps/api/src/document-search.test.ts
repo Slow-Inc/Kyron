@@ -198,8 +198,9 @@ describe("P4-02 (#43): Cross-revision hybrid passage search with embedding versi
       });
       expect(emptyQuery.statusCode).toBe(400);
 
-      // 8. Opt-in hybrid mode ignores mismatched embedding_version vectors (vectorScore = 0).
-      const optInHybrid = await searchDocumentPassages(db, "user-viewer", "proj-alpha", {
+      // 8. Opt-in hybrid mode ignores mismatched embedding_version vectors (vectorScore = 0)
+      // and computes non-zero vectorScore when embedding_version matches.
+      const optInHybridMismatch = await searchDocumentPassages(db, "user-viewer", "proj-alpha", {
         query: "signed webhook",
         enableVectorSearch: true,
         embedder: {
@@ -207,10 +208,31 @@ describe("P4-02 (#43): Cross-revision hybrid passage search with embedding versi
           embed: async () => new Array(64).fill(0.1),
         },
       });
-      expect(optInHybrid.searchMode).toBe("hybrid");
-      expect(optInHybrid.embeddingVersion).toBe("other-model-v9");
-      expect(optInHybrid.hits.length).toBeGreaterThanOrEqual(1);
-      expect(optInHybrid.hits.every((h) => h.vectorScore === 0)).toBe(true);
+      expect(optInHybridMismatch.searchMode).toBe("hybrid");
+      expect(optInHybridMismatch.embeddingVersion).toBe("other-model-v9");
+      expect(optInHybridMismatch.hits.length).toBeGreaterThanOrEqual(1);
+      expect(optInHybridMismatch.hits.every((h) => h.vectorScore === 0)).toBe(true);
+
+      const optInHybridMatch = await searchDocumentPassages(db, "user-viewer", "proj-alpha", {
+        query: "signed webhook",
+        enableVectorSearch: true,
+      });
+      expect(optInHybridMatch.searchMode).toBe("hybrid");
+      expect(optInHybridMatch.embeddingVersion).toBe("fixture-lexical-v1");
+      expect(optInHybridMatch.hits.some((h) => h.vectorScore > 0)).toBe(true);
+
+      // 9. asOf filter excludes revisions created after the requested timestamp.
+      const beforeAll = await searchDocumentPassages(db, "user-viewer", "proj-alpha", {
+        query: "signed webhook",
+        asOf: "2020-01-01T00:00:00.000Z",
+      });
+      expect(beforeAll.hits).toHaveLength(0);
+
+      const afterAll = await searchDocumentPassages(db, "user-viewer", "proj-alpha", {
+        query: "signed webhook",
+        asOf: "2099-01-01T00:00:00.000Z",
+      });
+      expect(afterAll.hits.length).toBeGreaterThanOrEqual(1);
     } finally {
       await app.close();
       await db.close();

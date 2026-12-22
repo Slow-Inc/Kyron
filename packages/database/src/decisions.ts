@@ -192,7 +192,9 @@ export async function confirmDecisionDraft(
         throw new ValidationError("Decision cannot be confirmed without at least one source");
       }
 
-      const effectiveAt = input.effectiveAt ?? new Date().toISOString();
+      const effectiveAt = input.effectiveAt
+        ? new Date(input.effectiveAt).toISOString()
+        : new Date().toISOString();
       const updatedRes = await tx.query<DecisionRow>(
         `UPDATE decisions
          SET status = 'confirmed',
@@ -272,7 +274,18 @@ export async function supersedeDecision(
       );
       const nextRevision = (maxRevRes.rows[0]?.max_rev ?? existing.revision_number) + 1;
       const newDecisionId = `dec-${randomUUID()}`;
-      const effectiveAt = input.effectiveAt ?? new Date().toISOString();
+      const effectiveAt = input.effectiveAt
+        ? new Date(input.effectiveAt).toISOString()
+        : new Date().toISOString();
+      if (existing.effective_at) {
+        const prevMs = new Date(existing.effective_at).getTime();
+        const nextMs = Date.parse(effectiveAt);
+        if (Number.isFinite(prevMs) && Number.isFinite(nextMs) && nextMs < prevMs) {
+          throw new ValidationError(
+            "Superseding effectiveAt must not be earlier than the previous decision's effectiveAt",
+          );
+        }
+      }
 
       const updatedPrevRes = await tx.query<DecisionRow>(
         `UPDATE decisions

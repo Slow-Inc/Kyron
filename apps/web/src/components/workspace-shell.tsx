@@ -1037,13 +1037,15 @@ export function WorkspaceShell({
 
                               {decision.status === "draft" && (
                                 <div className="mt-3 flex flex-wrap items-center gap-2">
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleConfirmDraft(decision.id)}
-                                    className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-                                  >
-                                    ทดลองยืนยันโดยไม่มีหลักฐาน (ต้องถูกบล็อก)
-                                  </button>
+                                  {decision.sourceLocators.length === 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleConfirmDraft(decision.id)}
+                                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                                    >
+                                      ทดลองยืนยันโดยไม่มีหลักฐาน (ต้องถูกบล็อก)
+                                    </button>
+                                  )}
                                   {views.documents.length > 0 && (
                                     <>
                                       <select

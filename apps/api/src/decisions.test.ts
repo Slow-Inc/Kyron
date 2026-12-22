@@ -293,13 +293,55 @@ describe("P4-03 (#44): Decision Memory confirmation, superseding & historical pr
       });
       expect(crossSupersedeRes.statusCode).toBe(403);
 
-      // 8d. Repeated query parameters are rejected cleanly with 400 (never 500).
+      // 8d. Repeated query parameters are rejected cleanly with 400 (never 500),
+      // includeDrafts=false omits draft revisions, and supersede rejects non-member reviewer or backdated effectiveAt (400).
       const repeatedKeyRes = await app.inject({
         method: "GET",
         url: "/api/v1/projects/proj-alpha/decisions?decisionKey=a&decisionKey=b",
         headers: { authorization: `Bearer ${leadToken}` },
       });
       expect(repeatedKeyRes.statusCode).toBe(400);
+
+      const noDraftsRes = await app.inject({
+        method: "GET",
+        url: "/api/v1/projects/proj-alpha/decisions?decisionKey=sync-transport&includeDrafts=false",
+        headers: { authorization: `Bearer ${leadToken}` },
+      });
+      expect(noDraftsRes.statusCode).toBe(200);
+      const { decisions: noDraftDecisions } = noDraftsRes.json() as {
+        decisions: DecisionRecord[];
+      };
+      expect(noDraftDecisions.every((d) => d.status !== "draft")).toBe(true);
+      expect(noDraftDecisions).toHaveLength(2);
+
+      const foreignSupersedeReviewerRes = await app.inject({
+        method: "POST",
+        url: `/api/v1/projects/proj-alpha/decisions/${current.id}/supersede`,
+        headers: { authorization: `Bearer ${leadToken}` },
+        payload: {
+          title: "Invalid reviewer supersede",
+          decision: "Should fail",
+          rationale: "Non-member reviewer",
+          sourceLocators: ["kyron://projects/proj-alpha/documents/doc-1/revisions/2"],
+          reviewerId: "user-other",
+        },
+      });
+      expect(foreignSupersedeReviewerRes.statusCode).toBe(400);
+
+      const backdatedSupersedeRes = await app.inject({
+        method: "POST",
+        url: `/api/v1/projects/proj-alpha/decisions/${current.id}/supersede`,
+        headers: { authorization: `Bearer ${leadToken}` },
+        payload: {
+          title: "Backdated supersede",
+          decision: "Should fail",
+          rationale: "Earlier than existing effectiveAt",
+          sourceLocators: ["kyron://projects/proj-alpha/documents/doc-1/revisions/2"],
+          reviewerId: "user-lead",
+          effectiveAt: "2026-09-01T00:00:00+07:00",
+        },
+      });
+      expect(backdatedSupersedeRes.statusCode).toBe(400);
 
       // 8e. DB immutability trigger blocks editing immutable fields on confirmed/superseded decisions.
       await expect(

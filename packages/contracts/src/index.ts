@@ -413,7 +413,7 @@ export const CreateDecisionDraftRequestSchema = z.object({
 
 export const ConfirmDecisionRequestSchema = z.object({
   reviewerId: z.string().trim().min(1),
-  effectiveAt: z.string().datetime().optional(),
+  effectiveAt: z.string().datetime({ offset: true }).optional(),
   sourceLocators: z.array(z.string().trim().min(1)).optional(),
 });
 
@@ -424,7 +424,7 @@ export const SupersedeDecisionRequestSchema = z.object({
   alternatives: z.array(z.string().trim().min(1)).default([]),
   sourceLocators: z.array(z.string().trim().min(1)).min(1),
   reviewerId: z.string().trim().min(1),
-  effectiveAt: z.string().datetime().optional(),
+  effectiveAt: z.string().datetime({ offset: true }).optional(),
 });
 
 export const DocumentPassageHitSchema = z.object({

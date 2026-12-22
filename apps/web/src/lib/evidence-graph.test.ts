@@ -149,4 +149,51 @@ describe("P4-05 (#46): buildEvidenceTraceChains", () => {
       sourceLocators: ["kyron://projects/proj-alpha/documents/doc-1/revisions/2"],
     });
   });
+
+  it("prefers confirmed revision for chain status and title even when a higher-numbered draft exists", () => {
+    const decisions: DecisionRecord[] = [
+      {
+        id: "dec-1",
+        projectId: "proj-alpha",
+        decisionKey: "sync-transport",
+        revisionNumber: 1,
+        title: "Confirmed Sync Transport",
+        decision: "Signed webhooks",
+        rationale: "Lower lag",
+        alternatives: [],
+        sourceLocators: ["https://github.com/Slow-Inc/Kyron/pull/101"],
+        status: "confirmed",
+        reviewerId: "user-lead",
+        effectiveAt: "2026-11-15T10:30:00.000Z",
+        supersededById: null,
+        supersededAt: null,
+        createdBy: "user-lead",
+        createdAt: "2026-11-15T10:30:00.000Z",
+      },
+      {
+        id: "dec-2",
+        projectId: "proj-alpha",
+        decisionKey: "sync-transport",
+        revisionNumber: 2,
+        title: "Unconfirmed Draft Proposal",
+        decision: "Experimental queue",
+        rationale: "Draft only",
+        alternatives: [],
+        sourceLocators: [],
+        status: "draft",
+        reviewerId: null,
+        effectiveAt: null,
+        supersededById: null,
+        supersededAt: null,
+        createdBy: "user-lead",
+        createdAt: "2026-12-01T10:00:00.000Z",
+      },
+    ];
+
+    const chains = buildEvidenceTraceChains(decisions, [], []);
+    expect(chains).toHaveLength(1);
+    expect(chains[0]?.currentStatus).toBe("confirmed");
+    expect(chains[0]?.title).toBe("Confirmed Sync Transport");
+    expect(chains[0]?.steps.map((s) => s.decision.status)).toEqual(["confirmed", "draft"]);
+  });
 });

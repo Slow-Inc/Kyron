@@ -122,6 +122,11 @@ BEGIN
 END;
 $$;
 
+REVOKE ALL ON FUNCTION kyron_list_active_github_bindings(text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION kyron_reconcile_github_webhook_for_project(
+  text, text, text, text, text, text, text, text, text, integer, text, text, text, text, timestamptz
+) FROM PUBLIC;
+
 GRANT EXECUTE ON FUNCTION kyron_list_active_github_bindings(text, text) TO kyron_app;
 GRANT EXECUTE ON FUNCTION kyron_reconcile_github_webhook_for_project(
   text, text, text, text, text, text, text, text, text, integer, text, text, text, text, timestamptz

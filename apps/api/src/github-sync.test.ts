@@ -235,7 +235,42 @@ describe("P2-02 (#33): Paginated GitHub bootstrap sync, freshness metadata, and 
       expect(fetchedCalls).toContain("commit:p2");
       expect(fetchedCalls).not.toContain("commit:p1");
 
-      // Cross-project user cannot browse activity (403).
+      // Cross-project user cannot browse activity (403); malformed pagination returns 400 (never 500).
+      const badPage = await app.inject({
+        method: "GET",
+        url: "/api/v1/projects/proj-alpha/github/activity?page=abc",
+        headers: { authorization: `Bearer ${devToken}` },
+      });
+      expect(badPage.statusCode).toBe(400);
+
+      const zeroPage = await app.inject({
+        method: "GET",
+        url: "/api/v1/projects/proj-alpha/github/activity?page=0",
+        headers: { authorization: `Bearer ${devToken}` },
+      });
+      expect(zeroPage.statusCode).toBe(400);
+
+      const hugePage = await app.inject({
+        method: "GET",
+        url: "/api/v1/projects/proj-alpha/github/activity?page=1000000000000000000",
+        headers: { authorization: `Bearer ${devToken}` },
+      });
+      expect(hugePage.statusCode).toBe(400);
+
+      const badPageSize = await app.inject({
+        method: "GET",
+        url: "/api/v1/projects/proj-alpha/github/activity?pageSize=0",
+        headers: { authorization: `Bearer ${devToken}` },
+      });
+      expect(badPageSize.statusCode).toBe(400);
+
+      const alphaPageSize = await app.inject({
+        method: "GET",
+        url: "/api/v1/projects/proj-alpha/github/activity?pageSize=abc",
+        headers: { authorization: `Bearer ${devToken}` },
+      });
+      expect(alphaPageSize.statusCode).toBe(400);
+
       const crossFeed = await app.inject({
         method: "GET",
         url: "/api/v1/projects/proj-alpha/github/activity",

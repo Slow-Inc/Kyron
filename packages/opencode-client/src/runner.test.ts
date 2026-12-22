@@ -199,4 +199,45 @@ describe("P3-01 (#37): Scoped OpenCode Go runner, expiring grants, cancel/timeou
     expect(aborted).toEqual(["sess-hung"]);
     expect(deleted).toEqual(["sess-hung"]);
   });
+
+  it("cleans up a late-resolving createSession after timeout", async () => {
+    const grants = new GrantStore();
+    const aborted: string[] = [];
+    const deleted: string[] = [];
+    let resolveLateSession!: (value: { id: string }) => void;
+
+    const transport: OpenCodeSessionTransport = {
+      async createSession() {
+        return new Promise<{ id: string }>((resolve) => {
+          resolveLateSession = resolve;
+        });
+      },
+      async prompt() {
+        return { text: "unused" };
+      },
+      async abortSession(sessionID) {
+        aborted.push(sessionID);
+        return true;
+      },
+      async deleteSession(sessionID) {
+        deleted.push(sessionID);
+      },
+    };
+
+    await expect(
+      runScopedAssistant({
+        transport,
+        grants,
+        scope: SCOPE_ALPHA,
+        prompt: "slow session create",
+        timeoutMs: 25,
+      }),
+    ).rejects.toBeInstanceOf(AssistantTimeoutError);
+
+    resolveLateSession({ id: "sess-late" });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(aborted).toEqual(["sess-late"]);
+    expect(deleted).toEqual(["sess-late"]);
+  });
 });

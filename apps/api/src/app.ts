@@ -71,6 +71,14 @@ export interface BuildAppOptions {
   assistantQuota?: UsageQuotaTracker;
 }
 
+function parsePositiveIntParam(raw: string | undefined, max: number): number | null | undefined {
+  if (raw === undefined) return undefined;
+  if (!/^\d+$/.test(raw)) return null;
+  const parsed = Number(raw);
+  if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > max) return null;
+  return parsed;
+}
+
 export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): FastifyInstance {
   const app = Fastify({ logger: false });
   const db = options.db;
@@ -645,12 +653,17 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       kind = parsedKind.data;
     }
 
+    const page = parsePositiveIntParam(query.page, 100_000);
+    if (page === null) return reply.code(400).send({ error: "Invalid page parameter" });
+    const pageSize = parsePositiveIntParam(query.pageSize, 100);
+    if (pageSize === null) return reply.code(400).send({ error: "Invalid pageSize parameter" });
+
     try {
       const result = await listGitHubActivity(db, actor.userId, projectId, {
         repositoryId: query.repositoryId,
         kind,
-        page: query.page ? Number.parseInt(query.page, 10) : undefined,
-        pageSize: query.pageSize ? Number.parseInt(query.pageSize, 10) : undefined,
+        page,
+        pageSize,
       });
       return result;
     } catch (error) {
@@ -683,6 +696,9 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     }
     if (eventName === "ping") {
       return reply.code(204).send();
+    }
+    if (eventName !== "pull_request" && eventName !== "issues") {
+      return reply.code(200).send({ status: "ignored_event", event: eventName });
     }
 
     let payload: Record<string, unknown>;
@@ -735,47 +751,43 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       return result;
     }
 
-    if (eventName === "issues") {
-      const issue = payload.issue as
-        | {
-            id?: string | number;
-            number?: number;
-            title?: string;
-            state?: string;
-            html_url?: string;
-            updated_at?: string;
-            user?: { login?: string };
-          }
-        | undefined;
-      if (
-        !issue?.id ||
-        typeof issue.number !== "number" ||
-        !issue.title ||
-        !issue.html_url ||
-        !issue.updated_at
-      ) {
-        return reply.code(400).send({ error: "Invalid issues payload" });
-      }
-      const result = await reconcileGitHubWebhook(db, {
-        deliveryId: deliveryId.trim(),
-        eventName,
-        installationId: String(installation.id),
-        repositoryId: String(repository.id),
-        kind: "issue",
-        item: {
-          externalId: `issue-${issue.number}`,
-          number: issue.number,
-          title: issue.title,
-          state: issue.state ?? "open",
-          author: issue.user?.login ?? "unknown",
-          url: issue.html_url,
-          sourceUpdatedAt: issue.updated_at,
-        },
-      });
-      return result;
+    const issue = payload.issue as
+      | {
+          id?: string | number;
+          number?: number;
+          title?: string;
+          state?: string;
+          html_url?: string;
+          updated_at?: string;
+          user?: { login?: string };
+        }
+      | undefined;
+    if (
+      !issue?.id ||
+      typeof issue.number !== "number" ||
+      !issue.title ||
+      !issue.html_url ||
+      !issue.updated_at
+    ) {
+      return reply.code(400).send({ error: "Invalid issues payload" });
     }
-
-    return reply.code(400).send({ error: `Unsupported GitHub event: ${eventName}` });
+    const result = await reconcileGitHubWebhook(db, {
+      deliveryId: deliveryId.trim(),
+      eventName,
+      installationId: String(installation.id),
+      repositoryId: String(repository.id),
+      kind: "issue",
+      item: {
+        externalId: `issue-${issue.number}`,
+        number: issue.number,
+        title: issue.title,
+        state: issue.state ?? "open",
+        author: issue.user?.login ?? "unknown",
+        url: issue.html_url,
+        sourceUpdatedAt: issue.updated_at,
+      },
+    });
+    return result;
   });
 
   app.post("/api/v1/projects/:projectId/api-plans/:planId/evidence", async (request, reply) => {

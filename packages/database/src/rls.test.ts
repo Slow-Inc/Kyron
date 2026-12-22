@@ -218,4 +218,33 @@ describe("@kyron/database PostgreSQL RLS & migrations (#26)", () => {
       await db.close();
     }
   });
+
+  it("revokes PUBLIC execute on all SECURITY DEFINER functions and grants only to kyron_app", async () => {
+    const db = new PGlite();
+    try {
+      await applyMigrations(db);
+      const signatures = [
+        "kyron_is_project_member(text)",
+        "kyron_is_project_manager(text)",
+        "kyron_resolve_user_by_identity(text, text)",
+        "kyron_is_project_editor(text)",
+        "kyron_claim_pending_outbox(integer)",
+        "kyron_mark_outbox_delivered(text)",
+        "kyron_record_outbox_attempt(text)",
+        "kyron_list_active_github_bindings(text, text)",
+        "kyron_reconcile_github_webhook_for_project(text, text, text, text, text, text, text, text, text, integer, text, text, text, text, timestamptz)",
+      ];
+
+      for (const sig of signatures) {
+        const priv = await db.query<{ pub: boolean; app: boolean }>(
+          `SELECT has_function_privilege('public', $1, 'EXECUTE') AS pub,
+                  has_function_privilege('kyron_app', $1, 'EXECUTE') AS app`,
+          [sig],
+        );
+        expect(priv.rows[0], `privilege check for ${sig}`).toEqual({ pub: false, app: true });
+      }
+    } finally {
+      await db.close();
+    }
+  });
 });

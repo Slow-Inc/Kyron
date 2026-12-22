@@ -12,9 +12,7 @@
 **สัญลักษณ์:** ✅ เสร็จแล้ว รอ merge · 🚧 กำลังทำ · 🟢 เริ่มได้เลยตอนนี้ · 🟡 ติด gate (ต้องมีคน,
 credential หรือ layer อื่นก่อน) · 🔴 **UNTRACKED** (ไม่มี GitHub issue — เสี่ยงตกหล่นที่สุด)
 
-**Tier:** Seed (`t4-project-bootstrap`) · กำลังติดตั้ง operating layer และยัง**ไม่มีโค้ด product** —
-`apps/` กับ `packages/` ยังไม่เกิด; สิ่งที่บอกหน้าตา layout ที่จะได้มีอยู่ที่เดียวคือ
-`docs/MASTER_PLAN_V1.0.md` §15
+**Tier:** Phase 1 (G1 Core Foundation) — มี monorepo (`apps/{api,web}`, `packages/{config,contracts,database}`) พร้อม PostgreSQL RLS, ADR 0002 และ CI ครบชุดแล้ว (อ้างอิง layout ใน `docs/MASTER_PLAN_V1.0.md` §15)
 
 ---
 
@@ -28,9 +26,9 @@ credential หรือ layer อื่นก่อน) · 🔴 **UNTRACKED** (�
 
 | รายการ | สถานะ | Gate | งานถัดไป |
 |---|---|---|---|
-| **Code CI checks** — check ที่ required วันนี้คือ `docs` (markdownlint-cli2 ผ่าน `bun run docs:lint`, config `.markdownlint-cli2.jsonc`) และ `guards` (`check-issue-ref` + `check-gate-ledger` + unit test ใน `tests/ci`) และตั้งแต่ #75 มี `opencode-gate` (OpenCode merge gate); พอมีโค้ดแล้วเปลี่ยนเป็น job `lint` / `typecheck` / `test` / `build` ของจริง | 🟢 | เริ่มเมื่อโค้ดแรกใน `apps/` หรือ `packages/` ลง; pattern: `xeno-skills` → `t4-project-bootstrap` → `references/ci-cd-layer.md` | เมื่อมี package แรก: เพิ่ม job สี่ตัวใน `.github/workflows/t4-verify.yml`, อัปเดต required checks บน `main`, แล้วให้ `.claude/t4.json` → `verify` ชี้คำสั่งเร็วฝั่ง local ตัวเดียวกัน |
+| **Code CI checks** — `.github/workflows/t4-verify.yml` รัน `docs`, `guards` (`check-issue-ref` + `check-gate-ledger` + `tests/ci`), `lint`, `typecheck`, `test`, `build` และ `opencode-review.yml` รัน `opencode-gate` (#75) | ✅ เพิ่มครบใน PR #86 | `.claude/t4.json` `verify` ชี้ `bun run verify && bun run build` ตรงกับ CI แล้ว; รอเพิ่ม `lint`/`typecheck`/`test`/`build` เข้า ruleset `T4 main gate` หลัง PR #86 merge | หลัง PR #86 merge ให้เพิ่ม 4 checks เข้า `T4 main gate` ruleset |
 | **#2 ขั้นตอนภายนอกของ OpenCode** — (1) ติดตั้ง OpenCode GitHub App บน repo นี้ (`https://github.com/apps/opencode-agent`, *Only select repositories*); (2) สร้าง OpenCode Console service account สองตัว (Pull requests + branch `main`); (3) เก็บ client ID ไว้เป็น repository variable `OPENCODE_PR_CLIENT_ID` และ `OPENCODE_AUTOMATION_CLIENT_ID`; (4) พิสูจน์ว่า `opencode-agent[bot]` โพสต์ review ที่ head SHA ของ PR จริง; (5) พลิก `"requireOpenCodeReview": true` ใน `.claude/t4.json` | ✅ เปิด gate แล้ว | Console service account 2 ตัว, repo variable 2 ตัว และ GitHub App พร้อม; `opencode-agent[bot]` โพสต์ review จริงที่ head SHA แล้ว (ลำดับรอบและ run id อยู่ใน `DONE.md` และ `docs/agents/opencode-setup.md`) และเปิด `"requireOpenCodeReview": true` ใน `.claude/t4.json` แล้ว (PR #71) | ปิด #2 เมื่อ PR #71 ผ่าน review สะอาดและ merge เข้า `main` |
-| **[ADR 0001](adr/0001-required-checks-mechanism.md) — บังคับ required checks บน `main`** — rule `pull_request` ของ ruleset API ถูกปฏิเสธ 422 บน repo นี้ จึงใช้ ruleset `T4 main gate` (`id 29153481`: deletion, non_fast_forward, required checks) เสริมด้วย classic branch protection (required PR, strict, block force-push/deletion, conversation resolution) | ✅ | ยืนยันด้วย `gh api repos/Slow-Inc/Team-Knowledge/rulesets` และ `gh api repos/Slow-Inc/Team-Knowledge/branches/main/protection` เมื่อ 2026-12-10 · check contexts `docs` + `guards` · เพิ่ม `opencode-gate` เมื่อ 2026-12-20 (#75) | เมื่อ GitHub รับ rule `pull_request` ให้รวมเป็น ruleset เดียวแล้ว supersede ADR 0001 · **ทดสอบแล้ว 2026-12-10:** `git push origin HEAD:main` ถูกปฏิเสธ `Changes must be made through a pull request` (exit 1) |
+| **[ADR 0001](adr/0001-required-checks-mechanism.md) — บังคับ required checks บน `main`** — rule `pull_request` ของ ruleset API ถูกปฏิเสธ 422 บน repo นี้ จึงใช้ ruleset `T4 main gate` (`id 29153481`: deletion, non_fast_forward, required checks) เสริมด้วย classic branch protection (required PR, block force-push/deletion, conversation resolution; strict ปิดทั้งสองชั้นตั้งแต่ #88) | ✅ | ยืนยันด้วย `gh api repos/Slow-Inc/Team-Knowledge/rulesets` และ `gh api repos/Slow-Inc/Team-Knowledge/branches/main/protection` เมื่อ 2026-12-10 · check contexts `docs` + `guards` · เพิ่ม `opencode-gate` เมื่อ 2026-12-20 (#75) | เมื่อ GitHub รับ rule `pull_request` ให้รวมเป็น ruleset เดียวแล้ว supersede ADR 0001 · **ทดสอบแล้ว 2026-12-10:** `git push origin HEAD:main` ถูกปฏิเสธ `Changes must be made through a pull request` (exit 1) |
 
 ## Track 3 — Governance และ product
 

@@ -16,7 +16,7 @@ bun install --frozen-lockfile --ignore-scripts
 bun run test:opencode
 ```
 
-`bun run verify` ตรวจ Markdown (`docs:lint`) แล้วรันชุดทดสอบ Phase 0 ทั้ง 6 ชุดใน `spikes/` (`test:opencode`, `test:discord`, `test:voice`, `test:github`, `test:calendar`, `test:providers`) เมื่อเปลี่ยนรุ่นให้ปรับทั้งสองแพ็กเกจ
+ใช้ `bun run test:spikes` เพื่อรันชุดทดสอบ Phase 0 spikes ทั้งหมด (ดูรายชื่อ script ล่าสุดใน `package.json`) ส่วน `bun run verify` ตรวจ `docs:lint`, `lint`, `typecheck` และ `test` ของ monorepo เมื่อเปลี่ยนรุ่นให้ปรับทั้งสองแพ็กเกจ
 และค่าที่ตรวจใน [runtime.test.mjs](../spikes/opencode/runtime.test.mjs) แล้วทดสอบซ้ำ
 
 [Fixture](../spikes/opencode/fixture.mjs) เรียก binary จาก `node_modules/opencode-windows-x64/bin/`
@@ -49,7 +49,7 @@ bun run test:opencode
 
 ทดสอบเมื่อ 14 ธันวาคม 2026 ในสภาพแวดล้อมเดียวกับ P0-01 เดิมใช้ `@modelcontextprotocol/sdk` 1.29.0
 และ `zod` 4.3.6 ต่อมาเมื่อ 20 ธันวาคม 2026 อัปเกรดเป็น `@modelcontextprotocol/sdk` 1.32.0 และ `zod` 4.6.6
-เพื่อปิด CVE และทดสอบซ้ำครบทั้ง 6 ชุดใน `spikes/` ผ่าน 66/66 กรณี (รันเฉพาะ OpenCode/MCP ด้วย `bun run test:opencode` หรือรันครบทุกชุดด้วย `bun run verify`)
+เพื่อปิด CVE (`CVE-2023-54404` สำหรับ `zod`, `CVE-2026-104850`/`111767`/`111769`/`111771` สำหรับ `@modelcontextprotocol/sdk`) และทดสอบซ้ำครบทั้ง 6 ชุดใน `spikes/` ผ่าน 68/68 กรณี (รันเฉพาะ OpenCode/MCP ด้วย `bun run test:opencode` หรือรันครบทุกชุดด้วย `bun run test:spikes`)
 
 [Gateway จำลอง](../spikes/opencode/gateway.mjs) ให้สิทธิ์หนึ่งชุดต่อหนึ่ง OpenCode process สำหรับงานเดียว
 โดยผูก token สุ่มกับ tenant, project, actor, conversation และ policy version บนเซิร์ฟเวอร์
@@ -77,7 +77,7 @@ bun run test:opencode
 
 วันที่ 14 ธันวาคม 2026 ใช้ Node.js 26.1.0, Bun 1.4.5 และ `discord.js` 14.28.1 บน Windows x64
 รัน `bun run test:discord` สำหรับ [ชุดทดสอบจำลอง](../spikes/discord/sandbox.test.mjs)
-หรือ `bun run verify` สำหรับทุกชุด ทั้งสองคำสั่งทำงานได้โดยไม่เชื่อมต่อ Discord
+หรือ `bun run test:spikes` สำหรับทุกชุด ทั้งสองคำสั่งทำงานได้โดยไม่เชื่อมต่อ Discord
 
 ทดสอบในเครื่องผ่าน 6 กรณี ครอบคลุมการตรวจค่าตั้งต้น การตรวจสิทธิ์ การลงทะเบียนคำสั่งใน guild
 การกรอง mention การผูกปุ่มกับผู้ใช้และคำขอ และการปฏิเสธปุ่มเก่าหรือหมดอายุ
@@ -140,7 +140,7 @@ Gateway รับ mention จากบัญชีทดสอบและข้
 
 ## P0-05a GitHub webhook sandbox
 
-ใช้ Node.js 26.1.0 และ Zod (เดิม 4.3.6, อัปเกรดและทดสอบซ้ำบน 4.6.6 เมื่อ 20 ธันวาคม 2026: `bun run test:github` ผ่านรวม 16/16 กรณี) ทดสอบด้วย `bun run test:github` โดยไม่เปิดพอร์ต
+ใช้ Node.js 26.1.0 และ Zod (เดิม 4.3.6, อัปเกรดเป็น 4.6.6 เมื่อ 20 ธันวาคม 2026) ทดสอบด้วย `bun run test:github` ผ่านรวม 16/16 กรณีโดยไม่เปิดพอร์ต
 และไม่ใช้ข้อมูลรับรอง GitHub จริง ดู [งาน #20](https://github.com/Slow-Inc/Team-Knowledge/issues/20)
 และ [ชุดทดสอบ](../spikes/github/webhook.test.mjs)
 

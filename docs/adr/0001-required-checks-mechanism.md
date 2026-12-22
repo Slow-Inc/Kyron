@@ -68,6 +68,18 @@ PR อื่นยังไม่ต้องมี approval)
 ความไว้ใจคนที่มีสิทธิ์ write ซึ่งวันที่ 2026-12-21 มี admin 4 บัญชี (อ่านจาก
 `gh api repos/Slow-Inc/Kyron/collaborators`) การลดสิทธิ์บัญชีที่ไม่ได้พัฒนา repo นี้จะลดความเสี่ยงนี้ได้ แต่เป็นการตัดสินใจของ owner
 
+**Update 2026-12-21 (#88):** ปิด strict บน classic branch protection แล้ว
+(`gh api repos/Slow-Inc/Kyron/branches/main/protection/required_status_checks` → `"strict":false`)
+เพราะ strict ทำให้ทุก PR ต้อง Update branch ทุกครั้งที่ `main` ขยับ ซึ่งสร้าง head ใหม่และทำให้ OpenCode ต้อง review
+ใหม่ทุกรอบ ส่วน ruleset `29153481` ถูกตั้ง `strict_required_status_checks_policy` เป็น `false` เมื่อ 21:23:38 (+07)
+แต่ version ถัดมา (21:23:53, `gh api repos/Slow-Inc/Kyron/rulesets/29153481/history`) ตั้งกลับเป็น `true` และเพิ่ม
+`lint`/`typecheck`/`test`/`build` เป็น required check owner (xenodeve) จึงสั่งคืนค่า: version `63911325` (23:37:51) ตั้ง strict เป็น `false` และ required check เหลือ `docs`/`guards`/`opencode-gate` (อ่านกลับแล้ว) เพราะ check ทั้งสี่รันเฉพาะเมื่อแก้โค้ด PR ที่แก้แค่ docs จะรอ check เหล่านั้นตลอดไป การกันไม่ให้แก้ gate ทับกันอีกอยู่ใน #91
+
+**Update 2026-12-22 (#81):** owner ให้ PR ของ agent merge เองเมื่อ gate เขียว โดยไม่มี dev กำกับ จึงเปิด `allow_auto_merge`
+ของ repo และปิด `required_conversation_resolution` บน classic branch protection (อ่านกลับแล้ว ค่าอื่นไม่เปลี่ยน)
+เพราะมันทำให้ thread ระดับ minor/nit ขวาง merge ทั้งที่ `opencode-gate` นับเฉพาะ blocker/major (#88) ผลที่ยอมรับ:
+thread ที่คนเปิดเองไม่ขวาง merge แล้ว
+
 ## Alternatives considered (ทางเลือกที่พิจารณาแล้ว)
 
 - **ruleset เดียวครบทุก rule.** Rejected — API ปฏิเสธ rule `pull_request` บน repo นี้ด้วย 422 ทั้งสี่
@@ -80,7 +92,7 @@ PR อื่นยังไม่ต้องมี approval)
 
 ## Consequences (ผลที่ตามมา)
 
-- merge เข้า `main` ต้องผ่าน PR และ check `docs` + `guards` + `opencode-gate` (ตั้งแต่ #75) ต้องเขียวบน head ที่ up-to-date;
+- merge เข้า `main` ต้องผ่าน PR และ check `docs` + `guards` + `opencode-gate` (ตั้งแต่ #75) ต้องเขียว (ไม่ต้อง up-to-date ตั้งแต่ #88 เพราะปิด strict แล้ว);
   push ตรง, force-push และการลบ `main` ถูกปฏิเสธ (ยืนยันด้วย `gh api .../branches/main/protection`
   แล้ว ไม่ใช่สันนิษฐาน)
 - ใครจะเพิ่ม required check ของโค้ด (`lint` / `typecheck` / `test` / `build`) ต้องเพิ่มใน **ทั้งสองที่**

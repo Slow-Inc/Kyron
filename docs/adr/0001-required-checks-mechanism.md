@@ -51,6 +51,13 @@ PR อื่นยังไม่ต้องมี approval)
 เอง collaborator ที่ push ได้จึงแก้ job ให้ผ่านได้ (ดู `docs/agents/workflow.md` → Limits) จึงเปิด
 `require_code_owner_reviews` บน classic branch protection คู่กับ `.github/CODEOWNERS` ที่ครอบ `.github/`, `.claude/` และไฟล์ที่ required check รันหรืออ่าน (#79)
 
+**Update 2026-12-21 (#88):** ปิด strict บน classic branch protection แล้ว
+(`gh api repos/Slow-Inc/Kyron/branches/main/protection/required_status_checks` → `"strict":false`)
+เพราะ strict ทำให้ทุก PR ต้อง Update branch ทุกครั้งที่ `main` ขยับ ซึ่งสร้าง head ใหม่และทำให้ OpenCode ต้อง review
+ใหม่ทุกรอบ ส่วน ruleset `29153481` ถูกตั้ง `strict_required_status_checks_policy` เป็น `false` เมื่อ 21:23:38 (+07)
+แต่ version ถัดมา (21:23:53, `gh api repos/Slow-Inc/Kyron/rulesets/29153481/history`) ตั้งกลับเป็น `true` และเพิ่ม
+`lint`/`typecheck`/`test`/`build` เป็น required check owner (xenodeve) จึงสั่งคืนค่า: version `63911325` (23:37:51) ตั้ง strict เป็น `false` และ required check เหลือ `docs`/`guards`/`opencode-gate` (อ่านกลับแล้ว) เพราะ check ทั้งสี่รันเฉพาะเมื่อแก้โค้ด PR ที่แก้แค่ docs จะรอ check เหล่านั้นตลอดไป การกันไม่ให้แก้ gate ทับกันอีกอยู่ใน #91
+
 ## Alternatives considered (ทางเลือกที่พิจารณาแล้ว)
 
 - **ruleset เดียวครบทุก rule.** Rejected — API ปฏิเสธ rule `pull_request` บน repo นี้ด้วย 422 ทั้งสี่
@@ -63,7 +70,7 @@ PR อื่นยังไม่ต้องมี approval)
 
 ## Consequences (ผลที่ตามมา)
 
-- merge เข้า `main` ต้องผ่าน PR และ check `docs` + `guards` + `opencode-gate` (ตั้งแต่ #75) ต้องเขียวบน head ที่ up-to-date;
+- merge เข้า `main` ต้องผ่าน PR และ check `docs` + `guards` + `opencode-gate` (ตั้งแต่ #75) ต้องเขียว (ไม่ต้อง up-to-date ตั้งแต่ #88 เพราะปิด strict แล้ว);
   push ตรง, force-push และการลบ `main` ถูกปฏิเสธ (ยืนยันด้วย `gh api .../branches/main/protection`
   แล้ว ไม่ใช่สันนิษฐาน)
 - ใครจะเพิ่ม required check ของโค้ด (`lint` / `typecheck` / `test` / `build`) ต้องเพิ่มใน **ทั้งสองที่**

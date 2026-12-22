@@ -71,7 +71,7 @@ Each job runs the shared OpenCode action:
 
 **Which skills run is computed, not chosen by the model.** `post.py` reads `conditionalSkills` from `.github/opencode/config.json`: `code-review`, `scrutinize` and `simplify` run on every review, `t4-gates` runs last, `security-review` runs when a changed path matches the security pattern (`.env`, `.github/`, `.claude/`, `.opencode/`, `.githooks/`), `test-quality` runs on code changes, and `architecture-audit` runs in the weekly audit only. The prompt names the skills to run and the ones to skip with their reason. `karpathy-guidelines` is applied by the prompt and by `simplify`.
 
-The summary ends with **`Verdict: <n> blocker, <n> major`**, computed by `post.py` — it counts every `[blocker]`/`[major]` tag in the summary and inline bodies, overcounting rather than undercounting. A review missing a section for a skill that ran, or the `Skipped:` line, is not posted. The merge gate parses that line, in the hook and in the `opencode-gate` CI job that runs the hook: do not change the format without changing `.claude/hooks/t4-opencode-gate`.
+The summary ends with **`Verdict: <n> blocker, <n> major`**, computed by `post.py` — it counts each summary or inline-body line that opens with a `[blocker]`/`[major]` tag (after optional list, numbered, quote, heading or table-cell markers, bold, one short `label:` and a backtick), so a tag quoted inside another finding does not count; inline JSON that could not be parsed counts every tag in it (#88). A review missing a section for a skill that ran, or the `Skipped:` line, is not posted. The merge gate parses that line, in the hook and in the `opencode-gate` CI job that runs the hook: do not change the format without changing `.claude/hooks/t4-opencode-gate`.
 
 ### When OpenCode is unavailable
 
@@ -101,7 +101,7 @@ This is the before-merge review policy. It supersedes any wording that calls the
 
 | Case | Review | What the gate checks |
 |---|---|---|
-| Every PR | OpenCode: the `review` check, posted by `opencodeBotLogin` (`opencode-agent[bot]`) | The latest review at the head SHA ends with `Verdict: 0 blocker, 0 major`, and every thread the bot opened on the PR, in any round, is resolved and either answered by you or outdated |
+| Every PR | OpenCode: the `review` check, posted by `opencodeBotLogin` (`opencode-agent[bot]`) | The latest review at the head SHA ends with `Verdict: 0 blocker, 0 major`, and every thread the bot opened with `[blocker]` or `[major]`, in any round, is resolved and either answered or outdated. Other threads (`[minor]`, `[nit]`, untagged) are advisory |
 | A changed file (or a rename's old path) matches `riskPaths` | OpenCode **plus** one independent subagent review | A PR comment whose first line is `<!-- t4:independent-review head=<sha> -->`, followed by the findings and how each was handled |
 | OpenCode is down — model 429, App-token failure, timeout, or the `review` check finished without a review for an infra reason | Fallback self-review with subagents: `code-review`, `scrutinize`, `simplify`, plus `security-review` when relevant | A PR comment whose first line is `<!-- t4:opencode-fallback head=<sha> reason="<cause>" -->`, **and** the independent-review comment, both at the head SHA. A **completed** `review` check at the head is also required, so the fallback cannot be used while OpenCode is still running |
 
@@ -121,7 +121,7 @@ Run it as **the only command in the tool call**, with plain `gh` (no path, no ca
 
 1. **Push.** OpenCode reviews the new head. Wait for it: `gh pr checks <n> --watch`.
 2. **Read the latest review at the current head:** `gh api repos/Slow-Inc/Team-Knowledge/pulls/<n>/reviews`, author `opencode-agent[bot]`, `commit_id` = head SHA. Read its summary, its last line `Verdict: <n> blocker, <n> major`, and its inline threads. A finding can live only in the summary, because inline comments are capped at 15.
-3. **Handle every finding.** Fix it if it is valid; otherwise reply on its thread with the reason. Then **resolve the thread**. A resolved thread passes only with your reply, or when it is outdated because the fix changed its line. Thread ids come from `pullRequest.reviewThreads { id isResolved }` in GraphQL; resolve with `gh api graphql -f query='mutation{resolveReviewThread(input:{threadId:"<id>"}){thread{isResolved}}}'`.
+3. **Handle every blocker and major finding.** Fix it if it is valid; otherwise reply on its thread with the reason. Then **resolve the thread**. `[minor]` and `[nit]` threads do not block; handle them if they are worth it. A resolved blocker/major thread passes only with a reply, or when it is outdated because the fix changed its line. Thread ids come from `pullRequest.reviewThreads { id isResolved }` in GraphQL; resolve with `gh api graphql -f query='mutation{resolveReviewThread(input:{threadId:"<id>"}){thread{isResolved}}}'`.
 4. **If you pushed a fix, go back to step 1.** The new head needs its own review with `Verdict: 0 blocker, 0 major`. Threads from older rounds still count.
 5. **Merge only when the gate passes**, with the command above. On a risk-path PR, re-post the independent-review comment after each push, naming the new head.
 6. **Round cap.** `opencodeMaxRounds` (default 5) caps the loop, counted as OpenCode reviews on distinct commits. Above the cap a failing gate says **stop and ask the owner**: do not push another round; report the open findings and wait.
@@ -129,7 +129,7 @@ Run it as **the only command in the tool call**, with plain `gh` (no path, no ca
 
 ### Markers
 
-Post each marker as the **first line** of its own comment, from your own account (`gh pr comment <n> --body-file <file>`). The gate ignores a marker in a code fence, a blockquote or a later line, and accepts it only when the author is not a bot and is `OWNER`, `MEMBER` or `COLLABORATOR`, the SHA is the full 40-character head, the fallback `reason` is a real cause (not empty, not `...`), and the independent-review comment has text below the marker. The block message prints markers with placeholders only, so pasting it satisfies nothing.
+Post each marker as the **first line** of its own comment, from your own account (`gh pr comment <n> --body-file <file>`). The gate ignores a marker in a code fence, a blockquote or a later line, and accepts it only when the author is not a bot and is `OWNER`, `MEMBER` or `COLLABORATOR` or has `admin`, `maintain` or `write` permission on the repo (the PR author without that access does not count), the SHA is the full 40-character head, the fallback `reason` is a real cause (not empty, not `...`), and the independent-review comment has text below the marker. The block message prints markers with placeholders only, so pasting it satisfies nothing.
 
 ```text
 <!-- t4:independent-review head=<40-char head sha> -->
@@ -157,6 +157,7 @@ With the gate on, `code-review=ran` and `scrutinize=ran` mean OpenCode reviewed 
 - **How it blocks.** A PreToolUse `deny` JSON on stdout with exit 0, like `t4-gate`, never an exit code: on Windows `run-hook.cmd` runs `exit /b %ERRORLEVEL%` inside a `( … )` block, which expands to 0 at parse time. Allow = exit 0 with empty stdout.
 - **Fail closed:** a `gh` or API error, GraphQL `errors`, a checker crash, output that is not one deny object, an unexpected exit or signal, perl missing while the switch is on locally, the 100 s `gh` budget, and a hook timeout (`timeout: 150`, `onFailure: "block"`).
 - **"Trusted" is identity-based.** The agent posts as the OWNER account too, so a trusted reply does not prove a human wrote it.
+- **Who can answer a thread** (#88): anyone with `admin`, `maintain` or `write` permission, and the PR's own author. A private org member shows as `CONTRIBUTOR` to CI's `GITHUB_TOKEN`, so when the association is not `OWNER`/`MEMBER`/`COLLABORATOR` the gate asks `repos/<o>/<r>/collaborators/<login>/permission`; a failed lookup leaves the reply untrusted (fail closed). The PR author's reply counts too. It can close an old-round thread with a reason, but not a `major` that the latest review at the head still reports: the verdict rule blocks that on its own. Markers need the repo permission; the PR author alone is not enough. **Fork PRs:** the `review` job runs only for same-repo branches (`opencode-review.yml`, `head.repo.full_name == github.repository`), so a fork PR gets no OpenCode review, and someone with write access must post the fallback and independent-review markers after reviewing it.
 - **A text hook cannot see indirect forms:** `$(…)`, a variable holding the command, encoded commands, a script written in one call and run in another. The ruleset is the backstop.
 - `run-hook.cmd` exits 0 when bash is missing (fail-open), one more reason the gate relies on the deny JSON.
 - Review threads are read 100 per page, every page, inside the 100 s `gh` budget (#85). If GitHub reports another page but gives no new cursor, or the reply has no `pageInfo`, the gate blocks. A thread with more than 50 comments is read up to its first 50, so a trusted reply after that is not seen (fail closed).
@@ -242,7 +243,7 @@ layer นี้ถูกติดตั้งใน PR bootstrap: workflow อ�
 
 **skill ที่จะรันถูกคำนวณไว้ ไม่ใช่ model เลือกเอง** `post.py` อ่าน `conditionalSkills` จาก `.github/opencode/config.json`: `code-review`, `scrutinize` และ `simplify` รันทุก review, `t4-gates` รันสุดท้าย, `security-review` รันเมื่อ path ที่เปลี่ยนตรง pattern ความปลอดภัย (`.env`, `.github/`, `.claude/`, `.opencode/`, `.githooks/`), `test-quality` รันเมื่อมีการเปลี่ยนโค้ด และ `architecture-audit` รันเฉพาะ audit รายสัปดาห์ prompt ระบุ skill ที่ต้องรันและ skill ที่ถูกข้ามพร้อมเหตุผล `karpathy-guidelines` ถูกใช้ผ่าน prompt และผ่าน `simplify`
 
-summary จบด้วย **`Verdict: <n> blocker, <n> major`** ซึ่ง `post.py` คำนวณ (นับทุก tag `[blocker]`/`[major]` ใน summary และ body ของ inline นับเกินดีกว่านับขาด) review ที่ขาด section ของ skill ที่รัน หรือขาดบรรทัด `Skipped:` จะไม่ถูกโพสต์ · merge gate อ่านบรรทัดนี้ ทั้งใน hook และใน job CI `opencode-gate` ที่รัน hook ตัวนั้น อย่าเปลี่ยนรูปแบบโดยไม่แก้ `.claude/hooks/t4-opencode-gate` ด้วย
+summary จบด้วย **`Verdict: <n> blocker, <n> major`** ซึ่ง `post.py` คำนวณ (นับบรรทัดใน summary หรือ body ของ inline ที่ขึ้นต้นด้วย tag `[blocker]`/`[major]` ยอมให้มี list, ตัวเลข, quote, heading หรือ table marker, ตัวหนา, `label:` สั้นๆ หนึ่งอัน และ backtick นำหน้า tag ที่ถูกยกมาอ้างกลางข้อความของ finding อื่นจึงไม่นับ ส่วน inline JSON ที่ parse ไม่ได้จะนับทุก tag ในนั้น (#88)) review ที่ขาด section ของ skill ที่รัน หรือขาดบรรทัด `Skipped:` จะไม่ถูกโพสต์ · merge gate อ่านบรรทัดนี้ ทั้งใน hook และใน job CI `opencode-gate` ที่รัน hook ตัวนั้น อย่าเปลี่ยนรูปแบบโดยไม่แก้ `.claude/hooks/t4-opencode-gate` ด้วย
 
 ### เมื่อ OpenCode ใช้งานไม่ได้
 
@@ -272,7 +273,7 @@ idle budget คือระยะเผื่อเหนือ model turn ห�
 
 | กรณี | Review | หลักฐานที่ gate ตรวจ |
 |---|---|---|
-| ทุก PR | OpenCode: check `review` ที่โพสต์โดย `opencodeBotLogin` (`opencode-agent[bot]`) | review ล่าสุดที่ head SHA จบด้วย `Verdict: 0 blocker, 0 major` และทุก thread ที่ bot เปิดใน PR ไม่ว่ารอบไหน ถูก resolve แล้ว และมีคำตอบจากเรา หรือเป็น outdated |
+| ทุก PR | OpenCode: check `review` ที่โพสต์โดย `opencodeBotLogin` (`opencode-agent[bot]`) | review ล่าสุดที่ head SHA จบด้วย `Verdict: 0 blocker, 0 major` และทุก thread ที่ bot เปิดโดยติด `[blocker]` หรือ `[major]` ไม่ว่ารอบไหน ถูก resolve แล้ว และมีคำตอบ หรือเป็น outdated ส่วน thread อื่น (`[minor]`, `[nit]`, ไม่มี tag) เป็นแค่คำแนะนำ |
 | ไฟล์ที่เปลี่ยน (หรือ path เดิมของไฟล์ที่ rename) ตรงกับ `riskPaths` | OpenCode **บวก** review อิสระจาก subagent อีกหนึ่งครั้ง | comment ใน PR ที่บรรทัดแรกคือ `<!-- t4:independent-review head=<sha> -->` ตามด้วยสิ่งที่พบและวิธีจัดการแต่ละข้อ |
 | OpenCode ใช้ไม่ได้ — model ตอบ 429, App token ล้ม, timeout หรือ check `review` จบโดยไม่มี review เพราะเหตุด้าน infra | review ตัวเองแบบสำรองด้วย subagent: `code-review`, `scrutinize`, `simplify` บวก `security-review` เมื่อเกี่ยวข้อง | comment ใน PR ที่บรรทัดแรกคือ `<!-- t4:opencode-fallback head=<sha> reason="<cause>" -->` **และ** comment independent-review ทั้งคู่ที่ head SHA ต้องมี check run `review` ที่ head ซึ่ง **จบแล้ว** ด้วย จึงใช้ทางสำรองระหว่างที่ OpenCode ยังทำงานอยู่ไม่ได้ |
 
@@ -292,7 +293,7 @@ gh pr merge <number|PR URL> --squash --match-head-commit <head sha>
 
 1. **Push** แล้ว OpenCode จะ review head ใหม่ รอด้วย `gh pr checks <n> --watch`
 2. **อ่าน review ล่าสุดที่ head ปัจจุบัน:** `gh api repos/Slow-Inc/Team-Knowledge/pulls/<n>/reviews` ผู้เขียน `opencode-agent[bot]` และ `commit_id` = head SHA อ่าน summary บรรทัดสุดท้าย `Verdict: <n> blocker, <n> major` และ inline thread ทั้งหมด ข้อที่พบอาจอยู่แค่ใน summary เพราะ inline comment มีเพดาน 15 ข้อ
-3. **จัดการทุกข้อ** ถ้าถูกต้องให้แก้ ถ้าไม่แก้ให้ตอบใน thread พร้อมเหตุผล แล้ว **resolve thread** thread ที่ resolve แล้วจะผ่านก็ต่อเมื่อมีคำตอบของเรา หรือเป็น outdated เพราะการแก้เปลี่ยนบรรทัดนั้น id ของ thread มาจาก `pullRequest.reviewThreads { id isResolved }` ใน GraphQL และ resolve ด้วย `gh api graphql -f query='mutation{resolveReviewThread(input:{threadId:"<id>"}){thread{isResolved}}}'`
+3. **จัดการทุกข้อที่เป็น blocker และ major** ถ้าถูกต้องให้แก้ ถ้าไม่แก้ให้ตอบใน thread พร้อมเหตุผล แล้ว **resolve thread** thread `[minor]` และ `[nit]` ไม่ block จะจัดการก็ต่อเมื่อเห็นว่าคุ้ม thread blocker/major ที่ resolve แล้วจะผ่านก็ต่อเมื่อมีคำตอบ หรือเป็น outdated เพราะการแก้เปลี่ยนบรรทัดนั้น id ของ thread มาจาก `pullRequest.reviewThreads { id isResolved }` ใน GraphQL และ resolve ด้วย `gh api graphql -f query='mutation{resolveReviewThread(input:{threadId:"<id>"}){thread{isResolved}}}'`
 4. **ถ้า push การแก้ ให้กลับไปข้อ 1** head ใหม่ต้องมี review ของตัวเองที่ได้ `Verdict: 0 blocker, 0 major` และ thread จากรอบก่อนยังนับอยู่
 5. **merge เมื่อ gate ผ่านเท่านั้น** ด้วยคำสั่งข้างบน ถ้า PR แตะ risk path ให้โพสต์ comment independent-review ใหม่หลังทุกครั้งที่ push โดยระบุ head ใหม่
 6. **เพดานรอบ** `opencodeMaxRounds` (ค่าเริ่มต้น 5) จำกัด loop โดยนับจากจำนวน review ของ OpenCode บน commit ที่ต่างกัน ถ้าเกินเพดานแล้ว gate ยังไม่ผ่าน มันจะบอกให้ **หยุดและถาม owner** ห้าม push รอบใหม่ ให้รายงานข้อที่ยังค้างแล้วรอ
@@ -300,7 +301,7 @@ gh pr merge <number|PR URL> --squash --match-head-commit <head sha>
 
 ### Marker
 
-โพสต์ marker แต่ละตัวเป็น **บรรทัดแรก** ของ comment ของมันเอง จากบัญชีของเรา (`gh pr comment <n> --body-file <file>`) gate ไม่สนใจ marker ที่อยู่ใน code fence, blockquote หรือบรรทัดหลัง ๆ และยอมรับเมื่อผู้เขียนไม่ใช่ bot และเป็น `OWNER`, `MEMBER` หรือ `COLLABORATOR`, SHA เป็น head ครบ 40 ตัวอักษร, `reason` ของทางสำรองเป็นสาเหตุจริง (ไม่ว่าง ไม่ใช่ `...`) และ comment independent-review มีข้อความอยู่ใต้บรรทัด marker ข้อความ block ของ gate แสดง marker เป็น placeholder เท่านั้น การแปะข้อความนั้นจึงไม่ช่วยให้ผ่าน
+โพสต์ marker แต่ละตัวเป็น **บรรทัดแรก** ของ comment ของมันเอง จากบัญชีของเรา (`gh pr comment <n> --body-file <file>`) gate ไม่สนใจ marker ที่อยู่ใน code fence, blockquote หรือบรรทัดหลัง ๆ และยอมรับเมื่อผู้เขียนไม่ใช่ bot และเป็น `OWNER`, `MEMBER` หรือ `COLLABORATOR` หรือมีสิทธิ์ `admin`, `maintain` หรือ `write` ใน repo (ผู้เขียน PR ที่ไม่มีสิทธิ์นั้นไม่นับ), SHA เป็น head ครบ 40 ตัวอักษร, `reason` ของทางสำรองเป็นสาเหตุจริง (ไม่ว่าง ไม่ใช่ `...`) และ comment independent-review มีข้อความอยู่ใต้บรรทัด marker ข้อความ block ของ gate แสดง marker เป็น placeholder เท่านั้น การแปะข้อความนั้นจึงไม่ช่วยให้ผ่าน
 
 ```text
 <!-- t4:independent-review head=<40-char head sha> -->
@@ -328,6 +329,7 @@ Independent review (subagent: code-review + scrutinize) of <sha>:
 - **วิธี block** คือ JSON `deny` ของ PreToolUse บน stdout แล้ว exit 0 เหมือน `t4-gate` ไม่ใช้ exit code เพราะบน Windows `run-hook.cmd` รัน `exit /b %ERRORLEVEL%` อยู่ใน block `( … )` ซึ่งถูกขยายเป็น 0 ตั้งแต่ตอน parse การอนุญาต = exit 0 และ stdout ว่าง
 - **Fail closed:** `gh` หรือ API error, GraphQL `errors`, ตัวตรวจ crash, output ที่ไม่ใช่ deny object ตัวเดียว, exit หรือ signal ที่ไม่คาดคิด, ไม่มี perl ขณะที่สวิตช์ในเครื่องเปิดอยู่, งบเวลา `gh` 100 วินาที และ hook timeout (`timeout: 150`, `onFailure: "block"`)
 - **"เชื่อถือได้" ดูจากตัวตน** agent ก็โพสต์ในชื่อบัญชี OWNER คำตอบที่เชื่อถือได้จึงไม่ได้พิสูจน์ว่าคนเป็นคนเขียน
+- **ใครตอบ thread ได้** (#88): ทุกคนที่มีสิทธิ์ `admin`, `maintain` หรือ `write` และผู้เขียน PR นั้นเอง member ของ org ที่ตั้งเป็น private จะเห็นเป็น `CONTRIBUTOR` ผ่าน `GITHUB_TOKEN` ของ CI ถ้า association ไม่ใช่ `OWNER`/`MEMBER`/`COLLABORATOR` gate จะถาม `repos/<o>/<r>/collaborators/<login>/permission` ถ้าถามไม่สำเร็จจะไม่นับคำตอบนั้น (fail closed) คำตอบของผู้เขียน PR ก็นับ ใช้ปิด thread จากรอบก่อนพร้อมเหตุผลได้ แต่ปิด `major` ที่ review ล่าสุดที่ head ยังรายงานอยู่ไม่ได้ เพราะกฎ verdict block เรื่องนั้นเองอยู่แล้ว ส่วน marker ต้องมีสิทธิ์ใน repo การเป็นผู้เขียน PR อย่างเดียวไม่พอ **PR จาก fork:** job `review` รันเฉพาะ branch ใน repo เดียวกัน (`opencode-review.yml`, `head.repo.full_name == github.repository`) PR จาก fork จึงไม่ได้ OpenCode review คนที่มีสิทธิ์ write ต้อง review แล้วโพสต์ marker fallback และ independent-review ให้
 - **hook ที่อ่านข้อความมองไม่เห็นรูปแบบทางอ้อม:** `$(…)`, ตัวแปรที่เก็บคำสั่ง, คำสั่งที่ encode ไว้, script ที่เขียนใน call หนึ่งแล้วรันในอีก call ruleset เป็นด่านสำรอง
 - `run-hook.cmd` exit 0 เมื่อไม่มี bash (fail-open) อีกเหตุผลที่ gate พึ่ง deny JSON
 - gate อ่าน review thread หน้าละ 100 อันจนครบทุกหน้า ภายในงบเวลา `gh` 100 วินาที (#85) ถ้า GitHub บอกว่ายังมีหน้าถัดไปแต่ไม่ให้ cursor ใหม่มา หรือคำตอบไม่มี `pageInfo` gate จะ block thread ที่มีเกิน 50 comment จะอ่านแค่ 50 อันแรก คำตอบจากคนที่เชื่อถือได้ที่อยู่หลังจากนั้นจึงมองไม่เห็น (fail closed)

@@ -75,7 +75,7 @@ describe("P6-04 (#57): Rechecked single booking, conflict blocking & uncertain-r
     const app = buildApp(config, {
       db,
       sessionSecret: "test-booking-secret-0123456789",
-      calendarEncryptionSecret: "test-booking-aes-0123456789",
+      calendarEncryptionSecret: "test-booking-aes-secret-0123456789",
       freeBusyProvider,
       calendarBookingProvider,
       clock: () => new Date("2026-12-20T10:00:00.000Z"),

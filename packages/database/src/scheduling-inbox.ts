@@ -155,7 +155,38 @@ export async function enqueueSchedulingDeliveries(
   });
 }
 
+const IN_FLIGHT_DELIVERIES = new Map<string, Promise<unknown>>();
+
 export async function deliverPendingSchedulingCards(
+  db: SqlExecutor,
+  actorUserId: string,
+  projectId: string,
+  transport: CardDeliveryTransport,
+  options?: { requestId?: string },
+): Promise<{
+  delivered: number;
+  failed: number;
+  skippedAlreadyDelivered: number;
+  deliveries: SchedulingDeliveryRecord[];
+}> {
+  const lockKey = `${projectId}:${options?.requestId ?? "all"}`;
+  const previous = IN_FLIGHT_DELIVERIES.get(lockKey) ?? Promise.resolve();
+  const run = previous
+    .catch(() => undefined)
+    .then(() =>
+      deliverPendingSchedulingCardsUnlocked(db, actorUserId, projectId, transport, options),
+    );
+  IN_FLIGHT_DELIVERIES.set(lockKey, run);
+  try {
+    return await run;
+  } finally {
+    if (IN_FLIGHT_DELIVERIES.get(lockKey) === run) {
+      IN_FLIGHT_DELIVERIES.delete(lockKey);
+    }
+  }
+}
+
+async function deliverPendingSchedulingCardsUnlocked(
   db: SqlExecutor,
   actorUserId: string,
   projectId: string,
@@ -205,8 +236,9 @@ export async function deliverPendingSchedulingCards(
       continue;
     }
 
+    let sent: { externalMessageId: string };
     try {
-      const sent = await transport.sendCard({
+      sent = await transport.sendCard({
         deliveryKey: row.delivery_key,
         requestId: row.request_id,
         projectId: row.project_id,
@@ -216,26 +248,6 @@ export async function deliverPendingSchedulingCards(
         title: row.req_title,
         status: row.req_status,
       });
-
-      const updatedCount = await withUserContext(db, actorUserId, async (tx) => {
-        const res = await tx.query<{ id: string }>(
-          `UPDATE scheduling_deliveries
-           SET status = 'delivered',
-               external_message_id = $3,
-               attempts = attempts + 1,
-               last_error = NULL,
-               delivered_at = now()
-           WHERE id = $1 AND project_id = $2 AND status <> 'delivered'
-           RETURNING id`,
-          [row.id, projectId, sent.externalMessageId],
-        );
-        return res.rows.length;
-      });
-      if (updatedCount > 0) {
-        delivered += 1;
-      } else {
-        skippedAlreadyDelivered += 1;
-      }
     } catch (error) {
       const errMsg = error instanceof Error ? error.message : "Delivery failed";
       await withUserContext(db, actorUserId, async (tx) => {
@@ -249,6 +261,27 @@ export async function deliverPendingSchedulingCards(
         );
       });
       failed += 1;
+      continue;
+    }
+
+    const updatedCount = await withUserContext(db, actorUserId, async (tx) => {
+      const res = await tx.query<{ id: string }>(
+        `UPDATE scheduling_deliveries
+         SET status = 'delivered',
+             external_message_id = $3,
+             attempts = attempts + 1,
+             last_error = NULL,
+             delivered_at = now()
+         WHERE id = $1 AND project_id = $2 AND status <> 'delivered'
+         RETURNING id`,
+        [row.id, projectId, sent.externalMessageId],
+      );
+      return res.rows.length;
+    });
+    if (updatedCount > 0) {
+      delivered += 1;
+    } else {
+      skippedAlreadyDelivered += 1;
     }
   }
 

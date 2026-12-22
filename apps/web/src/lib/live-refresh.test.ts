@@ -68,9 +68,17 @@ describe("P7-03 (#61): Live refresh & reconnect restores authorized drilldowns, 
     state = beginReconnectRefresh(state);
     const latestSeq = state.refreshSequence;
 
-    // Older out-of-order response MUST be ignored.
+    // Older out-of-order responses MUST be ignored across all apply helpers.
     const ignored = applyRefreshTransientError(state, staleSeq, "Old error");
     expect(ignored.connectionState).toBe("reconnecting");
+    const ignoredSuccess = applyRefreshSuccess(state, staleSeq, {
+      refreshedAt: "2026-12-20T01:50:00.000Z",
+      availableLocators: [],
+      isDataStale: false,
+    });
+    expect(ignoredSuccess.connectionState).toBe("reconnecting");
+    const ignoredRevoked = applyRefreshRevoked(state, staleSeq, "Old revoke");
+    expect(ignoredRevoked.connectionState).toBe("reconnecting");
 
     // Transient error on latest sequence marks stale while keeping drilldown ready for retry.
     state = applyRefreshTransientError(state, latestSeq, "Network timeout");

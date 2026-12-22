@@ -384,7 +384,7 @@ export class UncertainBookingError extends Error {
   }
 }
 
-const IN_FLIGHT_BOOKINGS = new Map<string, Promise<BookSchedulingOutcome>>();
+const IN_FLIGHT_BOOKINGS = new Map<string, Promise<unknown>>();
 
 export async function bookApprovedSchedulingRequest(
   db: SqlExecutor,
@@ -398,11 +398,12 @@ export async function bookApprovedSchedulingRequest(
   },
 ): Promise<BookSchedulingOutcome> {
   const lockKey = `${projectId}:${requestId}`;
-  const previous = IN_FLIGHT_BOOKINGS.get(lockKey);
-  if (previous) {
-    await previous.catch(() => undefined);
-  }
-  const run = bookApprovedSchedulingRequestUnlocked(db, actorUserId, projectId, requestId, options);
+  const previous = IN_FLIGHT_BOOKINGS.get(lockKey) ?? Promise.resolve();
+  const run = previous
+    .catch(() => undefined)
+    .then(() =>
+      bookApprovedSchedulingRequestUnlocked(db, actorUserId, projectId, requestId, options),
+    );
   IN_FLIGHT_BOOKINGS.set(lockKey, run);
   try {
     return await run;

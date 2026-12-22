@@ -243,6 +243,7 @@ export function WorkspaceShell({
         setViews(null);
         setSearchResult(null);
         setKyronReply(null);
+        setProjects((prev) => prev.filter((item) => item.id !== targetProjectId));
         setSwitcher((prev) => denyProjectSwitch(prev, prev.requestId, message));
         setLiveState((prev) => applyRefreshRevoked(prev, sequence, message));
       },

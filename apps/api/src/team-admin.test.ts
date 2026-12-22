@@ -212,7 +212,7 @@ describe("P7-02 (#60): Team administration & integration health restricted to le
       });
       expect(maintRevokeOwner.statusCode).toBe(403);
 
-      // 7. Assigning a nonexistent user returns 400.
+      // 7. Assigning a nonexistent user returns 400; re-assigning a revoked member reactivates them.
       const ghostAssign = await app.inject({
         method: "POST",
         url: "/api/v1/projects/proj-alpha/team/members",
@@ -220,6 +220,17 @@ describe("P7-02 (#60): Team administration & integration health restricted to le
         payload: { userId: "user-does-not-exist", role: "member" },
       });
       expect(ghostAssign.statusCode).toBe(400);
+
+      const reactivateRes = await app.inject({
+        method: "POST",
+        url: "/api/v1/projects/proj-alpha/team/members",
+        headers: { authorization: `Bearer ${leadToken}` },
+        payload: { userId: "user-new", role: "member" },
+      });
+      expect(reactivateRes.statusCode).toBe(201);
+      expect(reactivateRes.json()).toMatchObject({
+        member: { userId: "user-new", role: "member", status: "active", revokedAt: null },
+      });
     } finally {
       await app.close();
       await db.close();

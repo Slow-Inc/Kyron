@@ -300,7 +300,10 @@ export async function findMutualAvailability(
         options.encryptionSecret,
         "google_calendar",
       );
-    } catch {
+    } catch (error: unknown) {
+      if (!(error instanceof AccessDeniedError)) {
+        throw error;
+      }
       participants.push({
         userId,
         status: "disconnected",

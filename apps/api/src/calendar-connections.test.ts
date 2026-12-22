@@ -126,6 +126,31 @@ describe("P6-01 (#54): Connect and revoke Google Calendar with minimal scopes an
         headers: { authorization: `Bearer ${leadToken}` },
       });
       expect(readAfterRevoke.statusCode).toBe(403);
+
+      // 6. Missing freebusy scope rejected (400) and corrupted ciphertext returns 403 (not 500).
+      const missingFreeBusy = await app.inject({
+        method: "POST",
+        url: "/api/v1/calendar/google/connect",
+        headers: { authorization: `Bearer ${leadToken}` },
+        payload: {
+          accountEmail: "lead@example.com",
+          scopes: ["https://www.googleapis.com/auth/calendar.events"],
+          accessToken: "tok-events-only",
+        },
+      });
+      expect(missingFreeBusy.statusCode).toBe(400);
+
+      await db.exec(
+        `UPDATE calendar_connections
+         SET status = 'connected', encrypted_tokens = 'corrupt:ciphertext:payload'
+         WHERE user_id = 'user-lead'`,
+      );
+      const corruptRead = await app.inject({
+        method: "GET",
+        url: "/api/v1/calendar/google/read-check",
+        headers: { authorization: `Bearer ${leadToken}` },
+      });
+      expect(corruptRead.statusCode).toBe(403);
     } finally {
       await app.close();
       await db.close();

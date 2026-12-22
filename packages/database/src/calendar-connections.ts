@@ -30,8 +30,8 @@ interface CalendarConnectionRow {
 }
 
 function deriveAesKey(secret: string): Buffer {
-  if (!secret || secret.length < 16) {
-    throw new ValidationError("Calendar encryption secret must be at least 16 characters");
+  if (!secret || secret.length < 32) {
+    throw new ValidationError("Calendar encryption secret must be at least 32 characters");
   }
   return createHash("sha256").update(secret, "utf8").digest();
 }

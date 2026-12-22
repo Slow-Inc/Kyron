@@ -1,7 +1,9 @@
 import type { ApiConfig } from "@kyron/config";
 import {
   BindGitHubRepoRequestSchema,
+  ConfirmDecisionRequestSchema,
   CreateApiPlanRequestSchema,
+  CreateDecisionDraftRequestSchema,
   CreateFeatureRequestSchema,
   CreateTaskRequestSchema,
   GitHubActivityKindSchema,
@@ -11,9 +13,11 @@ import {
   ProgressScopeSchema,
   ProviderIdSchema,
   RecordReadinessEvidenceRequestSchema,
+  SupersedeDecisionRequestSchema,
   UpdateApiPlanRequestSchema,
   UpdateFeatureRequestSchema,
   UpdateTaskRequestSchema,
+  UploadDocumentRevisionRequestSchema,
   UpsertIntegrationRequestSchema,
 } from "@kyron/contracts";
 import {
@@ -21,7 +25,9 @@ import {
   assertApprovedGitHubRepoAccess,
   bindGitHubRepository,
   ConflictError,
+  confirmDecisionDraft,
   createApiPlan,
+  createDecisionDraft,
   createFeature,
   createTask,
   deleteApiPlan,
@@ -31,26 +37,33 @@ import {
   type GitHubInstallationVerifier,
   type GitHubSyncSource,
   getApiPlanReadiness,
+  getDocumentRevision,
   getProjectApiPlan,
   getProjectProgressProjection,
   linkUserIdentity,
   listAccessibleProjects,
   listApprovedGitHubRepositories,
+  listDocumentRevisions,
   listGitHubActivity,
   listProjectApiPlans,
   listProjectAuditEvents,
+  listProjectDecisions,
   listProjectFeatures,
   listProjectTasks,
   reconcileGitHubWebhook,
   recordReadinessEvidence,
+  revokeDocumentRevision,
   revokeGitHubRepository,
   revokeProjectMembership,
   type SqlExecutor,
+  searchDocumentPassages,
+  supersedeDecision,
   syncGitHubRepository,
   unlinkUserIdentity,
   updateApiPlan,
   updateFeature,
   updateTask,
+  uploadDocumentRevision,
   upsertProjectIntegration,
   ValidationError,
   verifyGitHubWebhookSignature,
@@ -866,6 +879,8 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       question?: unknown;
       conversationId?: unknown;
       audienceUserIds?: unknown;
+      asOf?: unknown;
+      decisionKey?: unknown;
     } | null;
     const question = typeof body?.question === "string" ? body.question.trim() : "";
     if (!question) return reply.code(400).send({ error: "Question is required" });
@@ -876,6 +891,24 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     const audienceUserIds = Array.isArray(body?.audienceUserIds)
       ? body.audienceUserIds.filter((item): item is string => typeof item === "string")
       : undefined;
+    const rawAsOf = body?.asOf;
+    let asOf: string | undefined;
+    if (rawAsOf !== undefined && rawAsOf !== null && rawAsOf !== "") {
+      if (
+        typeof rawAsOf !== "string" ||
+        !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(
+          rawAsOf.trim(),
+        ) ||
+        Number.isNaN(Date.parse(rawAsOf.trim()))
+      ) {
+        return reply.code(400).send({ error: "Invalid asOf ISO-8601 datetime" });
+      }
+      asOf = new Date(rawAsOf.trim()).toISOString();
+    }
+    const decisionKey =
+      typeof body?.decisionKey === "string" && body.decisionKey.trim()
+        ? body.decisionKey.trim()
+        : undefined;
 
     const result = await askKyron({
       db,
@@ -886,6 +919,8 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       conversationId,
       question,
       channel: actor.channel === "web" ? "web" : "shared",
+      asOf,
+      decisionKey,
       audienceUserIds,
     });
 
@@ -897,6 +932,244 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     }
     return result;
   });
+
+  app.get("/api/v1/projects/:projectId/documents/search", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+    const query = request.query as { q?: unknown; documentId?: unknown; limit?: unknown };
+    if (typeof query.q !== "string" || !query.q.trim()) {
+      return reply.code(400).send({ error: "Search query parameter 'q' is required" });
+    }
+    const q = query.q.trim();
+    if (query.documentId !== undefined && typeof query.documentId !== "string") {
+      return reply.code(400).send({ error: "Invalid documentId parameter" });
+    }
+    if (query.limit !== undefined && typeof query.limit !== "string") {
+      return reply.code(400).send({ error: "Invalid limit parameter" });
+    }
+    const parsedLimit =
+      query.limit === undefined ? undefined : parsePositiveIntParam(query.limit, 50);
+    if (query.limit !== undefined && parsedLimit === null) {
+      return reply.code(400).send({ error: "Invalid limit parameter" });
+    }
+    try {
+      const results = await searchDocumentPassages(db, actor.userId, projectId, {
+        query: q,
+        documentId: query.documentId?.trim() || undefined,
+        limit: parsedLimit ?? undefined,
+      });
+      return results;
+    } catch (error) {
+      if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.post("/api/v1/projects/:projectId/documents/revisions", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+    const parsed = UploadDocumentRevisionRequestSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid document upload payload" });
+    try {
+      const revision = await uploadDocumentRevision(db, actor.userId, projectId, parsed.data);
+      return reply.code(201).send({ revision });
+    } catch (error) {
+      if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+      if (error instanceof ConflictError) return reply.code(409).send({ error: error.message });
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.get("/api/v1/projects/:projectId/documents/revisions", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+    const query = request.query as { documentId?: unknown };
+    if (query.documentId !== undefined && typeof query.documentId !== "string") {
+      return reply.code(400).send({ error: "Invalid documentId parameter" });
+    }
+    try {
+      const revisions = await listDocumentRevisions(
+        db,
+        actor.userId,
+        projectId,
+        query.documentId?.trim() || undefined,
+      );
+      return { revisions };
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.get("/api/v1/projects/:projectId/documents/revisions/:revisionId", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId, revisionId } = request.params as {
+      projectId?: string;
+      revisionId?: string;
+    };
+    if (!projectId || !revisionId) {
+      return reply.code(400).send({ error: "Missing route parameters" });
+    }
+    try {
+      const revision = await getDocumentRevision(db, actor.userId, projectId, revisionId);
+      return { revision };
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.post(
+    "/api/v1/projects/:projectId/documents/revisions/:revisionId/revoke",
+    async (request, reply) => {
+      if (!db) return reply.code(503).send({ error: "Database not configured" });
+      const actor = await resolveRequestActor(request, db, sessionSecret);
+      if (!actor) return reply.code(401).send({ error: "Authentication required" });
+      const { projectId, revisionId } = request.params as {
+        projectId?: string;
+        revisionId?: string;
+      };
+      if (!projectId || !revisionId) {
+        return reply.code(400).send({ error: "Missing route parameters" });
+      }
+      try {
+        const revoked = await revokeDocumentRevision(db, actor.userId, projectId, revisionId);
+        if (!revoked) return reply.code(404).send({ error: "Revision not found" });
+        return { revoked: true };
+      } catch (error) {
+        if (error instanceof AccessDeniedError)
+          return reply.code(403).send({ error: error.message });
+        throw error;
+      }
+    },
+  );
+
+  app.get("/api/v1/projects/:projectId/decisions", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+    const query = request.query as { decisionKey?: unknown; includeDrafts?: unknown };
+    if (query.decisionKey !== undefined && typeof query.decisionKey !== "string") {
+      return reply.code(400).send({ error: "Invalid decisionKey parameter" });
+    }
+    if (query.includeDrafts !== undefined && typeof query.includeDrafts !== "string") {
+      return reply.code(400).send({ error: "Invalid includeDrafts parameter" });
+    }
+    try {
+      const decisions = await listProjectDecisions(db, actor.userId, projectId, {
+        decisionKey: query.decisionKey?.trim() || undefined,
+        includeDrafts: query.includeDrafts !== "false",
+      });
+      return { decisions };
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.post("/api/v1/projects/:projectId/decisions", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+    const parsed = CreateDecisionDraftRequestSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid decision draft payload" });
+    try {
+      const decision = await createDecisionDraft(db, actor.userId, projectId, parsed.data);
+      return reply.code(201).send({ decision });
+    } catch (error) {
+      if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.post("/api/v1/projects/:projectId/decisions/:decisionId/confirm", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId, decisionId } = request.params as {
+      projectId?: string;
+      decisionId?: string;
+    };
+    if (!projectId || !decisionId) {
+      return reply.code(400).send({ error: "Missing route parameters" });
+    }
+    const parsed = ConfirmDecisionRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid confirm decision payload" });
+    }
+    try {
+      const decision = await confirmDecisionDraft(
+        db,
+        actor.userId,
+        projectId,
+        decisionId,
+        parsed.data,
+      );
+      return { decision };
+    } catch (error) {
+      if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+      if (error instanceof ConflictError) return reply.code(409).send({ error: error.message });
+      if (error instanceof AccessDeniedError) {
+        return reply.code(403).send({ error: error.message });
+      }
+      throw error;
+    }
+  });
+
+  app.post(
+    "/api/v1/projects/:projectId/decisions/:decisionId/supersede",
+    async (request, reply) => {
+      if (!db) return reply.code(503).send({ error: "Database not configured" });
+      const actor = await resolveRequestActor(request, db, sessionSecret);
+      if (!actor) return reply.code(401).send({ error: "Authentication required" });
+      const { projectId, decisionId } = request.params as {
+        projectId?: string;
+        decisionId?: string;
+      };
+      if (!projectId || !decisionId) {
+        return reply.code(400).send({ error: "Missing route parameters" });
+      }
+      const parsed = SupersedeDecisionRequestSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: "Invalid supersede decision payload" });
+      }
+      try {
+        const result = await supersedeDecision(
+          db,
+          actor.userId,
+          projectId,
+          decisionId,
+          parsed.data,
+        );
+        return reply.code(201).send(result);
+      } catch (error) {
+        if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+        if (error instanceof ConflictError) return reply.code(409).send({ error: error.message });
+        if (error instanceof AccessDeniedError) {
+          return reply.code(403).send({ error: error.message });
+        }
+        throw error;
+      }
+    },
+  );
 
   return app;
 }

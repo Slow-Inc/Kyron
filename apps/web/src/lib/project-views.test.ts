@@ -21,7 +21,7 @@ describe("P3-05 (#41): Dashboard views distinguish ready, empty, stale, denied a
         githubTotal: 0,
         githubIsStale: false,
       }),
-    ).toEqual({ work: "empty", api: "empty", github: "empty" });
+    ).toEqual({ work: "empty", api: "empty", github: "empty", knowledge: "empty" });
 
     expect(
       classifyViewStates({
@@ -57,8 +57,10 @@ describe("P3-05 (#41): Dashboard views distinguish ready, empty, stale, denied a
         ],
         githubTotal: 1,
         githubIsStale: true,
+        documentsCount: 2,
+        decisionsCount: 1,
       }),
-    ).toEqual({ work: "stale", api: "ready", github: "stale" });
+    ).toEqual({ work: "stale", api: "ready", github: "stale", knowledge: "ready" });
 
     expect(
       classifyViewStates({
@@ -94,17 +96,155 @@ describe("P3-05 (#41): Dashboard views distinguish ready, empty, stale, denied a
         ],
         githubTotal: 1,
         githubIsStale: false,
+        documentsCount: 2,
+        decisionsCount: 1,
       }),
-    ).toEqual({ work: "ready", api: "ready", github: "ready" });
+    ).toEqual({ work: "ready", api: "ready", github: "ready", knowledge: "ready" });
+    expect(
+      classifyViewStates({
+        progress: baseProgress,
+        apiPlans: [],
+        githubTotal: 0,
+        githubIsStale: false,
+        documentsCount: 1,
+        decisionsCount: 0,
+      }).knowledge,
+    ).toBe("ready");
+
+    expect(
+      classifyViewStates({
+        progress: baseProgress,
+        apiPlans: [],
+        githubTotal: 0,
+        githubIsStale: false,
+        documentsCount: 0,
+        decisionsCount: 1,
+      }).knowledge,
+    ).toBe("ready");
   });
 
-  it("surfaces denied and failed network errors safely", async () => {
-    const deniedFetch = (async () => new Response("{}", { status: 403 })) as typeof fetch;
+  it("surfaces denied and failed network errors safely and parses success responses", async () => {
+    const okJson = (data: unknown) =>
+      new Response(JSON.stringify(data), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+
+    const makePerUrlFetch = (overrides: Record<string, Response>): typeof fetch =>
+      (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        for (const [needle, response] of Object.entries(overrides)) {
+          if (url.includes(needle)) return response.clone();
+        }
+        if (url.includes("/progress")) {
+          return okJson({
+            projectId: "proj-alpha",
+            scope: "all_tasks",
+            completedTasks: 1,
+            totalTasks: 2,
+            progressPercent: 50,
+            uncertainties: [],
+            freshness: {
+              status: "fresh",
+              isStale: false,
+              lastSyncedAt: "2026-12-19T02:00:00.000Z",
+            },
+            features: [],
+          });
+        }
+        if (url.includes("/api-plans")) return okJson({ plans: [] });
+        if (url.includes("/github/activity")) {
+          return okJson({
+            items: [],
+            total: 0,
+            page: 1,
+            pageSize: 8,
+            freshness: { status: "idle", isStale: false, lastSyncedAt: null },
+          });
+        }
+        if (url.includes("/github/repositories")) return okJson({ repositories: [] });
+        if (url.includes("/documents/revisions")) {
+          return okJson({
+            revisions: [
+              {
+                id: "rev-1",
+                documentId: "doc-1",
+                projectId: "proj-alpha",
+                title: "Spec",
+                revisionNumber: 1,
+                filename: "spec.md",
+                mimeType: "text/markdown",
+                sizeBytes: 10,
+                sha256: "a".repeat(64),
+                sourceLocator: "kyron://projects/proj-alpha/documents/doc-1/revisions/1",
+                content: "# Spec",
+                status: "active",
+                uploadedBy: "user-lead",
+                createdAt: "2026-12-19T00:00:00.000Z",
+              },
+            ],
+          });
+        }
+        if (url.includes("/decisions")) {
+          return okJson({
+            decisions: [
+              {
+                id: "dec-1",
+                projectId: "proj-alpha",
+                decisionKey: "k1",
+                revisionNumber: 1,
+                title: "T1",
+                decision: "D1",
+                rationale: "R1",
+                alternatives: [],
+                sourceLocators: [],
+                status: "draft",
+                reviewerId: null,
+                effectiveAt: null,
+                supersededById: null,
+                supersededAt: null,
+                createdBy: "user-lead",
+                createdAt: "2026-12-19T00:00:00.000Z",
+              },
+            ],
+          });
+        }
+        return new Response("{}", { status: 404 });
+      }) as typeof fetch;
+
+    const success = await loadProjectDashboardViews("http://127.0.0.1:4000", "tok", "proj-alpha", {
+      fetchImpl: makePerUrlFetch({}),
+    });
+    expect(success.ok).toBe(true);
+    if (success.ok) {
+      expect(success.views.documents).toHaveLength(1);
+      expect(success.views.decisions).toHaveLength(1);
+      expect(success.views.viewState.knowledge).toBe("ready");
+    }
+
     expect(
-      await loadProjectDashboardViews("http://127.0.0.1:4000", "tok", "proj-beta", {
-        fetchImpl: deniedFetch,
+      await loadProjectDashboardViews("http://127.0.0.1:4000", "tok", "proj-alpha", {
+        fetchImpl: makePerUrlFetch({ "/documents/revisions": new Response("{}", { status: 403 }) }),
       }),
     ).toMatchObject({ ok: false, kind: "denied" });
+
+    expect(
+      await loadProjectDashboardViews("http://127.0.0.1:4000", "tok", "proj-alpha", {
+        fetchImpl: makePerUrlFetch({ "/decisions": new Response("{}", { status: 403 }) }),
+      }),
+    ).toMatchObject({ ok: false, kind: "denied" });
+
+    expect(
+      await loadProjectDashboardViews("http://127.0.0.1:4000", "tok", "proj-alpha", {
+        fetchImpl: makePerUrlFetch({ "/documents/revisions": new Response("{}", { status: 500 }) }),
+      }),
+    ).toMatchObject({ ok: false, kind: "error" });
+
+    expect(
+      await loadProjectDashboardViews("http://127.0.0.1:4000", "tok", "proj-alpha", {
+        fetchImpl: makePerUrlFetch({ "/decisions": new Response("{}", { status: 500 }) }),
+      }),
+    ).toMatchObject({ ok: false, kind: "error" });
 
     const errorFetch = (async () => {
       throw new Error("ECONNREFUSED");

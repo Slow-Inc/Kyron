@@ -1,0 +1,113 @@
+import type { DecisionRecord, DocumentRevision, GitHubActivityItem } from "@kyron/contracts";
+
+export interface EvidenceNode {
+  locator: string;
+  kind: "document" | "github" | "external";
+  label: string;
+  href: string | null;
+  revisionId?: string;
+  unavailable?: boolean;
+}
+
+export interface DecisionTraceStep {
+  decision: DecisionRecord;
+  evidenceNodes: EvidenceNode[];
+}
+
+export interface DecisionTraceChain {
+  decisionKey: string;
+  title: string;
+  currentStatus: DecisionRecord["status"];
+  steps: DecisionTraceStep[];
+}
+
+export function resolveEvidenceNode(
+  locator: string,
+  documents: readonly DocumentRevision[],
+  githubItems: readonly GitHubActivityItem[],
+): EvidenceNode {
+  const baseLocator = locator.split("#")[0] ?? locator;
+  const matchedDoc = documents.find((doc) => doc.sourceLocator === baseLocator);
+  if (matchedDoc) {
+    return {
+      locator,
+      kind: "document",
+      label: `${matchedDoc.title} (rev ${matchedDoc.revisionNumber} · ${matchedDoc.filename})`,
+      href: null,
+      revisionId: matchedDoc.id,
+    };
+  }
+
+  const matchedGh = githubItems.find((item) => item.url === locator);
+  if (matchedGh) {
+    return {
+      locator,
+      kind: "github",
+      label: `${matchedGh.kind.toUpperCase()} #${matchedGh.number} ${matchedGh.title} (${matchedGh.state})`,
+      href: matchedGh.url,
+    };
+  }
+
+  if (/^https?:\/\//i.test(locator)) {
+    return {
+      locator,
+      kind: "external",
+      label: locator,
+      href: locator,
+    };
+  }
+
+  return {
+    locator,
+    kind: "document",
+    label: `${locator} (unavailable or revoked)`,
+    href: null,
+    unavailable: true,
+  };
+}
+
+export function buildEvidenceTraceChains(
+  decisions: readonly DecisionRecord[],
+  documents: readonly DocumentRevision[],
+  githubItems: readonly GitHubActivityItem[],
+): DecisionTraceChain[] {
+  const grouped = new Map<string, DecisionRecord[]>();
+  for (const record of decisions) {
+    const bucket = grouped.get(record.decisionKey) ?? [];
+    bucket.push(record);
+    grouped.set(record.decisionKey, bucket);
+  }
+
+  const chains: DecisionTraceChain[] = [];
+  for (const [decisionKey, records] of grouped.entries()) {
+    const ordered = [...records].sort((a, b) => a.revisionNumber - b.revisionNumber);
+    const activeConfirmed = [...ordered].reverse().find((r) => r.status === "confirmed");
+    const latestNonDraft = [...ordered].reverse().find((r) => r.status !== "draft");
+    const canonical = activeConfirmed ?? latestNonDraft ?? ordered[ordered.length - 1];
+    if (!canonical) continue;
+    chains.push({
+      decisionKey,
+      title: canonical.title,
+      currentStatus: canonical.status,
+      steps: ordered.map((decision) => ({
+        decision,
+        evidenceNodes: decision.sourceLocators.map((loc) =>
+          resolveEvidenceNode(loc, documents, githubItems),
+        ),
+      })),
+    });
+  }
+
+  return chains.sort((a, b) => a.decisionKey.localeCompare(b.decisionKey));
+}
+
+export function buildConfirmDecisionPayload(
+  sessionUserId: string,
+  sourceLocator?: string,
+): { reviewerId: string; sourceLocators?: string[] } {
+  const trimmedLocator = sourceLocator?.trim();
+  return {
+    reviewerId: sessionUserId,
+    ...(trimmedLocator ? { sourceLocators: [trimmedLocator] } : {}),
+  };
+}

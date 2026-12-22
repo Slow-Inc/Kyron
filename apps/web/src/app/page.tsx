@@ -14,6 +14,7 @@ const VALID_TABS: readonly WorkspaceTab[] = [
   "overview",
   "api",
   "github",
+  "knowledge",
   "kyron",
   "integrations",
   "onboarding",

@@ -123,6 +123,37 @@ describe("P3-02 (#38): Scoped MCP tools with typed evidence, strict selectors & 
         }),
       ).toMatchObject({ ok: false, code: "forbidden_scope" });
 
+      // 4b. Knowledge search & decisions history tool validation and scope enforcement.
+      expect(
+        await gateway.callTool(grant.token, "kyron_knowledge_search", {
+          projectId: "proj-alpha",
+          query: "   ",
+        }),
+      ).toMatchObject({ ok: false, code: "invalid_arguments" });
+
+      expect(
+        await gateway.callTool(grant.token, "kyron_knowledge_search", {
+          projectId: "proj-beta",
+          query: "webhook",
+        }),
+      ).toMatchObject({ ok: false, code: "forbidden_scope" });
+
+      expect(
+        await gateway.callTool(grant.token, "kyron_decisions_get_history", {
+          projectId: "proj-alpha",
+          asOf: "not-a-date",
+        }),
+      ).toMatchObject({ ok: false, code: "invalid_arguments" });
+
+      const knowledgeOk = await gateway.callTool(grant.token, "kyron_knowledge_search", {
+        projectId: "proj-alpha",
+        query: "webhook",
+      });
+      expect(knowledgeOk.ok).toBe(true);
+      if (knowledgeOk.ok) {
+        expect(knowledgeOk.tool).toBe("kyron_knowledge_search");
+      }
+
       // 5. Revoking membership in DB mid-grant denies the very next MCP call under RLS!
       await db.exec(
         "UPDATE project_memberships SET revoked_at = now() WHERE project_id = 'proj-alpha' AND user_id = 'user-lead'",

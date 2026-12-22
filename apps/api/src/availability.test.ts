@@ -244,6 +244,21 @@ describe("P6-02 (#55): Mutual availability across time zones & DST without title
         },
       });
       expect(crossProjectRes.statusCode).toBe(403);
+
+      // 5. Oversized window (>31 days) rejected with 400 to prevent CPU stalls.
+      const hugeWindowRes = await app.inject({
+        method: "POST",
+        url: "/api/v1/projects/proj-alpha/scheduling/availability",
+        headers: { authorization: `Bearer ${bkkToken}` },
+        payload: {
+          participantIds: ["user-bkk"],
+          windowStart: "2026-01-01T00:00:00.000Z",
+          windowEnd: "2027-01-01T00:00:00.000Z",
+          durationMinutes: 30,
+          stepMinutes: 15,
+        },
+      });
+      expect(hugeWindowRes.statusCode).toBe(400);
     } finally {
       await app.close();
       await db.close();

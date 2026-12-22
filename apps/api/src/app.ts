@@ -9,6 +9,7 @@ import {
   CreateFeatureRequestSchema,
   CreateSchedulingRequestSchema,
   CreateTaskRequestSchema,
+  DeliverSchedulingCardsRequestSchema,
   FindMutualAvailabilityRequestSchema,
   GitHubActivityKindSchema,
   HealthResponseSchema,
@@ -111,6 +112,7 @@ export interface BuildAppOptions {
   schedulingCardTransport?: CardDeliveryTransport;
   assistantTransport?: OpenCodeSessionTransport;
   assistantQuota?: UsageQuotaTracker;
+  clock?: () => Date;
 }
 
 function parsePositiveIntParam(raw: string | undefined, max: number): number | null | undefined {
@@ -125,10 +127,12 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
   const app = Fastify({ logger: false });
   const db = options.db;
   const sessionSecret = options.sessionSecret ?? config.KYRON_SESSION_SECRET;
-  const calendarEncryptionSecret = options.calendarEncryptionSecret ?? sessionSecret;
+  const calendarEncryptionSecret =
+    options.calendarEncryptionSecret ?? config.KYRON_CALENDAR_ENCRYPTION_SECRET;
   const freeBusyProvider = options.freeBusyProvider;
   const calendarBookingProvider = options.calendarBookingProvider;
   const schedulingCardTransport = options.schedulingCardTransport;
+  const clock = options.clock;
   const verifyGitHubInstallation = options.verifyGitHubInstallation;
   const githubSyncSource = options.githubSyncSource;
   const githubWebhookSecret = options.githubWebhookSecret;
@@ -1206,6 +1210,9 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.post("/api/v1/calendar/google/connect", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
+    if (!calendarEncryptionSecret) {
+      return reply.code(503).send({ error: "Calendar encryption secret not configured" });
+    }
     const actor = await resolveRequestActor(request, db, sessionSecret);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const parsed = ConnectGoogleCalendarRequestSchema.safeParse(request.body);
@@ -1237,6 +1244,9 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.get("/api/v1/calendar/google/read-check", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
+    if (!calendarEncryptionSecret) {
+      return reply.code(503).send({ error: "Calendar encryption secret not configured" });
+    }
     const actor = await resolveRequestActor(request, db, sessionSecret);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     try {
@@ -1268,6 +1278,9 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.post("/api/v1/projects/:projectId/scheduling/availability", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
+    if (!calendarEncryptionSecret) {
+      return reply.code(503).send({ error: "Calendar encryption secret not configured" });
+    }
     if (!freeBusyProvider) {
       return reply.code(503).send({ error: "Free/busy provider not configured" });
     }
@@ -1351,6 +1364,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
           projectId,
           requestId,
           parsed.data,
+          clock ? { now: clock } : undefined,
         );
         return result;
       } catch (error) {
@@ -1368,6 +1382,9 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     "/api/v1/projects/:projectId/scheduling/requests/:requestId/book",
     async (request, reply) => {
       if (!db) return reply.code(503).send({ error: "Database not configured" });
+      if (!calendarEncryptionSecret) {
+        return reply.code(503).send({ error: "Calendar encryption secret not configured" });
+      }
       if (!freeBusyProvider || !calendarBookingProvider) {
         return reply.code(503).send({ error: "Calendar booking providers not configured" });
       }
@@ -1433,11 +1450,18 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       if (!projectId || !requestId) {
         return reply.code(400).send({ error: "Missing route parameters" });
       }
-      const body = request.body as {
-        channels?: Array<"web_inbox" | "discord_card" | "email">;
-      } | null;
+      const parsedBody = DeliverSchedulingCardsRequestSchema.safeParse(request.body ?? {});
+      if (!parsedBody.success) {
+        return reply.code(400).send({ error: "Invalid scheduling delivery channels payload" });
+      }
       try {
-        await enqueueSchedulingDeliveries(db, actor.userId, projectId, requestId, body?.channels);
+        await enqueueSchedulingDeliveries(
+          db,
+          actor.userId,
+          projectId,
+          requestId,
+          parsedBody.data.channels,
+        );
         const result = await deliverPendingSchedulingCards(
           db,
           actor.userId,

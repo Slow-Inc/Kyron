@@ -56,6 +56,7 @@ describe("P6-05 (#58): Synchronized scheduling inbox status & deduplicated card 
       db,
       sessionSecret: "test-sched-inbox-secret-0123456789",
       schedulingCardTransport,
+      clock: () => new Date("2026-12-20T10:00:00.000Z"),
     });
 
     async function login(email: string): Promise<string> {
@@ -87,6 +88,23 @@ describe("P6-05 (#58): Synchronized scheduling inbox status & deduplicated card 
       });
       expect(createRes.statusCode).toBe(201);
       const { request: created } = createRes.json() as { request: SchedulingRequestRecord };
+
+      // 1b. Invalid delivery channels return 400 and non-organizer member cannot trigger /deliver (403).
+      const badChannelRes = await app.inject({
+        method: "POST",
+        url: `/api/v1/projects/proj-alpha/scheduling/requests/${created.id}/deliver`,
+        headers: { authorization: `Bearer ${orgToken}` },
+        payload: { channels: ["carrier_pigeon"] },
+      });
+      expect(badChannelRes.statusCode).toBe(400);
+
+      const unauthorizedDeliverRes = await app.inject({
+        method: "POST",
+        url: `/api/v1/projects/proj-alpha/scheduling/requests/${created.id}/deliver`,
+        headers: { authorization: `Bearer ${devToken}` },
+        payload: { channels: ["web_inbox"] },
+      });
+      expect(unauthorizedDeliverRes.statusCode).toBe(403);
 
       // 2. First delivery attempt: web_inbox succeeds, discord_card fails transiently.
       const attempt1 = await app.inject({
@@ -167,7 +185,7 @@ describe("P6-05 (#58): Synchronized scheduling inbox status & deduplicated card 
         method: "POST",
         url: `/api/v1/projects/proj-alpha/scheduling/requests/${created.id}/respond`,
         headers: { authorization: `Bearer ${devToken}` },
-        payload: { action: "accept", expectedVersion: 1, now: "2026-12-20T10:00:00.000Z" },
+        payload: { action: "accept", expectedVersion: 1 },
       });
       expect(acceptRes.statusCode).toBe(200);
 

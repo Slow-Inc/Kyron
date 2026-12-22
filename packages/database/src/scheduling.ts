@@ -183,13 +183,14 @@ export async function respondToSchedulingCard(
   projectId: string,
   requestId: string,
   input: RespondSchedulingCardRequest,
+  options?: { now?: () => Date },
 ): Promise<{ request: SchedulingRequestRecord; response: SchedulingResponseRecord }> {
   const trimmedReason = input.reason?.trim() || null;
   if (input.action === "decline" && !trimmedReason) {
     throw new ValidationError("Declining a scheduling card requires a reason");
   }
 
-  const nowMs = input.now ? Date.parse(input.now) : Date.now();
+  const nowMs = (options?.now ? options.now() : new Date()).getTime();
   if (Number.isNaN(nowMs)) {
     throw new ValidationError("Invalid reference timestamp");
   }
@@ -200,7 +201,8 @@ export async function respondToSchedulingCard(
               participant_ids, status, version, expires_at, booking_key, external_event_id,
               created_at, updated_at
        FROM scheduling_requests
-       WHERE id = $1 AND project_id = $2`,
+       WHERE id = $1 AND project_id = $2
+       FOR UPDATE`,
       [requestId, projectId],
     );
     const req = reqRes.rows[0];
@@ -211,15 +213,17 @@ export async function respondToSchedulingCard(
       throw new AccessDeniedError("Only invited participants can respond to this scheduling card");
     }
 
-    // 2. Expiry binding: expired cards cannot update the request.
+    // 2. Expiry binding: expired cards cannot update the request (server clock only).
     const expiresMs = Date.parse(toIso(req.expires_at));
     if (req.status === "expired" || nowMs > expiresMs) {
       throw new ConflictError("Scheduling card has expired");
     }
 
-    // 3. Terminal status guard.
-    if (req.status === "booked") {
-      throw new ConflictError("Scheduling request has already been booked");
+    // 3. Status guard: only pending requests accept card responses.
+    if (req.status !== "pending") {
+      throw new ConflictError(
+        `Scheduling request cannot accept responses in status '${req.status}'`,
+      );
     }
 
     // 4. Version binding: stale versions cannot update the request.
@@ -293,14 +297,16 @@ export async function respondToSchedulingCard(
        SET status = $3,
            version = $4,
            updated_at = now()
-       WHERE id = $1 AND project_id = $2
+       WHERE id = $1 AND project_id = $2 AND status = 'pending' AND version = $5
        RETURNING id, workspace_id, project_id, organizer_id, title, slot_start, slot_end,
                  participant_ids, status, version, expires_at, booking_key, external_event_id,
                  created_at, updated_at`,
-      [requestId, projectId, nextStatus, nextVersion],
+      [requestId, projectId, nextStatus, nextVersion, req.version],
     );
     const updatedRow = updatedReq.rows[0];
-    if (!updatedRow) throw new AccessDeniedError("Unable to update scheduling request");
+    if (!updatedRow) {
+      throw new ConflictError("Scheduling request was concurrently modified; please retry");
+    }
 
     return {
       request: mapRequest(updatedRow, allResponses),
@@ -378,7 +384,36 @@ export class UncertainBookingError extends Error {
   }
 }
 
+const IN_FLIGHT_BOOKINGS = new Map<string, Promise<BookSchedulingOutcome>>();
+
 export async function bookApprovedSchedulingRequest(
+  db: SqlExecutor,
+  actorUserId: string,
+  projectId: string,
+  requestId: string,
+  options: {
+    encryptionSecret: string;
+    freeBusyProvider: FreeBusyProvider;
+    bookingProvider: CalendarBookingProvider;
+  },
+): Promise<BookSchedulingOutcome> {
+  const lockKey = `${projectId}:${requestId}`;
+  const previous = IN_FLIGHT_BOOKINGS.get(lockKey);
+  if (previous) {
+    await previous.catch(() => undefined);
+  }
+  const run = bookApprovedSchedulingRequestUnlocked(db, actorUserId, projectId, requestId, options);
+  IN_FLIGHT_BOOKINGS.set(lockKey, run);
+  try {
+    return await run;
+  } finally {
+    if (IN_FLIGHT_BOOKINGS.get(lockKey) === run) {
+      IN_FLIGHT_BOOKINGS.delete(lockKey);
+    }
+  }
+}
+
+async function bookApprovedSchedulingRequestUnlocked(
   db: SqlExecutor,
   actorUserId: string,
   projectId: string,
@@ -460,14 +495,14 @@ export async function bookApprovedSchedulingRequest(
              external_event_id = $3,
              version = version + 1,
              updated_at = now()
-         WHERE id = $1 AND project_id = $2
+         WHERE id = $1 AND project_id = $2 AND status = 'approved'
          RETURNING id, workspace_id, project_id, organizer_id, title, slot_start, slot_end,
                    participant_ids, status, version, expires_at, booking_key, external_event_id,
                    created_at, updated_at`,
         [requestId, projectId, eventId],
       );
       const row = updated.rows[0];
-      if (!row) throw new AccessDeniedError("Unable to persist booked scheduling request");
+      if (!row) throw new ConflictError("Scheduling request was concurrently booked or modified");
       return mapRequest(row, responses);
     });
 

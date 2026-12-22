@@ -41,7 +41,7 @@ async function assertProjectManager(
   tx: SqlExecutor,
   projectId: string,
   actorUserId: string,
-): Promise<{ workspaceId: string }> {
+): Promise<{ workspaceId: string; role: "owner" | "maintainer" }> {
   const projRes = await tx.query<{ workspace_id: string }>(
     `SELECT workspace_id FROM projects WHERE id = $1`,
     [projectId],
@@ -62,7 +62,7 @@ async function assertProjectManager(
     throw new AccessDeniedError("Only project owners or maintainers can administer the team");
   }
 
-  return { workspaceId: project.workspace_id };
+  return { workspaceId: project.workspace_id, role };
 }
 
 export async function listTeamAndIntegrationHealth(
@@ -169,7 +169,24 @@ export async function assignOrUpdateTeamMember(
 ): Promise<TeamMemberSummary> {
   try {
     return await withUserContext(db, actorUserId, async (tx) => {
-      const { workspaceId } = await assertProjectManager(tx, projectId, actorUserId);
+      const { workspaceId, role: actorRole } = await assertProjectManager(
+        tx,
+        projectId,
+        actorUserId,
+      );
+
+      if (input.role === "owner" && actorRole !== "owner") {
+        throw new AccessDeniedError("Only project owners can assign the owner role");
+      }
+
+      const existingTarget = await tx.query<{ role: string }>(
+        `SELECT role FROM project_memberships
+         WHERE project_id = $1 AND user_id = $2 AND revoked_at IS NULL`,
+        [projectId, input.userId],
+      );
+      if (existingTarget.rows[0]?.role === "owner" && actorRole !== "owner") {
+        throw new AccessDeniedError("Only project owners can modify an existing owner");
+      }
 
       const userRes = await tx.query<{ id: string; email: string; display_name: string }>(
         `SELECT id, email, display_name FROM users WHERE id = $1`,
@@ -219,7 +236,7 @@ export async function revokeTeamMember(
 ): Promise<boolean> {
   try {
     return await withUserContext(db, actorUserId, async (tx) => {
-      await assertProjectManager(tx, projectId, actorUserId);
+      const { role: actorRole } = await assertProjectManager(tx, projectId, actorUserId);
 
       const targetRes = await tx.query<{ role: string }>(
         `SELECT role FROM project_memberships
@@ -228,6 +245,9 @@ export async function revokeTeamMember(
       );
       const target = targetRes.rows[0];
       if (!target) return false;
+      if (target.role === "owner" && actorRole !== "owner") {
+        throw new AccessDeniedError("Only project owners can revoke an existing owner");
+      }
 
       if (target.role === "owner") {
         const ownersRes = await tx.query<{ user_id: string }>(

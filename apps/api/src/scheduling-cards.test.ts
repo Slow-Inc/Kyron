@@ -39,9 +39,11 @@ describe("P6-03 (#56): Scheduling card responses bound to actor, request, versio
       KYRON_ENV: "test",
       KYRON_SESSION_SECRET: "test-sched-cards-secret-0123456789",
     });
+    let currentNow = new Date("2026-12-20T10:00:00.000Z");
     const app = buildApp(config, {
       db,
       sessionSecret: "test-sched-cards-secret-0123456789",
+      clock: () => currentNow,
     });
 
     async function login(email: string): Promise<string> {
@@ -84,7 +86,7 @@ describe("P6-03 (#56): Scheduling card responses bound to actor, request, versio
         method: "POST",
         url: `/api/v1/projects/proj-alpha/scheduling/requests/${req1.id}/respond`,
         headers: { authorization: `Bearer ${uninvitedToken}` },
-        payload: { action: "accept", expectedVersion: 1, now: "2026-12-20T10:00:00.000Z" },
+        payload: { action: "accept", expectedVersion: 1 },
       });
       expect(uninvitedRes.statusCode).toBe(403);
 
@@ -92,25 +94,27 @@ describe("P6-03 (#56): Scheduling card responses bound to actor, request, versio
         method: "POST",
         url: `/api/v1/projects/proj-alpha/scheduling/requests/${req1.id}/respond`,
         headers: { authorization: `Bearer ${otherToken}` },
-        payload: { action: "accept", expectedVersion: 1, now: "2026-12-20T10:00:00.000Z" },
+        payload: { action: "accept", expectedVersion: 1 },
       });
       expect(crossRes.statusCode).toBe(403);
 
-      // Expired card rejected (409) and leaves status unchanged.
+      // Expired card rejected (409) using server clock even if client tries to send an earlier `now`.
+      currentNow = new Date("2026-12-22T00:00:00.000Z");
       const expiredRes = await app.inject({
         method: "POST",
         url: `/api/v1/projects/proj-alpha/scheduling/requests/${req1.id}/respond`,
         headers: { authorization: `Bearer ${aToken}` },
-        payload: { action: "accept", expectedVersion: 1, now: "2026-12-22T00:00:00.000Z" },
+        payload: { action: "accept", expectedVersion: 1, now: "2026-12-20T09:00:00.000Z" },
       });
       expect(expiredRes.statusCode).toBe(409);
+      currentNow = new Date("2026-12-20T10:00:00.000Z");
 
       // Participant A accepts v1 -> stays pending (waiting for B).
       const aAccept = await app.inject({
         method: "POST",
         url: `/api/v1/projects/proj-alpha/scheduling/requests/${req1.id}/respond`,
         headers: { authorization: `Bearer ${aToken}` },
-        payload: { action: "accept", expectedVersion: 1, now: "2026-12-20T10:00:00.000Z" },
+        payload: { action: "accept", expectedVersion: 1 },
       });
       expect(aAccept.statusCode).toBe(200);
       expect((aAccept.json() as { request: SchedulingRequestRecord }).request.status).toBe(
@@ -122,7 +126,7 @@ describe("P6-03 (#56): Scheduling card responses bound to actor, request, versio
         method: "POST",
         url: `/api/v1/projects/proj-alpha/scheduling/requests/${req1.id}/respond`,
         headers: { authorization: `Bearer ${aToken}` },
-        payload: { action: "accept", expectedVersion: 1, now: "2026-12-20T10:01:00.000Z" },
+        payload: { action: "accept", expectedVersion: 1 },
       });
       expect(aReplay.statusCode).toBe(409);
 
@@ -131,14 +135,14 @@ describe("P6-03 (#56): Scheduling card responses bound to actor, request, versio
         method: "POST",
         url: `/api/v1/projects/proj-alpha/scheduling/requests/${req1.id}/respond`,
         headers: { authorization: `Bearer ${bToken}` },
-        payload: { action: "accept", expectedVersion: 1, now: "2026-12-20T10:05:00.000Z" },
+        payload: { action: "accept", expectedVersion: 1 },
       });
       expect(bAccept.statusCode).toBe(200);
       const approvedReq = (bAccept.json() as { request: SchedulingRequestRecord }).request;
       expect(approvedReq.status).toBe("approved");
       expect(approvedReq.version).toBe(2);
 
-      // Stale v1 card cannot update approved v2 request (409).
+      // Stale v1 card AND current v2 card cannot regress an already-approved request (409).
       const staleRes = await app.inject({
         method: "POST",
         url: `/api/v1/projects/proj-alpha/scheduling/requests/${req1.id}/respond`,
@@ -147,10 +151,20 @@ describe("P6-03 (#56): Scheduling card responses bound to actor, request, versio
           action: "decline",
           reason: "Too late",
           expectedVersion: 1,
-          now: "2026-12-20T10:06:00.000Z",
         },
       });
       expect(staleRes.statusCode).toBe(409);
+
+      const postApprovedRes = await app.inject({
+        method: "POST",
+        url: `/api/v1/projects/proj-alpha/scheduling/requests/${req1.id}/respond`,
+        headers: { authorization: `Bearer ${aToken}` },
+        payload: {
+          action: "accept",
+          expectedVersion: 2,
+        },
+      });
+      expect(postApprovedRes.statusCode).toBe(409);
 
       // 2. Discuss flow on a second request.
       const createDiscuss = await app.inject({
@@ -174,7 +188,6 @@ describe("P6-03 (#56): Scheduling card responses bound to actor, request, versio
           action: "discuss",
           reason: "Can we move 30m later?",
           expectedVersion: 1,
-          now: "2026-12-20T11:00:00.000Z",
         },
       });
       expect(discussRes.statusCode).toBe(200);
@@ -201,7 +214,7 @@ describe("P6-03 (#56): Scheduling card responses bound to actor, request, versio
         method: "POST",
         url: `/api/v1/projects/proj-alpha/scheduling/requests/${req3.id}/respond`,
         headers: { authorization: `Bearer ${aToken}` },
-        payload: { action: "decline", expectedVersion: 1, now: "2026-12-20T12:00:00.000Z" },
+        payload: { action: "decline", expectedVersion: 1 },
       });
       expect(declineNoReason.statusCode).toBe(400);
 
@@ -213,7 +226,6 @@ describe("P6-03 (#56): Scheduling card responses bound to actor, request, versio
           action: "decline",
           reason: "Conflict with production deploy",
           expectedVersion: 1,
-          now: "2026-12-20T12:05:00.000Z",
         },
       });
       expect(declineWithReason.statusCode).toBe(200);

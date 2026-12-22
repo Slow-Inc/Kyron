@@ -171,6 +171,47 @@ describe("P7-02 (#60): Team administration & integration health restricted to le
         headers: { authorization: `Bearer ${leadToken}` },
       });
       expect(revokeLastOwner.statusCode).toBe(400);
+
+      // 6. Maintainer can assign member/viewer, but CANNOT escalate self or others to owner or revoke owner (403).
+      const promoteMaintainer = await app.inject({
+        method: "POST",
+        url: "/api/v1/projects/proj-alpha/team/members",
+        headers: { authorization: `Bearer ${leadToken}` },
+        payload: { userId: "user-dev", role: "maintainer" },
+      });
+      expect(promoteMaintainer.statusCode).toBe(201);
+
+      const maintAssignMember = await app.inject({
+        method: "POST",
+        url: "/api/v1/projects/proj-alpha/team/members",
+        headers: { authorization: `Bearer ${devToken}` },
+        payload: { userId: "user-new", role: "viewer" },
+      });
+      expect(maintAssignMember.statusCode).toBe(201);
+
+      const maintEscalateOwner = await app.inject({
+        method: "POST",
+        url: "/api/v1/projects/proj-alpha/team/members",
+        headers: { authorization: `Bearer ${devToken}` },
+        payload: { userId: "user-dev", role: "owner" },
+      });
+      expect(maintEscalateOwner.statusCode).toBe(403);
+
+      const maintRevokeOwner = await app.inject({
+        method: "POST",
+        url: "/api/v1/projects/proj-alpha/team/members/user-lead/revoke",
+        headers: { authorization: `Bearer ${devToken}` },
+      });
+      expect(maintRevokeOwner.statusCode).toBe(403);
+
+      // 7. Assigning a nonexistent user returns 400.
+      const ghostAssign = await app.inject({
+        method: "POST",
+        url: "/api/v1/projects/proj-alpha/team/members",
+        headers: { authorization: `Bearer ${leadToken}` },
+        payload: { userId: "user-does-not-exist", role: "member" },
+      });
+      expect(ghostAssign.statusCode).toBe(400);
     } finally {
       await app.close();
       await db.close();

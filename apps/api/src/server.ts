@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { ConfigError, parseApiConfig } from "@kyron/config";
 import {
@@ -18,7 +19,7 @@ import {
 import { type OpenCodeSessionTransport, UsageQuotaTracker } from "@kyron/opencode-client";
 import { buildApp } from "./app.ts";
 
-async function createLocalSeededDb() {
+async function createLocalSeededDb(devCalendarSecret?: string) {
   const db = new PGlite();
   await applyMigrations(db);
   await db.exec(`
@@ -153,47 +154,48 @@ async function createLocalSeededDb() {
     effectiveAt: "2026-11-01T09:00:00.000Z",
   });
 
-  // Seed P6 scheduling demo data in proj-alpha (connected calendars + pending request).
-  const localCalSecret = "kyron-local-demo-calendar-secret-0123456789";
-  await connectGoogleCalendar(
-    db,
-    "user-lead",
-    {
-      accountEmail: "lead@example.com",
-      scopes: [
-        "https://www.googleapis.com/auth/calendar.freebusy",
-        "https://www.googleapis.com/auth/calendar.events",
-      ],
-      accessToken: "demo-lead-token",
-    },
-    localCalSecret,
-  );
-  await connectGoogleCalendar(
-    db,
-    "user-dev",
-    {
-      accountEmail: "dev@example.com",
-      scopes: [
-        "https://www.googleapis.com/auth/calendar.freebusy",
-        "https://www.googleapis.com/auth/calendar.events",
-      ],
-      accessToken: "demo-dev-token",
-    },
-    localCalSecret,
-  );
-  const demoSched = await createSchedulingRequest(db, "user-lead", "proj-alpha", {
-    title: "Architecture Sign-Off (Webhook Migration)",
-    slotStart: "2026-12-22T09:00:00.000Z",
-    slotEnd: "2026-12-22T10:00:00.000Z",
-    participantIds: ["user-lead", "user-dev"],
-    expiresAt: "2027-01-15T18:00:00.000Z",
-  });
-  await enqueueSchedulingDeliveries(db, "user-lead", "proj-alpha", demoSched.id, [
-    "web_inbox",
-    "discord_card",
-  ]);
+  // Seed P6 scheduling demo data in proj-alpha ONLY when a dev calendar secret is provided.
+  if (devCalendarSecret) {
+    await connectGoogleCalendar(
+      db,
+      "user-lead",
+      {
+        accountEmail: "lead@example.com",
+        scopes: [
+          "https://www.googleapis.com/auth/calendar.freebusy",
+          "https://www.googleapis.com/auth/calendar.events",
+        ],
+        accessToken: "demo-lead-token",
+      },
+      devCalendarSecret,
+    );
+    await connectGoogleCalendar(
+      db,
+      "user-dev",
+      {
+        accountEmail: "dev@example.com",
+        scopes: [
+          "https://www.googleapis.com/auth/calendar.freebusy",
+          "https://www.googleapis.com/auth/calendar.events",
+        ],
+        accessToken: "demo-dev-token",
+      },
+      devCalendarSecret,
+    );
+    const demoSched = await createSchedulingRequest(db, "user-lead", "proj-alpha", {
+      title: "Architecture Sign-Off (Webhook Migration)",
+      slotStart: "2026-12-22T09:00:00.000Z",
+      slotEnd: "2026-12-22T10:00:00.000Z",
+      participantIds: ["user-lead", "user-dev"],
+      expiresAt: "2027-01-15T18:00:00.000Z",
+    });
+    await enqueueSchedulingDeliveries(db, "user-lead", "proj-alpha", demoSched.id, [
+      "web_inbox",
+      "discord_card",
+    ]);
+  }
 
-  return { db, localCalSecret };
+  return db;
 }
 
 function createLocalGroundedTransport(): OpenCodeSessionTransport {
@@ -308,8 +310,11 @@ function createLocalGitHubSyncSource(): GitHubSyncSource {
 
 async function main() {
   const config = parseApiConfig(process.env);
-  const { db, localCalSecret } = await createLocalSeededDb();
   const isDev = config.KYRON_ENV === "development";
+  const calendarEncryptionSecret =
+    config.KYRON_CALENDAR_ENCRYPTION_SECRET ??
+    (isDev ? randomBytes(32).toString("hex") : undefined);
+  const db = await createLocalSeededDb(isDev ? calendarEncryptionSecret : undefined);
   const createdEvents = new Map<string, string>();
   let evtSeq = 0;
 
@@ -324,6 +329,8 @@ async function main() {
       return eventId ? { found: true, eventId } : { found: false };
     },
     async createEvent({ bookingKey }) {
+      const existing = createdEvents.get(bookingKey);
+      if (existing) return { eventId: existing };
       evtSeq += 1;
       const eventId = `demo-gcal-${evtSeq}`;
       createdEvents.set(bookingKey, eventId);
@@ -339,7 +346,7 @@ async function main() {
   const app = buildApp(config, {
     db,
     sessionSecret: config.KYRON_SESSION_SECRET,
-    calendarEncryptionSecret: localCalSecret,
+    calendarEncryptionSecret,
     githubWebhookSecret: config.GITHUB_WEBHOOK_SECRET,
     verifyGitHubInstallation: createLocalGitHubVerifier(isDev),
     githubSyncSource: isDev ? createLocalGitHubSyncSource() : undefined,

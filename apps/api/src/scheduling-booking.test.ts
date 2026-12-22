@@ -78,6 +78,7 @@ describe("P6-04 (#57): Rechecked single booking, conflict blocking & uncertain-r
       calendarEncryptionSecret: "test-booking-aes-0123456789",
       freeBusyProvider,
       calendarBookingProvider,
+      clock: () => new Date("2026-12-20T10:00:00.000Z"),
     });
 
     async function login(email: string): Promise<string> {

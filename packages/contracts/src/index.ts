@@ -578,10 +578,13 @@ export const RespondSchedulingCardRequestSchema = z.object({
   expectedVersion: z.number().int().min(1),
   reason: z.string().trim().optional(),
   idempotencyKey: z.string().trim().min(1).optional(),
-  now: z.string().datetime().optional(),
 });
 
 export const SchedulingDeliveryChannelSchema = z.enum(["web_inbox", "discord_card", "email"]);
+
+export const DeliverSchedulingCardsRequestSchema = z.object({
+  channels: z.array(SchedulingDeliveryChannelSchema).min(1).optional(),
+});
 
 export const SchedulingDeliveryStatusSchema = z.enum(["pending", "delivered", "failed"]);
 

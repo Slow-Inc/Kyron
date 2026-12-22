@@ -6,6 +6,7 @@ import {
   beginReconnectRefresh,
   createInitialLiveState,
   markConnectionLost,
+  runLiveRefreshCycle,
   selectSourceDrilldown,
 } from "./live-refresh";
 
@@ -82,5 +83,70 @@ describe("P7-03 (#61): Live refresh & reconnect restores authorized drilldowns, 
     expect(state.connectionState).toBe("revoked");
     expect(state.selectedSourceLocator).toBeNull();
     expect(state.revokedNotice).toBeTruthy();
+  });
+
+  it("runLiveRefreshCycle ignores stale responses after a project switch and wipes on 403 revocation", async () => {
+    let switchSeq = 1;
+    let onSuccessCalled = false;
+    let onRevokedCalled = false;
+    let onTransientCalled = false;
+
+    const ignored = await runLiveRefreshCycle({
+      nextSequence: 1,
+      switchSequenceAtStart: 1,
+      getCurrentSwitchSequence: () => switchSeq,
+      fetchViews: async () => {
+        switchSeq = 2;
+        return {
+          ok: true,
+          views: {
+            documents: [],
+            githubActivity: { freshness: { isStale: false } },
+          },
+        };
+      },
+      onBegin: () => {},
+      onSuccess: () => {
+        onSuccessCalled = true;
+      },
+      onRevoked: () => {
+        onRevokedCalled = true;
+      },
+      onTransientError: () => {
+        onTransientCalled = true;
+      },
+    });
+    expect(ignored.outcome).toBe("ignored_stale_switch");
+    expect(onSuccessCalled).toBe(false);
+
+    const revoked = await runLiveRefreshCycle({
+      nextSequence: 2,
+      switchSequenceAtStart: 2,
+      getCurrentSwitchSequence: () => switchSeq,
+      fetchViews: async () => ({ ok: false, kind: "denied", message: "Access revoked" }),
+      onBegin: () => {},
+      onSuccess: () => {},
+      onRevoked: () => {
+        onRevokedCalled = true;
+      },
+      onTransientError: () => {},
+    });
+    expect(revoked.outcome).toBe("revoked");
+    expect(onRevokedCalled).toBe(true);
+
+    const transient = await runLiveRefreshCycle({
+      nextSequence: 3,
+      switchSequenceAtStart: 2,
+      getCurrentSwitchSequence: () => switchSeq,
+      fetchViews: async () => ({ ok: false, kind: "error", message: "Network down" }),
+      onBegin: () => {},
+      onSuccess: () => {},
+      onRevoked: () => {},
+      onTransientError: () => {
+        onTransientCalled = true;
+      },
+    });
+    expect(transient.outcome).toBe("transient_error");
+    expect(onTransientCalled).toBe(true);
   });
 });

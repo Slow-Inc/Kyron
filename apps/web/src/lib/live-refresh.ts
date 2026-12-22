@@ -112,3 +112,49 @@ export function applyRefreshTransientError(
     staleReason: reason,
   };
 }
+
+export interface LiveRefreshCycleResult<TViews> {
+  outcome: "ignored_stale_switch" | "success" | "revoked" | "transient_error";
+  sequence: number;
+  views?: TViews;
+  message?: string;
+}
+
+export async function runLiveRefreshCycle<
+  TViews extends {
+    documents: readonly { sourceLocator: string }[];
+    githubActivity: { freshness: { isStale: boolean } };
+  },
+>(params: {
+  nextSequence: number;
+  switchSequenceAtStart: number;
+  getCurrentSwitchSequence: () => number;
+  fetchViews: () => Promise<
+    { ok: true; views: TViews } | { ok: false; kind: "denied" | "error"; message: string }
+  >;
+  onBegin: (sequence: number) => void;
+  onSuccess: (sequence: number, views: TViews) => void;
+  onRevoked: (sequence: number, message: string) => void;
+  onTransientError: (sequence: number, message: string) => void;
+}): Promise<LiveRefreshCycleResult<TViews>> {
+  const { nextSequence, switchSequenceAtStart, getCurrentSwitchSequence } = params;
+  params.onBegin(nextSequence);
+
+  const viewsResult = await params.fetchViews();
+  if (getCurrentSwitchSequence() !== switchSequenceAtStart) {
+    return { outcome: "ignored_stale_switch", sequence: nextSequence };
+  }
+
+  if (viewsResult.ok) {
+    params.onSuccess(nextSequence, viewsResult.views);
+    return { outcome: "success", sequence: nextSequence, views: viewsResult.views };
+  }
+
+  if (viewsResult.kind === "denied") {
+    params.onRevoked(nextSequence, viewsResult.message);
+    return { outcome: "revoked", sequence: nextSequence, message: viewsResult.message };
+  }
+
+  params.onTransientError(nextSequence, viewsResult.message);
+  return { outcome: "transient_error", sequence: nextSequence, message: viewsResult.message };
+}

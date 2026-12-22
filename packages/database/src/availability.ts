@@ -41,19 +41,33 @@ function assertValidTimeZone(timeZone: string): void {
   }
 }
 
+const TIMEZONE_FORMATTER_CACHE = new Map<string, Intl.DateTimeFormat>();
+const MAX_AVAILABILITY_PARTICIPANTS = 25;
+const MAX_AVAILABILITY_WINDOW_MS = 31 * 24 * 60 * 60 * 1000;
+const MAX_AVAILABILITY_SLOTS = 2000;
+
+function getTimeZoneFormatter(timeZone: string): Intl.DateTimeFormat {
+  let formatter = TIMEZONE_FORMATTER_CACHE.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    });
+    TIMEZONE_FORMATTER_CACHE.set(timeZone, formatter);
+  }
+  return formatter;
+}
+
 function getLocalClockParts(
   utcMs: number,
   timeZone: string,
 ): { year: string; month: string; day: string; hour: number; minute: number; formatted: string } {
-  const formatter = new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  });
+  const formatter = getTimeZoneFormatter(timeZone);
   const parts = formatter.formatToParts(new Date(utcMs));
   const map = new Map(parts.map((p) => [p.type, p.value]));
   const year = map.get("year") ?? "0000";
@@ -126,8 +140,30 @@ export function intersectMutualSlots(params: {
   if (Number.isNaN(windowStartMs) || Number.isNaN(windowEndMs) || windowEndMs <= windowStartMs) {
     throw new ValidationError("windowEnd must be strictly after windowStart");
   }
+  if (
+    params.participantIds.length === 0 ||
+    params.participantIds.length > MAX_AVAILABILITY_PARTICIPANTS
+  ) {
+    throw new ValidationError(
+      `participantIds must contain between 1 and ${MAX_AVAILABILITY_PARTICIPANTS} participants`,
+    );
+  }
+  if (windowEndMs - windowStartMs > MAX_AVAILABILITY_WINDOW_MS) {
+    throw new ValidationError("Availability window must not exceed 31 days");
+  }
   if (params.workEndHour <= params.workStartHour) {
     throw new ValidationError("workEndHour must be greater than workStartHour");
+  }
+  const durationMs = params.durationMinutes * 60_000;
+  const stepMs = params.stepMinutes * 60_000;
+  if (stepMs <= 0 || durationMs <= 0) {
+    throw new ValidationError("durationMinutes and stepMinutes must be positive");
+  }
+  const candidateSlotCount = Math.floor((windowEndMs - windowStartMs - durationMs) / stepMs) + 1;
+  if (candidateSlotCount > MAX_AVAILABILITY_SLOTS) {
+    throw new ValidationError(
+      `Availability query exceeds maximum candidate slots (${MAX_AVAILABILITY_SLOTS})`,
+    );
   }
 
   const normalizedBusy = new Map<string, ParsedInterval[]>();
@@ -147,8 +183,6 @@ export function intersectMutualSlots(params: {
     normalizedBusy.set(userId, parsed);
   }
 
-  const durationMs = params.durationMinutes * 60_000;
-  const stepMs = params.stepMinutes * 60_000;
   const slots: MutualSlot[] = [];
 
   for (let cursor = windowStartMs; cursor + durationMs <= windowEndMs; cursor += stepMs) {

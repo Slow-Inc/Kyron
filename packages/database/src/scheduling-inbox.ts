@@ -96,16 +96,30 @@ export async function enqueueSchedulingDeliveries(
     const reqRes = await tx.query<{
       id: string;
       workspace_id: string;
+      organizer_id: string;
       participant_ids: string[];
       version: number;
     }>(
-      `SELECT id, workspace_id, participant_ids, version
+      `SELECT id, workspace_id, organizer_id, participant_ids, version
        FROM scheduling_requests
        WHERE id = $1 AND project_id = $2`,
       [requestId, projectId],
     );
     const req = reqRes.rows[0];
     if (!req) throw new AccessDeniedError("Scheduling request not found or not accessible");
+
+    const roleRes = await tx.query<{ role: string }>(
+      `SELECT role FROM project_memberships
+       WHERE project_id = $1 AND user_id = $2 AND revoked_at IS NULL`,
+      [projectId, actorUserId],
+    );
+    const role = roleRes.rows[0]?.role;
+    const isManager = role === "owner" || role === "maintainer";
+    if (req.organizer_id !== actorUserId && !isManager) {
+      throw new AccessDeniedError(
+        "Only the organizer or a project manager can deliver scheduling cards",
+      );
+    }
 
     for (const recipientId of req.participant_ids) {
       for (const channel of uniqueChannels) {

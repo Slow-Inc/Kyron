@@ -20,6 +20,7 @@ import {
   createInitialLiveState,
   type LiveRefreshState,
   markConnectionLost,
+  runLiveRefreshCycle,
   selectSourceDrilldown,
 } from "../lib/live-refresh";
 import {
@@ -125,6 +126,7 @@ export function WorkspaceShell({
   const [linkProvider, setLinkProvider] = useState<ProviderId>("discord");
   const [linkExternalId, setLinkExternalId] = useState("");
   const switchRequestSeqRef = useRef(0);
+  const liveRefreshSeqRef = useRef(0);
   const [kyronQuestion, setKyronQuestion] = useState("สถานะ PR 101 เป็นอย่างไร");
   const [kyronAsOf, setKyronAsOf] = useState<string>("");
   const [kyronReply, setKyronReply] = useState<KyronWebReply | null>(null);
@@ -205,41 +207,105 @@ export function WorkspaceShell({
   const handleLiveRefresh = useCallback(async () => {
     if (!token || !switcher.selectedProjectId) return;
     const targetProjectId = switcher.selectedProjectId;
-    let seq = 0;
-    setLiveState((prev) => {
-      const next = beginReconnectRefresh(prev);
-      seq = next.refreshSequence;
-      return next;
-    });
+    const switchSeq = switchRequestSeqRef.current;
+    liveRefreshSeqRef.current += 1;
+    const seq = liveRefreshSeqRef.current;
 
-    const viewsResult = await loadProjectDashboardViews(apiBaseUrl, token, targetProjectId, {
-      scope,
-    });
-    if (viewsResult.ok) {
-      setViews(viewsResult.views);
-      setViewsError(null);
-      setLiveState((prev) =>
-        applyRefreshSuccess(prev, seq, {
-          refreshedAt: new Date().toISOString(),
-          availableLocators: viewsResult.views.documents.map((doc) => doc.sourceLocator),
-          isDataStale: viewsResult.views.githubActivity.freshness.isStale,
+    await runLiveRefreshCycle({
+      nextSequence: seq,
+      switchSequenceAtStart: switchSeq,
+      getCurrentSwitchSequence: () => switchRequestSeqRef.current,
+      fetchViews: () =>
+        loadProjectDashboardViews(apiBaseUrl, token, targetProjectId, {
+          scope,
+          githubPage,
         }),
+      onBegin: (sequence) => {
+        setLiveState((prev) => ({
+          ...beginReconnectRefresh(prev),
+          refreshSequence: sequence,
+        }));
+      },
+      onSuccess: (sequence, nextViews) => {
+        setViews(nextViews);
+        setViewsError(null);
+        setLiveState((prev) =>
+          applyRefreshSuccess(prev, sequence, {
+            refreshedAt: new Date().toISOString(),
+            availableLocators: nextViews.documents.map((doc) => doc.sourceLocator),
+            isDataStale: nextViews.githubActivity.freshness.isStale,
+          }),
+        );
+      },
+      onRevoked: (sequence, message) => {
+        // Clear all revoked content immediately so no previously loaded data remains visible.
+        setViews(null);
+        setSearchResult(null);
+        setKyronReply(null);
+        setSwitcher((prev) => denyProjectSwitch(prev, prev.requestId, message));
+        setLiveState((prev) => applyRefreshRevoked(prev, sequence, message));
+      },
+      onTransientError: (sequence, message) => {
+        setLiveState((prev) => applyRefreshTransientError(prev, sequence, message));
+      },
+    });
+  }, [apiBaseUrl, githubPage, scope, switcher.selectedProjectId, token]);
+
+  const handleUpdateMemberRole = async (
+    targetUserId: string,
+    role: "owner" | "maintainer" | "member" | "viewer",
+  ) => {
+    if (!token || !switcher.activeProject) return;
+    setActionMessage(null);
+    try {
+      const res = await fetch(
+        new URL(`/api/v1/projects/${switcher.activeProject.id}/team/members`, apiBaseUrl),
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ userId: targetUserId, role }),
+        },
       );
-      return;
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        setActionMessage(err.error ?? "อัปเดตบทบาทสมาชิกไม่สำเร็จ");
+        return;
+      }
+      setActionMessage(`อัปเดตบทบาทเป็น ${role} เรียบร้อยแล้ว`);
+      await loadSingleProject(token, switcher.activeProject.id);
+    } catch {
+      setActionMessage("เชื่อมต่อ API ไม่สำเร็จ");
     }
+  };
 
-    if (viewsResult.kind === "denied") {
-      // Clear all revoked content immediately so no previously loaded data remains visible.
-      setViews(null);
-      setSearchResult(null);
-      setKyronReply(null);
-      setSwitcher((prev) => denyProjectSwitch(prev, prev.requestId, viewsResult.message));
-      setLiveState((prev) => applyRefreshRevoked(prev, seq, viewsResult.message));
-      return;
+  const handleRevokeMember = async (targetUserId: string) => {
+    if (!token || !switcher.activeProject) return;
+    setActionMessage(null);
+    try {
+      const res = await fetch(
+        new URL(
+          `/api/v1/projects/${switcher.activeProject.id}/team/members/${targetUserId}/revoke`,
+          apiBaseUrl,
+        ),
+        {
+          method: "POST",
+          headers: { authorization: `Bearer ${token}` },
+        },
+      );
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        setActionMessage(err.error ?? "เพิกถอนสิทธิ์สมาชิกไม่สำเร็จ");
+        return;
+      }
+      setActionMessage("เพิกถอนสิทธิ์สมาชิกเรียบร้อยแล้ว");
+      await loadSingleProject(token, switcher.activeProject.id);
+    } catch {
+      setActionMessage("เชื่อมต่อ API ไม่สำเร็จ");
     }
-
-    setLiveState((prev) => applyRefreshTransientError(prev, seq, viewsResult.message));
-  }, [apiBaseUrl, scope, switcher.selectedProjectId, token]);
+  };
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -1732,6 +1798,37 @@ export function WorkspaceShell({
                           {member.email} · role={member.role} · status={member.status}
                         </p>
                       </div>
+                      {isManager && member.userId !== sessionUserId && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <select
+                            aria-label={`เปลี่ยนบทบาทของ ${member.displayName}`}
+                            value={member.role}
+                            onChange={(e) =>
+                              void handleUpdateMemberRole(
+                                member.userId,
+                                e.target.value as "owner" | "maintainer" | "member" | "viewer",
+                              )
+                            }
+                            className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] dark:border-slate-700 dark:bg-slate-950"
+                          >
+                            {activeProject?.role === "owner" && (
+                              <option value="owner">owner</option>
+                            )}
+                            <option value="maintainer">maintainer</option>
+                            <option value="member">member</option>
+                            <option value="viewer">viewer</option>
+                          </select>
+                          {member.status === "active" && (
+                            <button
+                              type="button"
+                              onClick={() => void handleRevokeMember(member.userId)}
+                              className="rounded-md border border-rose-300 px-2.5 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-50 dark:border-rose-800 dark:text-rose-300 dark:hover:bg-rose-950/40"
+                            >
+                              เพิกถอนสิทธิ์
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </article>
                   ))}
                 </div>

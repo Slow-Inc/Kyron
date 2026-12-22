@@ -55,14 +55,18 @@ export function decryptCalendarTokens(payload: string, secret: string): StoredCa
   if (!ivB64 || !tagB64 || !cipherB64) {
     throw new AccessDeniedError("Stored calendar credentials are missing or corrupted");
   }
-  const key = deriveAesKey(secret);
-  const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(ivB64, "base64"));
-  decipher.setAuthTag(Buffer.from(tagB64, "base64"));
-  const decrypted = Buffer.concat([
-    decipher.update(Buffer.from(cipherB64, "base64")),
-    decipher.final(),
-  ]).toString("utf8");
-  return JSON.parse(decrypted) as StoredCalendarTokens;
+  try {
+    const key = deriveAesKey(secret);
+    const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(ivB64, "base64"));
+    decipher.setAuthTag(Buffer.from(tagB64, "base64"));
+    const decrypted = Buffer.concat([
+      decipher.update(Buffer.from(cipherB64, "base64")),
+      decipher.final(),
+    ]).toString("utf8");
+    return JSON.parse(decrypted) as StoredCalendarTokens;
+  } catch {
+    throw new AccessDeniedError("Stored calendar credentials are missing or corrupted");
+  }
 }
 
 function mapSummary(row: CalendarConnectionRow): CalendarConnectionSummary {

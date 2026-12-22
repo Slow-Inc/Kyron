@@ -507,29 +507,31 @@ async function bookApprovedSchedulingRequestUnlocked(
     });
 
   // 2. Reconcile by stable bookingKey BEFORE creating anything (prevents duplicates on retry).
+  let existingLookup: { found: boolean; eventId?: string };
   try {
-    const existing = await options.bookingProvider.findEventByBookingKey({
+    existingLookup = await options.bookingProvider.findEventByBookingKey({
       organizerEmail: organizerCreds.connection.accountEmail,
       accessToken: organizerCreds.tokens.accessToken,
       bookingKey: req.booking_key,
     });
-    if (existing.found && existing.eventId) {
-      const reconciledRequest = await persistBooked(existing.eventId);
-      return {
-        outcome: "reconciled",
-        request: reconciledRequest,
-        externalEventId: existing.eventId,
-      };
-    }
   } catch {
     throw new UncertainBookingError(
       "Unable to reconcile booking key with calendar provider; retry safely later",
     );
   }
+  if (existingLookup.found && existingLookup.eventId) {
+    const reconciledRequest = await persistBooked(existingLookup.eventId);
+    return {
+      outcome: "reconciled",
+      request: reconciledRequest,
+      externalEventId: existingLookup.eventId,
+    };
+  }
 
-  // 3. Recheck free/busy availability for every participant right before booking.
+  // 3. Recheck free/busy availability for organizer and every participant right before booking.
   const conflictingParticipants: string[] = [];
-  for (const participantId of req.participant_ids) {
+  const attendeesToRecheck = Array.from(new Set([req.organizer_id, ...req.participant_ids]));
+  for (const participantId of attendeesToRecheck) {
     let creds: Awaited<ReturnType<typeof assertActiveCalendarCredentials>>;
     try {
       creds = await assertActiveCalendarCredentials(
@@ -577,14 +579,14 @@ async function bookApprovedSchedulingRequestUnlocked(
          SET status = 'conflict',
              version = version + 1,
              updated_at = now()
-         WHERE id = $1 AND project_id = $2
+         WHERE id = $1 AND project_id = $2 AND status = 'approved'
          RETURNING id, workspace_id, project_id, organizer_id, title, slot_start, slot_end,
                    participant_ids, status, version, expires_at, booking_key, external_event_id,
                    created_at, updated_at`,
         [requestId, projectId],
       );
       const row = updated.rows[0];
-      if (!row) throw new AccessDeniedError("Unable to mark scheduling conflict");
+      if (!row) throw new ConflictError("Scheduling request was concurrently booked or modified");
       return mapRequest(row, responses);
     });
     return {

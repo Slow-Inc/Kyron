@@ -213,6 +213,7 @@ export function WorkspaceShell({
 
     await runLiveRefreshCycle({
       nextSequence: seq,
+      getCurrentRefreshSequence: () => liveRefreshSeqRef.current,
       switchSequenceAtStart: switchSeq,
       getCurrentSwitchSequence: () => switchRequestSeqRef.current,
       fetchViews: () =>
@@ -1798,37 +1799,39 @@ export function WorkspaceShell({
                           {member.email} · role={member.role} · status={member.status}
                         </p>
                       </div>
-                      {isManager && member.userId !== sessionUserId && (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <select
-                            aria-label={`เปลี่ยนบทบาทของ ${member.displayName}`}
-                            value={member.role}
-                            onChange={(e) =>
-                              void handleUpdateMemberRole(
-                                member.userId,
-                                e.target.value as "owner" | "maintainer" | "member" | "viewer",
-                              )
-                            }
-                            className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] dark:border-slate-700 dark:bg-slate-950"
-                          >
-                            {activeProject?.role === "owner" && (
-                              <option value="owner">owner</option>
-                            )}
-                            <option value="maintainer">maintainer</option>
-                            <option value="member">member</option>
-                            <option value="viewer">viewer</option>
-                          </select>
-                          {member.status === "active" && (
-                            <button
-                              type="button"
-                              onClick={() => void handleRevokeMember(member.userId)}
-                              className="rounded-md border border-rose-300 px-2.5 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-50 dark:border-rose-800 dark:text-rose-300 dark:hover:bg-rose-950/40"
+                      {isManager &&
+                        member.userId !== sessionUserId &&
+                        !(activeProject?.role !== "owner" && member.role === "owner") && (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <select
+                              aria-label={`เปลี่ยนบทบาทของ ${member.displayName}`}
+                              value={member.role}
+                              onChange={(e) =>
+                                void handleUpdateMemberRole(
+                                  member.userId,
+                                  e.target.value as "owner" | "maintainer" | "member" | "viewer",
+                                )
+                              }
+                              className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] dark:border-slate-700 dark:bg-slate-950"
                             >
-                              เพิกถอนสิทธิ์
-                            </button>
-                          )}
-                        </div>
-                      )}
+                              {activeProject?.role === "owner" && (
+                                <option value="owner">owner</option>
+                              )}
+                              <option value="maintainer">maintainer</option>
+                              <option value="member">member</option>
+                              <option value="viewer">viewer</option>
+                            </select>
+                            {member.status === "active" && (
+                              <button
+                                type="button"
+                                onClick={() => void handleRevokeMember(member.userId)}
+                                className="rounded-md border border-rose-300 px-2.5 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-50 dark:border-rose-800 dark:text-rose-300 dark:hover:bg-rose-950/40"
+                              >
+                                เพิกถอนสิทธิ์
+                              </button>
+                            )}
+                          </div>
+                        )}
                     </article>
                   ))}
                 </div>

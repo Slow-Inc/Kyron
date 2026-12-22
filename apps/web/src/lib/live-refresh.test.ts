@@ -85,14 +85,16 @@ describe("P7-03 (#61): Live refresh & reconnect restores authorized drilldowns, 
     expect(state.revokedNotice).toBeTruthy();
   });
 
-  it("runLiveRefreshCycle ignores stale responses after a project switch and wipes on 403 revocation", async () => {
+  it("runLiveRefreshCycle ignores stale responses after a project switch or overlapping newer refresh and wipes on 403", async () => {
     let switchSeq = 1;
+    let currentRefreshSeq = 1;
     let onSuccessCalled = false;
     let onRevokedCalled = false;
     let onTransientCalled = false;
 
-    const ignored = await runLiveRefreshCycle({
+    const ignoredSwitch = await runLiveRefreshCycle({
       nextSequence: 1,
+      getCurrentRefreshSequence: () => currentRefreshSeq,
       switchSequenceAtStart: 1,
       getCurrentSwitchSequence: () => switchSeq,
       fetchViews: async () => {
@@ -116,11 +118,40 @@ describe("P7-03 (#61): Live refresh & reconnect restores authorized drilldowns, 
         onTransientCalled = true;
       },
     });
-    expect(ignored.outcome).toBe("ignored_stale_switch");
+    expect(ignoredSwitch.outcome).toBe("ignored_stale_switch");
     expect(onSuccessCalled).toBe(false);
 
-    const revoked = await runLiveRefreshCycle({
+    // Overlapping refresh: seq 2 resolves AFTER newer seq 3 was started/revoked -> MUST NOT call onSuccess.
+    currentRefreshSeq = 2;
+    const ignoredOverlap = await runLiveRefreshCycle({
       nextSequence: 2,
+      getCurrentRefreshSequence: () => currentRefreshSeq,
+      switchSequenceAtStart: 2,
+      getCurrentSwitchSequence: () => switchSeq,
+      fetchViews: async () => {
+        currentRefreshSeq = 3;
+        return {
+          ok: true,
+          views: {
+            documents: [],
+            githubActivity: { freshness: { isStale: false } },
+          },
+        };
+      },
+      onBegin: () => {},
+      onSuccess: () => {
+        onSuccessCalled = true;
+      },
+      onRevoked: () => {},
+      onTransientError: () => {},
+    });
+    expect(ignoredOverlap.outcome).toBe("ignored_stale_refresh");
+    expect(onSuccessCalled).toBe(false);
+
+    currentRefreshSeq = 3;
+    const revoked = await runLiveRefreshCycle({
+      nextSequence: 3,
+      getCurrentRefreshSequence: () => currentRefreshSeq,
       switchSequenceAtStart: 2,
       getCurrentSwitchSequence: () => switchSeq,
       fetchViews: async () => ({ ok: false, kind: "denied", message: "Access revoked" }),
@@ -134,8 +165,10 @@ describe("P7-03 (#61): Live refresh & reconnect restores authorized drilldowns, 
     expect(revoked.outcome).toBe("revoked");
     expect(onRevokedCalled).toBe(true);
 
+    currentRefreshSeq = 4;
     const transient = await runLiveRefreshCycle({
-      nextSequence: 3,
+      nextSequence: 4,
+      getCurrentRefreshSequence: () => currentRefreshSeq,
       switchSequenceAtStart: 2,
       getCurrentSwitchSequence: () => switchSeq,
       fetchViews: async () => ({ ok: false, kind: "error", message: "Network down" }),

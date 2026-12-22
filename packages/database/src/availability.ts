@@ -242,6 +242,25 @@ export async function findMutualAvailability(
   if (input.workEndHour <= input.workStartHour) {
     throw new ValidationError("workEndHour must be greater than workStartHour");
   }
+  if (participantIds.length === 0 || participantIds.length > MAX_AVAILABILITY_PARTICIPANTS) {
+    throw new ValidationError(
+      `participantIds must contain between 1 and ${MAX_AVAILABILITY_PARTICIPANTS} participants`,
+    );
+  }
+  if (windowEndMs - windowStartMs > MAX_AVAILABILITY_WINDOW_MS) {
+    throw new ValidationError("Availability window must not exceed 31 days");
+  }
+  const stepMs = input.stepMinutes * 60_000;
+  const durationMs = input.durationMinutes * 60_000;
+  if (
+    stepMs <= 0 ||
+    durationMs <= 0 ||
+    Math.floor((windowEndMs - windowStartMs - durationMs) / stepMs) + 1 > MAX_AVAILABILITY_SLOTS
+  ) {
+    throw new ValidationError(
+      `Availability query exceeds maximum candidate slots (${MAX_AVAILABILITY_SLOTS})`,
+    );
+  }
   for (const userId of participantIds) {
     assertValidTimeZone(input.participantTimeZones[userId] ?? "UTC");
   }

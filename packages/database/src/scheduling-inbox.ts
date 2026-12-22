@@ -188,7 +188,7 @@ export async function deliverPendingSchedulingCards(
               r.title AS req_title, r.status AS req_status
        FROM scheduling_deliveries d
        JOIN scheduling_requests r ON r.id = d.request_id AND r.project_id = d.project_id
-       WHERE ${filter}
+       WHERE ${filter} AND d.request_version = r.version
        ORDER BY d.created_at ASC, d.id ASC`,
       params,
     );
@@ -217,19 +217,25 @@ export async function deliverPendingSchedulingCards(
         status: row.req_status,
       });
 
-      await withUserContext(db, actorUserId, async (tx) => {
-        await tx.query(
+      const updatedCount = await withUserContext(db, actorUserId, async (tx) => {
+        const res = await tx.query<{ id: string }>(
           `UPDATE scheduling_deliveries
            SET status = 'delivered',
                external_message_id = $3,
                attempts = attempts + 1,
                last_error = NULL,
                delivered_at = now()
-           WHERE id = $1 AND project_id = $2 AND status <> 'delivered'`,
+           WHERE id = $1 AND project_id = $2 AND status <> 'delivered'
+           RETURNING id`,
           [row.id, projectId, sent.externalMessageId],
         );
+        return res.rows.length;
       });
-      delivered += 1;
+      if (updatedCount > 0) {
+        delivered += 1;
+      } else {
+        skippedAlreadyDelivered += 1;
+      }
     } catch (error) {
       const errMsg = error instanceof Error ? error.message : "Delivery failed";
       await withUserContext(db, actorUserId, async (tx) => {

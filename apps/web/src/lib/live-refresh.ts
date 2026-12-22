@@ -114,7 +114,12 @@ export function applyRefreshTransientError(
 }
 
 export interface LiveRefreshCycleResult<TViews> {
-  outcome: "ignored_stale_switch" | "success" | "revoked" | "transient_error";
+  outcome:
+    | "ignored_stale_switch"
+    | "ignored_stale_refresh"
+    | "success"
+    | "revoked"
+    | "transient_error";
   sequence: number;
   views?: TViews;
   message?: string;
@@ -127,6 +132,7 @@ export async function runLiveRefreshCycle<
   },
 >(params: {
   nextSequence: number;
+  getCurrentRefreshSequence: () => number;
   switchSequenceAtStart: number;
   getCurrentSwitchSequence: () => number;
   fetchViews: () => Promise<
@@ -137,12 +143,20 @@ export async function runLiveRefreshCycle<
   onRevoked: (sequence: number, message: string) => void;
   onTransientError: (sequence: number, message: string) => void;
 }): Promise<LiveRefreshCycleResult<TViews>> {
-  const { nextSequence, switchSequenceAtStart, getCurrentSwitchSequence } = params;
+  const {
+    nextSequence,
+    getCurrentRefreshSequence,
+    switchSequenceAtStart,
+    getCurrentSwitchSequence,
+  } = params;
   params.onBegin(nextSequence);
 
   const viewsResult = await params.fetchViews();
   if (getCurrentSwitchSequence() !== switchSequenceAtStart) {
     return { outcome: "ignored_stale_switch", sequence: nextSequence };
+  }
+  if (getCurrentRefreshSequence() !== nextSequence) {
+    return { outcome: "ignored_stale_refresh", sequence: nextSequence };
   }
 
   if (viewsResult.ok) {

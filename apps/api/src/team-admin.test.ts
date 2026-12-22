@@ -164,13 +164,21 @@ describe("P7-02 (#60): Team administration & integration health restricted to le
         ).statusCode,
       ).toBe(403);
 
-      // 5. Lead cannot revoke the last remaining project owner (400).
+      // 5. Lead cannot revoke or demote the last remaining project owner (400).
       const revokeLastOwner = await app.inject({
         method: "POST",
         url: "/api/v1/projects/proj-alpha/team/members/user-lead/revoke",
         headers: { authorization: `Bearer ${leadToken}` },
       });
       expect(revokeLastOwner.statusCode).toBe(400);
+
+      const demoteLastOwner = await app.inject({
+        method: "POST",
+        url: "/api/v1/projects/proj-alpha/team/members",
+        headers: { authorization: `Bearer ${leadToken}` },
+        payload: { userId: "user-lead", role: "member" },
+      });
+      expect(demoteLastOwner.statusCode).toBe(400);
 
       // 6. Maintainer can assign member/viewer, but CANNOT escalate self or others to owner or revoke owner (403).
       const promoteMaintainer = await app.inject({

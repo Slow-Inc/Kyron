@@ -187,6 +187,17 @@ export async function assignOrUpdateTeamMember(
       if (existingTarget.rows[0]?.role === "owner" && actorRole !== "owner") {
         throw new AccessDeniedError("Only project owners can modify an existing owner");
       }
+      if (existingTarget.rows[0]?.role === "owner" && input.role !== "owner") {
+        const ownersCount = await tx.query<{ cnt: number }>(
+          `SELECT count(*)::int AS cnt
+           FROM project_memberships
+           WHERE project_id = $1 AND role = 'owner' AND revoked_at IS NULL`,
+          [projectId],
+        );
+        if ((ownersCount.rows[0]?.cnt ?? 0) <= 1) {
+          throw new ValidationError("Cannot demote the last active owner of this project");
+        }
+      }
 
       const userRes = await tx.query<{ id: string; email: string; display_name: string }>(
         `SELECT id, email, display_name FROM users WHERE id = $1`,

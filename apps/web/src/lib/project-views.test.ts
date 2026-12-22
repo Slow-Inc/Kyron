@@ -58,7 +58,44 @@ describe("P3-05 (#41): Dashboard views distinguish ready, empty, stale, denied a
         githubTotal: 1,
         githubIsStale: true,
       }),
-    ).toEqual({ work: "stale", api: "stale", github: "stale" });
+    ).toEqual({ work: "stale", api: "ready", github: "stale" });
+
+    expect(
+      classifyViewStates({
+        progress: {
+          ...baseProgress,
+          freshness: { status: "fresh", isStale: false, lastSyncedAt: "2026-12-19T02:00:00.000Z" },
+          features: [
+            {
+              featureId: "f1",
+              title: "Auth",
+              status: "in_progress",
+              ownerId: "u1",
+              completedTasks: 1,
+              totalTasks: 2,
+              progressPercent: 50,
+              uncertainties: [],
+              inputs: { taskIds: ["t1", "t2"], completedTaskIds: ["t1"], excludedSubtaskCount: 0 },
+            },
+          ],
+        },
+        apiPlans: [
+          {
+            id: "api-1",
+            projectId: "proj-alpha",
+            featureId: "f1",
+            method: "POST",
+            path: "/v1/payments",
+            environment: "production",
+            ownerId: "u1",
+            readiness: "ready",
+            version: 1,
+          },
+        ],
+        githubTotal: 1,
+        githubIsStale: false,
+      }),
+    ).toEqual({ work: "ready", api: "ready", github: "ready" });
   });
 
   it("surfaces denied and failed network errors safely", async () => {

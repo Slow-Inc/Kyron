@@ -645,12 +645,27 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       kind = parsedKind.data;
     }
 
+    let page: number | undefined;
+    if (query.page !== undefined) {
+      if (!/^\d+$/.test(query.page) || Number.parseInt(query.page, 10) < 1) {
+        return reply.code(400).send({ error: "Invalid page parameter" });
+      }
+      page = Number.parseInt(query.page, 10);
+    }
+    let pageSize: number | undefined;
+    if (query.pageSize !== undefined) {
+      if (!/^\d+$/.test(query.pageSize) || Number.parseInt(query.pageSize, 10) < 1) {
+        return reply.code(400).send({ error: "Invalid pageSize parameter" });
+      }
+      pageSize = Number.parseInt(query.pageSize, 10);
+    }
+
     try {
       const result = await listGitHubActivity(db, actor.userId, projectId, {
         repositoryId: query.repositoryId,
         kind,
-        page: query.page ? Number.parseInt(query.page, 10) : undefined,
-        pageSize: query.pageSize ? Number.parseInt(query.pageSize, 10) : undefined,
+        page,
+        pageSize,
       });
       return result;
     } catch (error) {
@@ -775,7 +790,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       return result;
     }
 
-    return reply.code(400).send({ error: `Unsupported GitHub event: ${eventName}` });
+    return reply.code(200).send({ status: "ignored_event", event: eventName });
   });
 
   app.post("/api/v1/projects/:projectId/api-plans/:planId/evidence", async (request, reply) => {

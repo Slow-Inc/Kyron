@@ -300,6 +300,25 @@ describe("P2-03 (#34): Signed GitHub webhook inbox and out-of-order reconciliati
       });
       expect(revokedRes.statusCode).toBe(200);
       expect(revokedRes.json()).toEqual({ status: "ignored_unbound" });
+
+      // 9. Unsupported GitHub event (e.g. push) is acknowledged with 200 ignored_event so GitHub does not retry.
+      const pushBody = JSON.stringify({
+        installation: { id: "1001" },
+        repository: { id: "repo-1" },
+      });
+      const pushRes = await app.inject({
+        method: "POST",
+        url: "/api/v1/webhooks/github",
+        headers: {
+          "content-type": "application/json",
+          "x-github-event": "push",
+          "x-github-delivery": "deliv-006-push",
+          "x-hub-signature-256": signPayload(pushBody),
+        },
+        payload: pushBody,
+      });
+      expect(pushRes.statusCode).toBe(200);
+      expect(pushRes.json()).toEqual({ status: "ignored_event", event: "push" });
     } finally {
       await app.close();
       await db.close();

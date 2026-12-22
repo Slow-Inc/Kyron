@@ -71,6 +71,14 @@ export interface BuildAppOptions {
   assistantQuota?: UsageQuotaTracker;
 }
 
+function parsePositiveIntParam(raw: string | undefined, max: number): number | null | undefined {
+  if (raw === undefined) return undefined;
+  if (!/^\d+$/.test(raw)) return null;
+  const parsed = Number(raw);
+  if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > max) return null;
+  return parsed;
+}
+
 export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): FastifyInstance {
   const app = Fastify({ logger: false });
   const db = options.db;
@@ -645,20 +653,10 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       kind = parsedKind.data;
     }
 
-    let page: number | undefined;
-    if (query.page !== undefined) {
-      if (!/^\d+$/.test(query.page) || Number.parseInt(query.page, 10) < 1) {
-        return reply.code(400).send({ error: "Invalid page parameter" });
-      }
-      page = Number.parseInt(query.page, 10);
-    }
-    let pageSize: number | undefined;
-    if (query.pageSize !== undefined) {
-      if (!/^\d+$/.test(query.pageSize) || Number.parseInt(query.pageSize, 10) < 1) {
-        return reply.code(400).send({ error: "Invalid pageSize parameter" });
-      }
-      pageSize = Number.parseInt(query.pageSize, 10);
-    }
+    const page = parsePositiveIntParam(query.page, 100_000);
+    if (page === null) return reply.code(400).send({ error: "Invalid page parameter" });
+    const pageSize = parsePositiveIntParam(query.pageSize, 100);
+    if (pageSize === null) return reply.code(400).send({ error: "Invalid pageSize parameter" });
 
     try {
       const result = await listGitHubActivity(db, actor.userId, projectId, {
@@ -698,6 +696,9 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     }
     if (eventName === "ping") {
       return reply.code(204).send();
+    }
+    if (eventName !== "pull_request" && eventName !== "issues") {
+      return reply.code(200).send({ status: "ignored_event", event: eventName });
     }
 
     let payload: Record<string, unknown>;

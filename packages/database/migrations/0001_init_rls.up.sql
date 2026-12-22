@@ -131,6 +131,12 @@ AS $$
   WHERE ui.provider = p_provider AND ui.external_id = p_external_id;
 $$;
 
+REVOKE ALL ON FUNCTION kyron_is_project_member(text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION kyron_is_project_manager(text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION kyron_resolve_user_by_identity(text, text) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION kyron_is_project_member(text) TO kyron_app;
+GRANT EXECUTE ON FUNCTION kyron_is_project_manager(text) TO kyron_app;
 GRANT EXECUTE ON FUNCTION kyron_resolve_user_by_identity(text, text) TO kyron_app;
 
 -- Enable and force RLS on all tenant/project-scoped tables.

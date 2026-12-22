@@ -130,6 +130,10 @@ BEGIN
 END;
 $$;
 
+REVOKE ALL ON FUNCTION kyron_claim_pending_outbox(integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION kyron_mark_outbox_delivered(text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION kyron_record_outbox_attempt(text) FROM PUBLIC;
+
 GRANT EXECUTE ON FUNCTION kyron_claim_pending_outbox(integer) TO kyron_app;
 GRANT EXECUTE ON FUNCTION kyron_mark_outbox_delivered(text) TO kyron_app;
 GRANT EXECUTE ON FUNCTION kyron_record_outbox_attempt(text) TO kyron_app;

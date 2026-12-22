@@ -56,6 +56,9 @@ AS $$
   );
 $$;
 
+REVOKE ALL ON FUNCTION kyron_is_project_editor(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION kyron_is_project_editor(text) TO kyron_app;
+
 CREATE OR REPLACE FUNCTION kyron_enforce_single_subtask_level() RETURNS trigger
 LANGUAGE plpgsql
 AS $$

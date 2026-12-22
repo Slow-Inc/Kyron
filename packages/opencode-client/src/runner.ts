@@ -119,7 +119,7 @@ export async function runScopedAssistant(
     // If abort/timeout fires while createSession is in flight and it later resolves, still clean up the remote session.
     void createPromise
       .then((lateSession) => {
-        if (combinedSignal.aborted && sessionID === null) {
+        if (combinedSignal.aborted) {
           void input.transport
             .abortSession(lateSession.id, AbortSignal.timeout(3_000))
             .catch(() => false);

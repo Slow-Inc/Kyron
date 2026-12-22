@@ -64,7 +64,7 @@ runs:
         }
         "${scrub[@]}" opencode --version
     # The reviewer skills come from the tree this action itself was loaded from
-    # (the base revision when the caller uses _trusted/), never from the checkout.
+    # (the trusted revision when the caller uses _trusted/), never from the checkout.
     - name: Install reviewer skills
       shell: bash
       run: |

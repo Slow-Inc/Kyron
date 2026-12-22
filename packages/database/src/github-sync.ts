@@ -1,0 +1,371 @@
+import { randomUUID } from "node:crypto";
+import {
+  type GitHubActivityItem,
+  GitHubActivityItemSchema,
+  type GitHubActivityKind,
+  type GitHubRepoBinding,
+  type GitHubSyncCursor,
+  GitHubSyncCursorSchema,
+  type GitHubSyncStatus,
+} from "@kyron/contracts";
+import { AccessDeniedError } from "./access.ts";
+import { assertApprovedGitHubRepoAccess } from "./github-bindings.ts";
+import { type SqlExecutor, withUserContext } from "./migrate.ts";
+
+export interface GitHubActivitySourceRecord {
+  externalId: string;
+  number: number | null;
+  title: string;
+  state: string;
+  author: string;
+  url: string;
+  sourceUpdatedAt: string;
+}
+
+export interface GitHubSyncSource {
+  fetchPage(
+    binding: GitHubRepoBinding,
+    kind: GitHubActivityKind,
+    page: number,
+  ): Promise<{ items: GitHubActivitySourceRecord[]; nextPage: number | null }>;
+}
+
+interface ActivityRow {
+  id: string;
+  project_id: string;
+  repository_id: string;
+  kind: string;
+  external_id: string;
+  number: number | null;
+  title: string;
+  state: string;
+  author: string;
+  url: string;
+  source_updated_at: Date | string;
+  synced_at: Date | string;
+}
+
+interface CursorRow {
+  repository_id: string;
+  kind: string;
+  next_page: number;
+  status: string;
+  last_synced_at: Date | string | null;
+  last_error: string | null;
+}
+
+const SYNC_KINDS: readonly GitHubActivityKind[] = ["pr", "issue", "commit"];
+
+function toIso(value: Date | string): string {
+  return value instanceof Date ? value.toISOString() : String(value);
+}
+
+function mapActivity(row: ActivityRow): GitHubActivityItem {
+  return GitHubActivityItemSchema.parse({
+    id: row.id,
+    projectId: row.project_id,
+    repositoryId: row.repository_id,
+    kind: row.kind,
+    externalId: row.external_id,
+    number: row.number,
+    title: row.title,
+    state: row.state,
+    author: row.author,
+    url: row.url,
+    sourceUpdatedAt: toIso(row.source_updated_at),
+    syncedAt: toIso(row.synced_at),
+  });
+}
+
+function mapCursor(row: CursorRow): GitHubSyncCursor {
+  return GitHubSyncCursorSchema.parse({
+    repositoryId: row.repository_id,
+    kind: row.kind,
+    nextPage: row.next_page,
+    status: row.status,
+    lastSyncedAt: row.last_synced_at ? toIso(row.last_synced_at) : null,
+    lastError: row.last_error,
+  });
+}
+
+export interface SyncRepositoryResult {
+  repositoryId: string;
+  status: "fresh" | "stale";
+  syncedItems: number;
+  cursors: GitHubSyncCursor[];
+}
+
+export async function syncGitHubRepository(
+  db: SqlExecutor,
+  userId: string,
+  projectId: string,
+  repositoryId: string,
+  source: GitHubSyncSource,
+): Promise<SyncRepositoryResult> {
+  const binding = await assertApprovedGitHubRepoAccess(db, userId, projectId, repositoryId);
+
+  const workspaceId = await withUserContext(db, userId, async (tx) => {
+    const res = await tx.query<{ workspace_id: string }>(
+      `SELECT workspace_id FROM projects WHERE id = $1`,
+      [projectId],
+    );
+    const project = res.rows[0];
+    if (!project) throw new AccessDeniedError("Project not found or not accessible");
+    return project.workspace_id;
+  });
+
+  let syncedItems = 0;
+  let hasStale = false;
+
+  for (const kind of SYNC_KINDS) {
+    const startPage = await withUserContext(db, userId, async (tx) => {
+      const existing = await tx.query<{ next_page: number; status: string }>(
+        `SELECT next_page, status
+         FROM github_sync_cursors
+         WHERE project_id = $1 AND repository_id = $2 AND kind = $3`,
+        [projectId, repositoryId, kind],
+      );
+      const row = existing.rows[0];
+      const pageToResume = row && row.status !== "fresh" ? row.next_page : 1;
+
+      await tx.query(
+        `INSERT INTO github_sync_cursors (project_id, workspace_id, repository_id, kind, next_page, status, last_error, updated_at)
+         VALUES ($1, $2, $3, $4, $5, 'syncing', NULL, now())
+         ON CONFLICT (project_id, repository_id, kind) DO UPDATE
+           SET next_page = EXCLUDED.next_page,
+               status = 'syncing',
+               last_error = NULL,
+               updated_at = now()`,
+        [projectId, workspaceId, repositoryId, kind, pageToResume],
+      );
+      return pageToResume;
+    }).catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : "";
+      if (/row-level security/i.test(message)) {
+        throw new AccessDeniedError("Only project owners or maintainers can run GitHub sync");
+      }
+      throw error;
+    });
+
+    let currentPage: number | null = startPage;
+    while (currentPage !== null) {
+      const pageNumber = currentPage;
+      try {
+        const pageResult = await source.fetchPage(binding, kind, pageNumber);
+        await withUserContext(db, userId, async (tx) => {
+          for (const item of pageResult.items) {
+            const upsertRes = await tx.query<{ id: string }>(
+              `INSERT INTO github_activity_items
+                 (id, workspace_id, project_id, repository_id, kind, external_id, number, title, state, author, url, source_updated_at, synced_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::timestamptz, now())
+               ON CONFLICT (project_id, repository_id, kind, external_id) DO UPDATE
+                 SET number = EXCLUDED.number,
+                     title = EXCLUDED.title,
+                     state = EXCLUDED.state,
+                     author = EXCLUDED.author,
+                     url = EXCLUDED.url,
+                     source_updated_at = EXCLUDED.source_updated_at,
+                     synced_at = now()
+                 WHERE EXCLUDED.source_updated_at > github_activity_items.source_updated_at
+               RETURNING id`,
+              [
+                `gha-${randomUUID()}`,
+                workspaceId,
+                projectId,
+                repositoryId,
+                kind,
+                item.externalId,
+                item.number,
+                item.title,
+                item.state,
+                item.author,
+                item.url,
+                item.sourceUpdatedAt,
+              ],
+            );
+            if (upsertRes.rows.length > 0) {
+              syncedItems += 1;
+            }
+          }
+
+          if (pageResult.nextPage === null) {
+            await tx.query(
+              `UPDATE github_sync_cursors
+               SET next_page = 1,
+                   status = 'fresh',
+                   last_synced_at = now(),
+                   last_error = NULL,
+                   updated_at = now()
+               WHERE project_id = $1 AND repository_id = $2 AND kind = $3`,
+              [projectId, repositoryId, kind],
+            );
+          } else {
+            await tx.query(
+              `UPDATE github_sync_cursors
+               SET next_page = $4,
+                   status = 'syncing',
+                   updated_at = now()
+               WHERE project_id = $1 AND repository_id = $2 AND kind = $3`,
+              [projectId, repositoryId, kind, pageResult.nextPage],
+            );
+          }
+        });
+        currentPage = pageResult.nextPage;
+      } catch (error: unknown) {
+        hasStale = true;
+        const safeReason = error instanceof Error ? error.name || "SyncError" : "SyncError";
+        await withUserContext(db, userId, async (tx) => {
+          await tx.query(
+            `UPDATE github_sync_cursors
+             SET next_page = $4,
+                 status = 'stale',
+                 last_error = $5,
+                 updated_at = now()
+             WHERE project_id = $1 AND repository_id = $2 AND kind = $3`,
+            [projectId, repositoryId, kind, pageNumber, safeReason],
+          );
+        });
+        currentPage = null;
+      }
+    }
+  }
+
+  const cursors = await withUserContext(db, userId, async (tx) => {
+    const res = await tx.query<CursorRow>(
+      `SELECT repository_id, kind, next_page, status, last_synced_at, last_error
+       FROM github_sync_cursors
+       WHERE project_id = $1 AND repository_id = $2
+       ORDER BY kind`,
+      [projectId, repositoryId],
+    );
+    return res.rows.map(mapCursor);
+  });
+
+  return {
+    repositoryId,
+    status: hasStale ? "stale" : "fresh",
+    syncedItems,
+    cursors,
+  };
+}
+
+export interface ListGitHubActivityResult {
+  items: GitHubActivityItem[];
+  page: number;
+  pageSize: number;
+  total: number;
+  freshness: {
+    status: GitHubSyncStatus;
+    isStale: boolean;
+    lastSyncedAt: string | null;
+    cursors: GitHubSyncCursor[];
+  };
+}
+
+export async function listGitHubActivity(
+  db: SqlExecutor,
+  userId: string,
+  projectId: string,
+  options: {
+    repositoryId?: string;
+    kind?: GitHubActivityKind;
+    page?: number;
+    pageSize?: number;
+  } = {},
+): Promise<ListGitHubActivityResult> {
+  const page = Math.max(1, options.page ?? 1);
+  const pageSize = Math.min(100, Math.max(1, options.pageSize ?? 20));
+  const offset = (page - 1) * pageSize;
+
+  return withUserContext(db, userId, async (tx) => {
+    const projectCheck = await tx.query<{ id: string }>(`SELECT id FROM projects WHERE id = $1`, [
+      projectId,
+    ]);
+    if (projectCheck.rows.length === 0) {
+      throw new AccessDeniedError("Project not found or not accessible");
+    }
+
+    const params: unknown[] = [projectId];
+    const filters = ["a.project_id = $1", "b.status = 'active'"];
+    if (options.repositoryId) {
+      params.push(options.repositoryId);
+      filters.push(`a.repository_id = $${params.length}`);
+    }
+    if (options.kind) {
+      params.push(options.kind);
+      filters.push(`a.kind = $${params.length}`);
+    }
+    const whereClause = filters.join(" AND ");
+
+    const countRes = await tx.query<{ count: string }>(
+      `SELECT count(*)::text AS count
+       FROM github_activity_items a
+       JOIN github_repo_bindings b
+         ON b.project_id = a.project_id AND b.repository_id = a.repository_id
+       WHERE ${whereClause}`,
+      params,
+    );
+    const total = Number.parseInt(countRes.rows[0]?.count ?? "0", 10);
+
+    const itemParams = [...params, pageSize, offset];
+    const itemsRes = await tx.query<ActivityRow>(
+      `SELECT a.id, a.project_id, a.repository_id, a.kind, a.external_id, a.number,
+              a.title, a.state, a.author, a.url, a.source_updated_at, a.synced_at
+       FROM github_activity_items a
+       JOIN github_repo_bindings b
+         ON b.project_id = a.project_id AND b.repository_id = a.repository_id
+       WHERE ${whereClause}
+       ORDER BY a.source_updated_at DESC, a.external_id ASC
+       LIMIT $${itemParams.length - 1} OFFSET $${itemParams.length}`,
+      itemParams,
+    );
+
+    const cursorParams: unknown[] = [projectId];
+    const cursorFilters = ["c.project_id = $1", "b.status = 'active'"];
+    if (options.repositoryId) {
+      cursorParams.push(options.repositoryId);
+      cursorFilters.push(`c.repository_id = $${cursorParams.length}`);
+    }
+    const cursorRes = await tx.query<CursorRow>(
+      `SELECT c.repository_id, c.kind, c.next_page, c.status, c.last_synced_at, c.last_error
+       FROM github_sync_cursors c
+       JOIN github_repo_bindings b
+         ON b.project_id = c.project_id AND b.repository_id = c.repository_id
+       WHERE ${cursorFilters.join(" AND ")}
+       ORDER BY c.repository_id, c.kind`,
+      cursorParams,
+    );
+
+    const cursors = cursorRes.rows.map(mapCursor);
+    const isStale = cursors.some((cursor) => cursor.status !== "fresh");
+    const status: GitHubSyncStatus =
+      cursors.length === 0
+        ? "idle"
+        : cursors.some((cursor) => cursor.status === "stale")
+          ? "stale"
+          : cursors.some((cursor) => cursor.status === "syncing")
+            ? "syncing"
+            : cursors.some((cursor) => cursor.status === "idle")
+              ? "idle"
+              : "fresh";
+    const syncedDates = cursors
+      .map((cursor) => cursor.lastSyncedAt)
+      .filter((value): value is string => value !== null)
+      .sort();
+    const lastSyncedAt =
+      syncedDates.length > 0 ? (syncedDates[syncedDates.length - 1] ?? null) : null;
+
+    return {
+      items: itemsRes.rows.map(mapActivity),
+      page,
+      pageSize,
+      total,
+      freshness: {
+        status,
+        isStale,
+        lastSyncedAt,
+        cursors,
+      },
+    };
+  });
+}

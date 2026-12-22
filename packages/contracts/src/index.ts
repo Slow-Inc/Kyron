@@ -228,6 +228,125 @@ export const OutboxEventSchema = z.object({
   attempts: z.number().int().min(0),
 });
 
+export const GitHubRepoBindingStatusSchema = z.enum(["active", "revoked"]);
+
+export const GitHubRepoBindingSchema = z.object({
+  id: z.string().min(1),
+  projectId: z.string().min(1),
+  installationId: z.string().min(1),
+  repositoryId: z.string().min(1),
+  fullName: z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/),
+  accessMode: z.literal("read_only"),
+  status: GitHubRepoBindingStatusSchema,
+});
+
+export const BindGitHubRepoRequestSchema = z.object({
+  installationId: z.string().trim().min(1),
+  repositoryId: z.string().trim().min(1),
+  fullName: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, "must be owner/repo"),
+});
+
+export const GitHubActivityKindSchema = z.enum(["pr", "issue", "commit"]);
+export const GitHubSyncStatusSchema = z.enum(["idle", "syncing", "fresh", "stale"]);
+
+export const GitHubActivityItemSchema = z.object({
+  id: z.string().min(1),
+  projectId: z.string().min(1),
+  repositoryId: z.string().min(1),
+  kind: GitHubActivityKindSchema,
+  externalId: z.string().min(1),
+  number: z.number().int().nullable(),
+  title: z.string().min(1),
+  state: z.string().min(1),
+  author: z.string().min(1),
+  url: z.string().url(),
+  sourceUpdatedAt: z.string().min(1),
+  syncedAt: z.string().min(1),
+});
+
+export const GitHubSyncCursorSchema = z.object({
+  repositoryId: z.string().min(1),
+  kind: GitHubActivityKindSchema,
+  nextPage: z.number().int().min(1),
+  status: GitHubSyncStatusSchema,
+  lastSyncedAt: z.string().nullable(),
+  lastError: z.string().nullable(),
+});
+
+export const ReadinessStageSchema = z.enum([
+  "draft",
+  "open",
+  "merged",
+  "implemented",
+  "verified",
+  "deployed",
+]);
+
+export const ReadinessSourceTypeSchema = z.enum([
+  "github_pr",
+  "ci_check",
+  "deployment",
+  "manual_verification",
+]);
+
+export const ReadinessEvidenceSchema = z.object({
+  id: z.string().min(1),
+  projectId: z.string().min(1),
+  apiPlanId: z.string().min(1),
+  environment: ApiEnvironmentSchema,
+  stage: ReadinessStageSchema,
+  sourceType: ReadinessSourceTypeSchema,
+  sourceRef: z.string().min(1),
+  notes: z.string(),
+  observedAt: z.string().min(1),
+});
+
+export const RecordReadinessEvidenceRequestSchema = z.object({
+  environment: ApiEnvironmentSchema,
+  stage: ReadinessStageSchema,
+  sourceType: ReadinessSourceTypeSchema,
+  sourceRef: z.string().trim().min(1),
+  notes: z.string().default(""),
+  observedAt: z.string().datetime().optional(),
+});
+
+export const ProgressScopeSchema = z.enum(["all_tasks", "top_level_only"]);
+export const ProgressUncertaintySchema = z.enum(["zero_denominator", "stale_sync", "no_sync_yet"]);
+
+export const FeatureProgressProjectionSchema = z.object({
+  featureId: z.string().min(1),
+  title: z.string().min(1),
+  status: FeatureStatusSchema,
+  ownerId: z.string().min(1).nullable(),
+  completedTasks: z.number().int().min(0),
+  totalTasks: z.number().int().min(0),
+  progressPercent: z.number().int().min(0).max(100).nullable(),
+  uncertainties: z.array(ProgressUncertaintySchema),
+  inputs: z.object({
+    taskIds: z.array(z.string()),
+    completedTaskIds: z.array(z.string()),
+    excludedSubtaskCount: z.number().int().min(0),
+  }),
+});
+
+export const ProjectProgressProjectionSchema = z.object({
+  projectId: z.string().min(1),
+  scope: ProgressScopeSchema,
+  completedTasks: z.number().int().min(0),
+  totalTasks: z.number().int().min(0),
+  progressPercent: z.number().int().min(0).max(100).nullable(),
+  uncertainties: z.array(ProgressUncertaintySchema),
+  freshness: z.object({
+    status: GitHubSyncStatusSchema,
+    isStale: z.boolean(),
+    lastSyncedAt: z.string().nullable(),
+  }),
+  features: z.array(FeatureProgressProjectionSchema),
+});
+
 export const SeededProjectSchema = z.object({
   id: z.string().min(1),
   slug: z.string().min(1),
@@ -287,6 +406,21 @@ export type AuditAction = z.infer<typeof AuditActionSchema>;
 export type OutboxStatus = z.infer<typeof OutboxStatusSchema>;
 export type AuditEvent = z.infer<typeof AuditEventSchema>;
 export type OutboxEvent = z.infer<typeof OutboxEventSchema>;
+export type GitHubRepoBindingStatus = z.infer<typeof GitHubRepoBindingStatusSchema>;
+export type GitHubRepoBinding = z.infer<typeof GitHubRepoBindingSchema>;
+export type BindGitHubRepoRequest = z.infer<typeof BindGitHubRepoRequestSchema>;
+export type GitHubActivityKind = z.infer<typeof GitHubActivityKindSchema>;
+export type GitHubSyncStatus = z.infer<typeof GitHubSyncStatusSchema>;
+export type GitHubActivityItem = z.infer<typeof GitHubActivityItemSchema>;
+export type GitHubSyncCursor = z.infer<typeof GitHubSyncCursorSchema>;
+export type ReadinessStage = z.infer<typeof ReadinessStageSchema>;
+export type ReadinessSourceType = z.infer<typeof ReadinessSourceTypeSchema>;
+export type ReadinessEvidence = z.infer<typeof ReadinessEvidenceSchema>;
+export type RecordReadinessEvidenceRequest = z.infer<typeof RecordReadinessEvidenceRequestSchema>;
+export type ProgressScope = z.infer<typeof ProgressScopeSchema>;
+export type ProgressUncertainty = z.infer<typeof ProgressUncertaintySchema>;
+export type FeatureProgressProjection = z.infer<typeof FeatureProgressProjectionSchema>;
+export type ProjectProgressProjection = z.infer<typeof ProjectProgressProjectionSchema>;
 export type SeededProject = z.infer<typeof SeededProjectSchema>;
 export type SeededWorkspace = z.infer<typeof SeededWorkspaceSchema>;
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;

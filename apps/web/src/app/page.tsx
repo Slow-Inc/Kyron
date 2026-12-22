@@ -1,6 +1,7 @@
 import { parseWebConfig } from "@kyron/config";
 import { PROVIDER_CATALOG } from "@kyron/contracts";
 import { WorkspaceShell } from "../components/workspace-shell";
+import type { WorkspaceTab } from "../lib/project-switcher";
 import { loadSeededWorkspace } from "../lib/workspace-client";
 
 export const dynamic = "force-dynamic";
@@ -8,6 +9,15 @@ export const dynamic = "force-dynamic";
 interface HomePageProps {
   searchParams: Promise<{ tab?: string; project?: string }>;
 }
+
+const VALID_TABS: readonly WorkspaceTab[] = [
+  "overview",
+  "api",
+  "github",
+  "kyron",
+  "integrations",
+  "onboarding",
+];
 
 export default async function HomePage({ searchParams }: HomePageProps) {
   const params = await searchParams;
@@ -19,8 +29,9 @@ export default async function HomePage({ searchParams }: HomePageProps) {
     // Error is already surfaced safely via initialSeed.
   }
 
-  const initialTab =
-    params.tab === "integrations" || params.tab === "onboarding" ? params.tab : "overview";
+  const initialTab: WorkspaceTab = VALID_TABS.includes(params.tab as WorkspaceTab)
+    ? (params.tab as WorkspaceTab)
+    : "overview";
 
   return (
     <WorkspaceShell

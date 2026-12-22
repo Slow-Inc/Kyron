@@ -1,12 +1,16 @@
 import type { ApiConfig } from "@kyron/config";
 import {
+  BindGitHubRepoRequestSchema,
   CreateApiPlanRequestSchema,
   CreateFeatureRequestSchema,
   CreateTaskRequestSchema,
+  GitHubActivityKindSchema,
   HealthResponseSchema,
   LinkIdentityRequestSchema,
   PROVIDER_CATALOG,
+  ProgressScopeSchema,
   ProviderIdSchema,
+  RecordReadinessEvidenceRequestSchema,
   UpdateApiPlanRequestSchema,
   UpdateFeatureRequestSchema,
   UpdateTaskRequestSchema,
@@ -14,6 +18,8 @@ import {
 } from "@kyron/contracts";
 import {
   AccessDeniedError,
+  assertApprovedGitHubRepoAccess,
+  bindGitHubRepository,
   ConflictError,
   createApiPlan,
   createFeature,
@@ -22,35 +28,76 @@ import {
   deleteFeature,
   deleteTask,
   findUserByEmail,
+  type GitHubInstallationVerifier,
+  type GitHubSyncSource,
+  getApiPlanReadiness,
   getProjectApiPlan,
+  getProjectProgressProjection,
   linkUserIdentity,
   listAccessibleProjects,
+  listApprovedGitHubRepositories,
+  listGitHubActivity,
   listProjectApiPlans,
   listProjectAuditEvents,
   listProjectFeatures,
   listProjectTasks,
+  reconcileGitHubWebhook,
+  recordReadinessEvidence,
+  revokeGitHubRepository,
   revokeProjectMembership,
   type SqlExecutor,
+  syncGitHubRepository,
   unlinkUserIdentity,
   updateApiPlan,
   updateFeature,
   updateTask,
   upsertProjectIntegration,
   ValidationError,
+  verifyGitHubWebhookSignature,
 } from "@kyron/database";
+import { type OpenCodeSessionTransport, UsageQuotaTracker } from "@kyron/opencode-client";
 import Fastify, { type FastifyInstance } from "fastify";
 import { issueSessionToken, resolveRequestActor } from "./auth.ts";
+import { askKyron } from "./kyron-qa.ts";
 import { getSeededWorkspace } from "./seed.ts";
 
 export interface BuildAppOptions {
   db?: SqlExecutor;
   sessionSecret?: string;
+  verifyGitHubInstallation?: GitHubInstallationVerifier;
+  githubSyncSource?: GitHubSyncSource;
+  githubWebhookSecret?: string;
+  assistantTransport?: OpenCodeSessionTransport;
+  assistantQuota?: UsageQuotaTracker;
 }
 
 export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): FastifyInstance {
   const app = Fastify({ logger: false });
   const db = options.db;
   const sessionSecret = options.sessionSecret ?? config.KYRON_SESSION_SECRET;
+  const verifyGitHubInstallation = options.verifyGitHubInstallation;
+  const githubSyncSource = options.githubSyncSource;
+  const githubWebhookSecret = options.githubWebhookSecret;
+  const assistantTransport = options.assistantTransport;
+  const assistantQuota =
+    options.assistantQuota ?? new UsageQuotaTracker({ maxRuns: 30, windowMs: 60_000 });
+
+  // Preserve raw bytes on webhook route so HMAC-SHA256 is verified against exact wire payload.
+  app.addContentTypeParser(
+    "application/json",
+    { parseAs: "buffer" },
+    (request, body: Buffer, done) => {
+      if (request.url.startsWith("/api/v1/webhooks/github")) {
+        done(null, body);
+        return;
+      }
+      try {
+        done(null, body.length > 0 ? JSON.parse(body.toString("utf8")) : {});
+      } catch (error) {
+        done(error as Error);
+      }
+    },
+  );
 
   app.addHook("onSend", async (_request, reply, payload) => {
     reply.header("access-control-allow-origin", config.WEB_ORIGIN);
@@ -452,6 +499,391 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
       throw error;
     }
+  });
+
+  app.get("/api/v1/projects/:projectId/github/repositories", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+    try {
+      const repositories = await listApprovedGitHubRepositories(db, actor.userId, projectId);
+      return { repositories };
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.post("/api/v1/projects/:projectId/github/repositories", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+    const parsed = BindGitHubRepoRequestSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid GitHub binding payload" });
+    try {
+      const repository = await bindGitHubRepository(
+        db,
+        actor.userId,
+        projectId,
+        parsed.data,
+        verifyGitHubInstallation,
+      );
+      return reply.code(201).send({ repository });
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.post(
+    "/api/v1/projects/:projectId/github/repositories/:bindingId/revoke",
+    async (request, reply) => {
+      if (!db) return reply.code(503).send({ error: "Database not configured" });
+      const actor = await resolveRequestActor(request, db, sessionSecret);
+      if (!actor) return reply.code(401).send({ error: "Authentication required" });
+      const { projectId, bindingId } = request.params as {
+        projectId?: string;
+        bindingId?: string;
+      };
+      if (!projectId || !bindingId)
+        return reply.code(400).send({ error: "Missing route parameters" });
+      try {
+        const revoked = await revokeGitHubRepository(db, actor.userId, projectId, bindingId);
+        if (!revoked) return reply.code(404).send({ error: "Repository binding not found" });
+        return { revoked: true };
+      } catch (error) {
+        if (error instanceof AccessDeniedError)
+          return reply.code(403).send({ error: error.message });
+        throw error;
+      }
+    },
+  );
+
+  app.get(
+    "/api/v1/projects/:projectId/github/repositories/:repositoryId/access",
+    async (request, reply) => {
+      if (!db) return reply.code(503).send({ error: "Database not configured" });
+      const actor = await resolveRequestActor(request, db, sessionSecret);
+      if (!actor) return reply.code(401).send({ error: "Authentication required" });
+      const { projectId, repositoryId } = request.params as {
+        projectId?: string;
+        repositoryId?: string;
+      };
+      if (!projectId || !repositoryId) {
+        return reply.code(400).send({ error: "Missing route parameters" });
+      }
+      try {
+        const repository = await assertApprovedGitHubRepoAccess(
+          db,
+          actor.userId,
+          projectId,
+          repositoryId,
+        );
+        return { repository };
+      } catch (error) {
+        if (error instanceof AccessDeniedError)
+          return reply.code(403).send({ error: error.message });
+        throw error;
+      }
+    },
+  );
+
+  app.post(
+    "/api/v1/projects/:projectId/github/repositories/:repositoryId/sync",
+    async (request, reply) => {
+      if (!db) return reply.code(503).send({ error: "Database not configured" });
+      if (!githubSyncSource) {
+        return reply.code(503).send({ error: "GitHub sync source not configured" });
+      }
+      const actor = await resolveRequestActor(request, db, sessionSecret);
+      if (!actor) return reply.code(401).send({ error: "Authentication required" });
+      const { projectId, repositoryId } = request.params as {
+        projectId?: string;
+        repositoryId?: string;
+      };
+      if (!projectId || !repositoryId) {
+        return reply.code(400).send({ error: "Missing route parameters" });
+      }
+      try {
+        const result = await syncGitHubRepository(
+          db,
+          actor.userId,
+          projectId,
+          repositoryId,
+          githubSyncSource,
+        );
+        return result;
+      } catch (error) {
+        if (error instanceof AccessDeniedError)
+          return reply.code(403).send({ error: error.message });
+        throw error;
+      }
+    },
+  );
+
+  app.get("/api/v1/projects/:projectId/github/activity", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+
+    const query = request.query as {
+      repositoryId?: string;
+      kind?: string;
+      page?: string;
+      pageSize?: string;
+    };
+    let kind: "pr" | "issue" | "commit" | undefined;
+    if (query.kind) {
+      const parsedKind = GitHubActivityKindSchema.safeParse(query.kind);
+      if (!parsedKind.success) return reply.code(400).send({ error: "Invalid activity kind" });
+      kind = parsedKind.data;
+    }
+
+    try {
+      const result = await listGitHubActivity(db, actor.userId, projectId, {
+        repositoryId: query.repositoryId,
+        kind,
+        page: query.page ? Number.parseInt(query.page, 10) : undefined,
+        pageSize: query.pageSize ? Number.parseInt(query.pageSize, 10) : undefined,
+      });
+      return result;
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.post("/api/v1/webhooks/github", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    if (!githubWebhookSecret) {
+      return reply.code(503).send({ error: "GitHub webhook secret not configured" });
+    }
+
+    const rawBody = Buffer.isBuffer(request.body)
+      ? request.body
+      : Buffer.from(typeof request.body === "string" ? request.body : "", "utf8");
+    const signature = request.headers["x-hub-signature-256"];
+    const deliveryId = request.headers["x-github-delivery"];
+    const eventName = request.headers["x-github-event"];
+
+    if (
+      typeof signature !== "string" ||
+      !verifyGitHubWebhookSignature(rawBody, signature, githubWebhookSecret)
+    ) {
+      return reply.code(401).send({ error: "Invalid webhook signature" });
+    }
+    if (typeof deliveryId !== "string" || !deliveryId.trim() || typeof eventName !== "string") {
+      return reply.code(400).send({ error: "Missing GitHub delivery headers" });
+    }
+    if (eventName === "ping") {
+      return reply.code(204).send();
+    }
+
+    let payload: Record<string, unknown>;
+    try {
+      payload = JSON.parse(rawBody.toString("utf8")) as Record<string, unknown>;
+    } catch {
+      return reply.code(400).send({ error: "Invalid JSON payload" });
+    }
+
+    const installation = payload.installation as { id?: string | number } | undefined;
+    const repository = payload.repository as { id?: string | number } | undefined;
+    if (!installation?.id || !repository?.id) {
+      return reply.code(400).send({ error: "Missing installation or repository ID" });
+    }
+
+    if (eventName === "pull_request") {
+      const pr = payload.pull_request as
+        | {
+            id?: string | number;
+            number?: number;
+            title?: string;
+            state?: string;
+            merged?: boolean;
+            draft?: boolean;
+            html_url?: string;
+            updated_at?: string;
+            user?: { login?: string };
+          }
+        | undefined;
+      if (!pr?.id || typeof pr.number !== "number" || !pr.title || !pr.html_url || !pr.updated_at) {
+        return reply.code(400).send({ error: "Invalid pull_request payload" });
+      }
+      const state = pr.merged ? "merged" : pr.draft ? "draft" : (pr.state ?? "open");
+      const result = await reconcileGitHubWebhook(db, {
+        deliveryId: deliveryId.trim(),
+        eventName,
+        installationId: String(installation.id),
+        repositoryId: String(repository.id),
+        kind: "pr",
+        item: {
+          externalId: `pr-${pr.number}`,
+          number: pr.number,
+          title: pr.title,
+          state,
+          author: pr.user?.login ?? "unknown",
+          url: pr.html_url,
+          sourceUpdatedAt: pr.updated_at,
+        },
+      });
+      return result;
+    }
+
+    if (eventName === "issues") {
+      const issue = payload.issue as
+        | {
+            id?: string | number;
+            number?: number;
+            title?: string;
+            state?: string;
+            html_url?: string;
+            updated_at?: string;
+            user?: { login?: string };
+          }
+        | undefined;
+      if (
+        !issue?.id ||
+        typeof issue.number !== "number" ||
+        !issue.title ||
+        !issue.html_url ||
+        !issue.updated_at
+      ) {
+        return reply.code(400).send({ error: "Invalid issues payload" });
+      }
+      const result = await reconcileGitHubWebhook(db, {
+        deliveryId: deliveryId.trim(),
+        eventName,
+        installationId: String(installation.id),
+        repositoryId: String(repository.id),
+        kind: "issue",
+        item: {
+          externalId: `issue-${issue.number}`,
+          number: issue.number,
+          title: issue.title,
+          state: issue.state ?? "open",
+          author: issue.user?.login ?? "unknown",
+          url: issue.html_url,
+          sourceUpdatedAt: issue.updated_at,
+        },
+      });
+      return result;
+    }
+
+    return reply.code(400).send({ error: `Unsupported GitHub event: ${eventName}` });
+  });
+
+  app.post("/api/v1/projects/:projectId/api-plans/:planId/evidence", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId, planId } = request.params as { projectId?: string; planId?: string };
+    if (!projectId || !planId) return reply.code(400).send({ error: "Missing route parameters" });
+    const parsed = RecordReadinessEvidenceRequestSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid evidence payload" });
+    try {
+      const evidence = await recordReadinessEvidence(
+        db,
+        actor.userId,
+        projectId,
+        planId,
+        parsed.data,
+      );
+      return reply.code(201).send({ evidence });
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.get("/api/v1/projects/:projectId/api-plans/:planId/readiness", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId, planId } = request.params as { projectId?: string; planId?: string };
+    if (!projectId || !planId) return reply.code(400).send({ error: "Missing route parameters" });
+    try {
+      const report = await getApiPlanReadiness(db, actor.userId, projectId, planId);
+      return report;
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.get("/api/v1/projects/:projectId/progress", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+
+    const query = request.query as { scope?: string };
+    let scope: "all_tasks" | "top_level_only" = "all_tasks";
+    if (query.scope) {
+      const parsedScope = ProgressScopeSchema.safeParse(query.scope);
+      if (!parsedScope.success) return reply.code(400).send({ error: "Invalid progress scope" });
+      scope = parsedScope.data;
+    }
+
+    try {
+      const projection = await getProjectProgressProjection(db, actor.userId, projectId, { scope });
+      return projection;
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.post("/api/v1/projects/:projectId/kyron/ask", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    if (!assistantTransport) {
+      return reply.code(503).send({ error: "KYRON assistant transport not configured" });
+    }
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+
+    const body = request.body as {
+      question?: unknown;
+      conversationId?: unknown;
+      audienceUserIds?: unknown;
+    } | null;
+    const question = typeof body?.question === "string" ? body.question.trim() : "";
+    if (!question) return reply.code(400).send({ error: "Question is required" });
+    const conversationId =
+      typeof body?.conversationId === "string" && body.conversationId.trim()
+        ? body.conversationId.trim()
+        : `${actor.channel}:${actor.userId}`;
+    const audienceUserIds = Array.isArray(body?.audienceUserIds)
+      ? body.audienceUserIds.filter((item): item is string => typeof item === "string")
+      : undefined;
+
+    const result = await askKyron({
+      db,
+      transport: assistantTransport,
+      quota: assistantQuota,
+      actorUserId: actor.userId,
+      projectId,
+      conversationId,
+      question,
+      channel: actor.channel === "web" ? "web" : "shared",
+      audienceUserIds,
+    });
+
+    if (result.status === "withheld_private") {
+      return reply.code(403).send(result);
+    }
+    if (result.status === "rejected" && result.code === "quota_exceeded") {
+      return reply.code(429).send(result);
+    }
+    return result;
   });
 
   return app;

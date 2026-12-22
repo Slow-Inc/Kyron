@@ -751,47 +751,43 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       return result;
     }
 
-    if (eventName === "issues") {
-      const issue = payload.issue as
-        | {
-            id?: string | number;
-            number?: number;
-            title?: string;
-            state?: string;
-            html_url?: string;
-            updated_at?: string;
-            user?: { login?: string };
-          }
-        | undefined;
-      if (
-        !issue?.id ||
-        typeof issue.number !== "number" ||
-        !issue.title ||
-        !issue.html_url ||
-        !issue.updated_at
-      ) {
-        return reply.code(400).send({ error: "Invalid issues payload" });
-      }
-      const result = await reconcileGitHubWebhook(db, {
-        deliveryId: deliveryId.trim(),
-        eventName,
-        installationId: String(installation.id),
-        repositoryId: String(repository.id),
-        kind: "issue",
-        item: {
-          externalId: `issue-${issue.number}`,
-          number: issue.number,
-          title: issue.title,
-          state: issue.state ?? "open",
-          author: issue.user?.login ?? "unknown",
-          url: issue.html_url,
-          sourceUpdatedAt: issue.updated_at,
-        },
-      });
-      return result;
+    const issue = payload.issue as
+      | {
+          id?: string | number;
+          number?: number;
+          title?: string;
+          state?: string;
+          html_url?: string;
+          updated_at?: string;
+          user?: { login?: string };
+        }
+      | undefined;
+    if (
+      !issue?.id ||
+      typeof issue.number !== "number" ||
+      !issue.title ||
+      !issue.html_url ||
+      !issue.updated_at
+    ) {
+      return reply.code(400).send({ error: "Invalid issues payload" });
     }
-
-    return reply.code(200).send({ status: "ignored_event", event: eventName });
+    const result = await reconcileGitHubWebhook(db, {
+      deliveryId: deliveryId.trim(),
+      eventName,
+      installationId: String(installation.id),
+      repositoryId: String(repository.id),
+      kind: "issue",
+      item: {
+        externalId: `issue-${issue.number}`,
+        number: issue.number,
+        title: issue.title,
+        state: issue.state ?? "open",
+        author: issue.user?.login ?? "unknown",
+        url: issue.html_url,
+        sourceUpdatedAt: issue.updated_at,
+      },
+    });
+    return result;
   });
 
   app.post("/api/v1/projects/:projectId/api-plans/:planId/evidence", async (request, reply) => {

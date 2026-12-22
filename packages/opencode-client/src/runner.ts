@@ -116,17 +116,16 @@ export async function runScopedAssistant(
       },
       combinedSignal,
     );
-    // If abort/timeout fires while createSession is in flight and it later resolves, still clean up the remote session.
+    // If abort/timeout fires while createSession is in flight and it later resolves, await abort then delete.
     void createPromise
-      .then((lateSession) => {
-        if (combinedSignal.aborted) {
-          void input.transport
-            .abortSession(lateSession.id, AbortSignal.timeout(3_000))
-            .catch(() => false);
-          void input.transport
-            .deleteSession(lateSession.id, AbortSignal.timeout(3_000))
-            .catch(() => {});
-        }
+      .then(async (lateSession) => {
+        if (!combinedSignal.aborted) return;
+        await input.transport
+          .abortSession(lateSession.id, AbortSignal.timeout(3_000))
+          .catch(() => false);
+        await input.transport
+          .deleteSession(lateSession.id, AbortSignal.timeout(3_000))
+          .catch(() => {});
       })
       .catch(() => {});
 

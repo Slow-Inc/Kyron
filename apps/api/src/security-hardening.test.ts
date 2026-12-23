@@ -1,6 +1,6 @@
 import { PGlite } from "@electric-sql/pglite";
 import { parseApiConfig } from "@kyron/config";
-import { applyMigrations, withUserContext } from "@kyron/database";
+import { applyMigrations, getConfirmedDecisionsAsOf, withUserContext } from "@kyron/database";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "./app.ts";
 import { issueSessionToken } from "./auth.ts";
@@ -381,6 +381,21 @@ describe("Security hardening regressions", () => {
       await expect(insertAs("user-viewer", "draft")).rejects.toThrow(/row-level security/);
       await expect(insertAs("user-member", "draft")).resolves.toBeDefined();
       await expect(insertAs("user-maint", "confirmed")).resolves.toBeDefined();
+    });
+
+    it("keeps decisions that members confirmed before approval was limited", async () => {
+      // Written as the database owner, because RLS no longer lets a member do this.
+      await db.exec(`
+        INSERT INTO decisions
+          (id, workspace_id, project_id, decision_key, revision_number, title, decision,
+           rationale, source_locators, status, reviewer_id, effective_at, created_by)
+        VALUES ('dec-old', 'ws-1', 'proj-1', 'old', 1, 'T', 'D', 'R', '{https://example.com}',
+                'confirmed', 'user-member', '2026-12-01', 'user-member');
+      `);
+      const { applicable } = await getConfirmedDecisionsAsOf(db, "user-viewer", "proj-1");
+      expect(applicable).toMatchObject([
+        { id: "dec-old", status: "confirmed", reviewerId: "user-member" },
+      ]);
     });
 
     it("accepts KYRON sources that exist and external links", async () => {

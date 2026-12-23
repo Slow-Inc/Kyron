@@ -5,7 +5,6 @@ export {
   linkUserIdentity,
   listAccessibleProjects,
   resolveUserByIdentity,
-  revokeProjectMembership,
   unlinkUserIdentity,
   upsertProjectIntegration,
   ValidationError,

@@ -8,7 +8,11 @@ import {
 } from "@kyron/contracts";
 import { AccessDeniedError, ConflictError, ValidationError } from "./access.ts";
 import { type SqlExecutor, withUserContext } from "./migrate.ts";
-import { assertActiveProjectMember, requireProjectEditor } from "./project-helpers.ts";
+import {
+  assertReviewerIsActor,
+  requireProjectEditor,
+  requireProjectWorkspace,
+} from "./project-helpers.ts";
 
 interface DecisionRow {
   id: string;
@@ -67,12 +71,15 @@ function mapDecision(row: DecisionRow): DecisionRecord {
   });
 }
 
-async function assertActiveProjectReviewer(
-  tx: SqlExecutor,
-  projectId: string,
-  reviewerId: string,
-): Promise<void> {
-  await assertActiveProjectMember(tx, projectId, reviewerId, "Reviewer");
+/**
+ * Serializes revision numbering within a project until the transaction ends.
+ * An advisory lock is used because `SELECT ... FOR UPDATE` on projects also needs the
+ * manager-only UPDATE policy, which hides the row from members who may edit decisions.
+ */
+async function lockDecisionRevisions(tx: SqlExecutor, projectId: string): Promise<void> {
+  await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
+    `kyron:decisions:${projectId}`,
+  ]);
 }
 
 export async function createDecisionDraftInTx(
@@ -85,12 +92,8 @@ export async function createDecisionDraftInTx(
   const sourceLocators = normalizeStringList(input.sourceLocators);
 
   await requireProjectEditor(tx, projectId);
-  const projRes = await tx.query<{ workspace_id: string }>(
-    `SELECT workspace_id FROM projects WHERE id = $1 FOR UPDATE`,
-    [projectId],
-  );
-  const project = projRes.rows[0];
-  if (!project) throw new AccessDeniedError("Project not found or not accessible");
+  const workspaceId = await requireProjectWorkspace(tx, projectId);
+  await lockDecisionRevisions(tx, projectId);
 
   const maxRevRes = await tx.query<{ max_rev: number | null }>(
     `SELECT max(revision_number) AS max_rev
@@ -112,7 +115,7 @@ export async function createDecisionDraftInTx(
                superseded_by_id, superseded_at, created_by, created_at`,
     [
       decisionId,
-      project.workspace_id,
+      workspaceId,
       projectId,
       input.decisionKey.trim(),
       nextRevision,
@@ -176,6 +179,7 @@ export async function confirmDecisionDraft(
       const existing = existingRes.rows[0];
       if (!existing) throw new AccessDeniedError("Decision not found or not accessible");
       await requireProjectEditor(tx, projectId);
+      assertReviewerIsActor(userId, input.reviewerId);
       if (existing.status !== "draft") {
         throw new ConflictError("Only draft decisions can be confirmed");
       }
@@ -190,8 +194,6 @@ export async function confirmDecisionDraft(
           "A confirmed revision already exists for this decision key; use supersede instead",
         );
       }
-
-      await assertActiveProjectReviewer(tx, projectId, input.reviewerId);
 
       const mergedSources =
         input.sourceLocators !== undefined
@@ -214,7 +216,7 @@ export async function confirmDecisionDraft(
          RETURNING id, project_id, decision_key, revision_number, title, decision, rationale,
                    alternatives, source_locators, status, reviewer_id, effective_at,
                    superseded_by_id, superseded_at, created_by, created_at`,
-        [decisionId, projectId, input.reviewerId.trim(), mergedSources, effectiveAt],
+        [decisionId, projectId, userId, mergedSources, effectiveAt],
       );
       const updated = updatedRes.rows[0];
       if (!updated) throw new AccessDeniedError("Insufficient permissions to confirm decision");
@@ -267,13 +269,12 @@ export async function supersedeDecision(
       const existing = existingRes.rows[0];
       if (!existing) throw new AccessDeniedError("Decision not found or not accessible");
       await requireProjectEditor(tx, projectId);
+      assertReviewerIsActor(userId, input.reviewerId);
       if (existing.status !== "confirmed") {
         throw new ConflictError("Only confirmed decisions can be superseded");
       }
 
-      await assertActiveProjectReviewer(tx, projectId, input.reviewerId);
-
-      await tx.query(`SELECT id FROM projects WHERE id = $1 FOR UPDATE`, [projectId]);
+      await lockDecisionRevisions(tx, projectId);
 
       const maxRevRes = await tx.query<{ max_rev: number | null }>(
         `SELECT max(revision_number) AS max_rev
@@ -330,7 +331,7 @@ export async function supersedeDecision(
           input.rationale.trim(),
           alternatives,
           sourceLocators,
-          input.reviewerId.trim(),
+          userId,
           effectiveAt,
           userId,
         ],

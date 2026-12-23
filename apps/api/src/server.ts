@@ -115,7 +115,7 @@ async function createLocalSeededDb(devCalendarSecret?: string) {
     alternatives: ["Signed GitHub App webhooks", "Manual refresh"],
     sourceLocators: [alphaDoc1.sourceLocator],
   });
-  const syncRev1 = await confirmDecisionDraft(db, "user-lead", "proj-alpha", syncDraft.id, {
+  const syncRev1 = await confirmDecisionDraft(db, "user-dev", "proj-alpha", syncDraft.id, {
     reviewerId: "user-dev",
     effectiveAt: "2026-10-01T09:00:00.000Z",
   });

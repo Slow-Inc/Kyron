@@ -20,7 +20,7 @@ import { AccessDeniedError, ConflictError, ValidationError } from "./access.ts";
 import { createDecisionDraftInTx, getConfirmedDecisionsAsOf } from "./decisions.ts";
 import { revokeDocumentRevisionInTx, uploadDocumentRevisionInTx } from "./documents.ts";
 import { type SqlExecutor, withUserContext } from "./migrate.ts";
-import { assertActiveProjectMember, requireProjectEditor } from "./project-helpers.ts";
+import { assertReviewerIsActor, requireProjectEditor } from "./project-helpers.ts";
 
 interface MeetingRow {
   id: string;
@@ -781,7 +781,7 @@ export async function reviewMeetingMinutes(
     const existing = res.rows[0];
     if (!existing) throw new AccessDeniedError("Meeting minutes not found or not accessible");
 
-    await assertActiveProjectMember(tx, projectId, input.reviewerId, "Reviewer");
+    assertReviewerIsActor(actorUserId, input.reviewerId);
 
     if (input.action === "publish") {
       if (existing.status !== "draft") {
@@ -810,7 +810,7 @@ export async function reviewMeetingMinutes(
          RETURNING id, meeting_id, project_id, revision_number, summary, proposals,
                    linked_document_locators, linked_segment_ids, linked_decision_ids, status,
                    reviewer_id, published_document_revision_id, expires_at, created_at`,
-        [minutesId, projectId, input.reviewerId, docRev.id],
+        [minutesId, projectId, actorUserId, docRev.id],
       );
       const row = updated.rows[0];
       if (!row) throw new ConflictError("Meeting minutes were concurrently published or modified");
@@ -852,7 +852,7 @@ export async function reviewMeetingMinutes(
        RETURNING id, meeting_id, project_id, revision_number, summary, proposals,
                  linked_document_locators, linked_segment_ids, linked_decision_ids, status,
                  reviewer_id, published_document_revision_id, expires_at, created_at`,
-      [minutesId, projectId, nextStatus, input.reviewerId],
+      [minutesId, projectId, nextStatus, actorUserId],
     );
     const row = updated.rows[0];
     if (!row) throw new AccessDeniedError("Unable to update meeting minutes status");

@@ -20,6 +20,7 @@ async function createSeededDb() {
       ('user-host', 'host@example.com', 'Mina Host'),
       ('user-dev', 'dev@example.com', 'Arun Dev'),
       ('user-late', 'late@example.com', 'Ton LateJoin'),
+      ('user-viewer', 'viewer@example.com', 'Noi Viewer'),
       ('user-other', 'other@example.com', 'Jane Other');
 
     INSERT INTO projects (id, workspace_id, slug, name, summary) VALUES
@@ -30,6 +31,7 @@ async function createSeededDb() {
       ('mem-1', 'ws-1', 'proj-alpha', 'user-host', 'owner'),
       ('mem-2', 'ws-1', 'proj-alpha', 'user-dev', 'member'),
       ('mem-3', 'ws-1', 'proj-alpha', 'user-late', 'member'),
+      ('mem-viewer', 'ws-1', 'proj-alpha', 'user-viewer', 'viewer'),
       ('mem-4', 'ws-1', 'proj-beta', 'user-other', 'owner');
   `);
   return db;
@@ -60,7 +62,24 @@ describe("Phase 5 (G5 #47-#53): Meeting consent, private tracks, bilingual trans
       const hostToken = await login("host@example.com");
       const devToken = await login("dev@example.com");
       const lateToken = await login("late@example.com");
+      const viewerToken = await login("viewer@example.com");
       const otherToken = await login("other@example.com");
+
+      // Viewer cannot create a meeting session (403).
+      const viewerCreateRes = await app.inject({
+        method: "POST",
+        url: "/api/v1/projects/proj-alpha/meetings",
+        headers: { authorization: `Bearer ${viewerToken}` },
+        payload: {
+          title: "Unauthorized Viewer Meeting",
+          purpose: "Should be rejected by RBAC/RLS",
+          audience: "Atlas Auth",
+          retentionDays: 30,
+          stopControl: "Stop button",
+          expectedParticipantIds: ["user-viewer"],
+        },
+      });
+      expect(viewerCreateRes.statusCode).toBe(403);
 
       const refDoc = await uploadDocumentRevision(db, "user-host", "proj-alpha", {
         title: "Webhook RFC",
@@ -100,6 +119,37 @@ describe("Phase 5 (G5 #47-#53): Meeting consent, private tracks, bilingual trans
       });
       expect(prematureTracks.statusCode).toBe(409);
 
+      // Cannot ingest live transcript segments before unanimous consent (409).
+      const prematureTranscript = await app.inject({
+        method: "POST",
+        url: `/api/v1/projects/proj-alpha/meetings/${mtg.id}/transcript`,
+        headers: { authorization: `Bearer ${hostToken}` },
+        payload: {
+          segments: [
+            {
+              segmentKey: "seg-premature",
+              language: "en",
+              speakerUserId: "user-host",
+              speakerUncertain: false,
+              startOffsetMs: 0,
+              endOffsetMs: 1000,
+              text: "Should be blocked",
+              idempotencyKey: "premature-1",
+            },
+          ],
+        },
+      });
+      expect(prematureTranscript.statusCode).toBe(409);
+
+      // Non-participant viewer cannot grant consent (403).
+      const nonParticipantGrant = await app.inject({
+        method: "POST",
+        url: `/api/v1/projects/proj-alpha/meetings/${mtg.id}/consent`,
+        headers: { authorization: `Bearer ${viewerToken}` },
+        payload: { eventType: "grant" },
+      });
+      expect(nonParticipantGrant.statusCode).toBe(403);
+
       // Host + Dev grant consent in round 1 -> capturing.
       await app.inject({
         method: "POST",
@@ -128,7 +178,65 @@ describe("Phase 5 (G5 #47-#53): Meeting consent, private tracks, bilingual trans
       expect(blockedMtg.captureState).toBe("blocked_revalidation");
       expect(blockedMtg.consentRound).toBe(2);
 
+      // Transcript ingestion is also blocked during blocked_revalidation (409).
+      const blockedTranscript = await app.inject({
+        method: "POST",
+        url: `/api/v1/projects/proj-alpha/meetings/${mtg.id}/transcript`,
+        headers: { authorization: `Bearer ${hostToken}` },
+        payload: {
+          segments: [
+            {
+              segmentKey: "seg-blocked",
+              language: "en",
+              speakerUserId: "user-host",
+              speakerUncertain: false,
+              startOffsetMs: 0,
+              endOffsetMs: 1000,
+              text: "Blocked during revalidation",
+              idempotencyKey: "blocked-1",
+            },
+          ],
+        },
+      });
+      expect(blockedTranscript.statusCode).toBe(409);
+
       // All 3 participants grant consent for round 2 -> capturing restored.
+      for (const tok of [hostToken, devToken, lateToken]) {
+        await app.inject({
+          method: "POST",
+          url: `/api/v1/projects/proj-alpha/meetings/${mtg.id}/consent`,
+          headers: { authorization: `Bearer ${tok}` },
+          payload: { eventType: "grant" },
+        });
+      }
+
+      // Participant withdraw pauses capture & requires revalidation in round 3.
+      const withdrawRes = await app.inject({
+        method: "POST",
+        url: `/api/v1/projects/proj-alpha/meetings/${mtg.id}/consent`,
+        headers: { authorization: `Bearer ${devToken}` },
+        payload: { eventType: "withdraw" },
+      });
+      expect(withdrawRes.statusCode).toBe(200);
+      expect((withdrawRes.json() as { meeting: MeetingSession }).meeting.captureState).toBe(
+        "blocked_revalidation",
+      );
+      expect((withdrawRes.json() as { meeting: MeetingSession }).meeting.consentRound).toBe(3);
+
+      // Participant reconnect also keeps capture blocked & increments to round 4.
+      const reconnectRes = await app.inject({
+        method: "POST",
+        url: `/api/v1/projects/proj-alpha/meetings/${mtg.id}/consent`,
+        headers: { authorization: `Bearer ${devToken}` },
+        payload: { eventType: "reconnected" },
+      });
+      expect(reconnectRes.statusCode).toBe(200);
+      expect((reconnectRes.json() as { meeting: MeetingSession }).meeting.captureState).toBe(
+        "blocked_revalidation",
+      );
+      expect((reconnectRes.json() as { meeting: MeetingSession }).meeting.consentRound).toBe(4);
+
+      // All 3 participants grant consent for round 4 -> capturing restored.
       for (const tok of [hostToken, devToken, lateToken]) {
         await app.inject({
           method: "POST",
@@ -170,6 +278,28 @@ describe("Phase 5 (G5 #47-#53): Meeting consent, private tracks, bilingual trans
       expect(finalizeRes.statusCode).toBe(200);
 
       // --- P5-03 (#49): Bilingual Thai/English transcript ingestion (idempotent retry) & revisioned correction ---
+      // Reject non-participant speaker attribution (400).
+      const badSpeakerSeg = await app.inject({
+        method: "POST",
+        url: `/api/v1/projects/proj-alpha/meetings/${mtg.id}/transcript`,
+        headers: { authorization: `Bearer ${hostToken}` },
+        payload: {
+          segments: [
+            {
+              segmentKey: "seg-bad-speaker",
+              language: "en",
+              speakerUserId: "user-other",
+              speakerUncertain: false,
+              startOffsetMs: 0,
+              endOffsetMs: 1000,
+              text: "Outsider speaker",
+              idempotencyKey: "bad-speaker-1",
+            },
+          ],
+        },
+      });
+      expect(badSpeakerSeg.statusCode).toBe(400);
+
       const segPayload = {
         segments: [
           {
@@ -268,6 +398,15 @@ describe("Phase 5 (G5 #47-#53): Meeting consent, private tracks, bilingual trans
       expect(draftMin.proposals[1]?.draftDecisionId).toBeNull();
 
       // --- P5-05 (#51): Publish -> searchable under project RLS; Retract -> disappears immediately ---
+      // Non-member reviewer is rejected (400).
+      const badReviewerRes = await app.inject({
+        method: "POST",
+        url: `/api/v1/projects/proj-alpha/meetings/minutes/${draftMin.id}/review`,
+        headers: { authorization: `Bearer ${hostToken}` },
+        payload: { action: "publish", reviewerId: "user-other" },
+      });
+      expect(badReviewerRes.statusCode).toBe(400);
+
       const publishRes = await app.inject({
         method: "POST",
         url: `/api/v1/projects/proj-alpha/meetings/minutes/${draftMin.id}/review`,
@@ -276,6 +415,15 @@ describe("Phase 5 (G5 #47-#53): Meeting consent, private tracks, bilingual trans
       });
       expect(publishRes.statusCode).toBe(200);
       expect((publishRes.json() as { minutes: MeetingMinutes }).minutes.status).toBe("published");
+
+      // Double-publish of already-published minutes is rejected (409).
+      const doublePublishRes = await app.inject({
+        method: "POST",
+        url: `/api/v1/projects/proj-alpha/meetings/minutes/${draftMin.id}/review`,
+        headers: { authorization: `Bearer ${hostToken}` },
+        payload: { action: "publish", reviewerId: "user-dev" },
+      });
+      expect(doublePublishRes.statusCode).toBe(409);
 
       const searchPublished = (
         await app.inject({

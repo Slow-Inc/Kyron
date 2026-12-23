@@ -257,6 +257,15 @@ describe("P8-02 (#64): Cross-domain access boundaries & untrusted-content securi
         conversationId: "sec-mcp",
         policyVersion: 1,
       });
+      const preRevokeMcp = await gateway.callTool(grant.token, "kyron_project_get_progress", {
+        projectId: "proj-alpha",
+      });
+      check(
+        "pre-revoke-mcp-positive-control",
+        "high",
+        preRevokeMcp.ok,
+        `Expected active viewer MCP call to succeed before revocation, got ${JSON.stringify(preRevokeMcp)}`,
+      );
       const revokeViewer = await app.inject({
         method: "POST",
         url: "/api/v1/projects/proj-alpha/team/members/user-viewer/revoke",

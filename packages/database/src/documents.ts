@@ -89,6 +89,87 @@ export function validateSafeDocumentUpload(input: UploadDocumentRevisionRequest)
   return { mimeType: parsedMime.data, sizeBytes: bytes.length, sha256 };
 }
 
+export async function uploadDocumentRevisionInTx(
+  tx: SqlExecutor,
+  userId: string,
+  projectId: string,
+  input: UploadDocumentRevisionRequest,
+  embedder?: EmbeddingProvider,
+): Promise<DocumentRevision> {
+  const checked = validateSafeDocumentUpload(input);
+  await requireProjectEditor(tx, projectId);
+  const projRes = await tx.query<{ workspace_id: string }>(
+    `SELECT workspace_id FROM projects WHERE id = $1`,
+    [projectId],
+  );
+  const project = projRes.rows[0];
+  if (!project) throw new AccessDeniedError("Project not found or not accessible");
+
+  let documentId = input.documentId;
+  let title = input.title;
+  if (documentId) {
+    const existingDoc = await tx.query<{ id: string; title: string }>(
+      `SELECT id, title FROM documents WHERE id = $1 AND project_id = $2 FOR UPDATE`,
+      [documentId, projectId],
+    );
+    if (!existingDoc.rows[0]) {
+      throw new AccessDeniedError("Document not found in this project");
+    }
+    title = existingDoc.rows[0].title;
+  } else {
+    documentId = `doc-${randomUUID()}`;
+    await tx.query(
+      `INSERT INTO documents (id, workspace_id, project_id, title, created_by)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [documentId, project.workspace_id, projectId, title, userId],
+    );
+  }
+
+  const maxRevRes = await tx.query<{ max_rev: number | null }>(
+    `SELECT max(revision_number) AS max_rev
+     FROM document_revisions
+     WHERE document_id = $1 AND project_id = $2`,
+    [documentId, projectId],
+  );
+  const nextRevision = (maxRevRes.rows[0]?.max_rev ?? 0) + 1;
+  const revisionId = `rev-${randomUUID()}`;
+  const sourceLocator = `kyron://projects/${projectId}/documents/${documentId}/revisions/${nextRevision}`;
+
+  const inserted = await tx.query<Omit<DocumentRevisionRow, "title">>(
+    `INSERT INTO document_revisions
+       (id, workspace_id, project_id, document_id, revision_number, filename, mime_type, size_bytes, sha256, source_locator, content, status, uploaded_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'active', $12)
+     RETURNING id, document_id, project_id, revision_number, filename, mime_type, size_bytes, sha256, source_locator, content, status, uploaded_by, created_at`,
+    [
+      revisionId,
+      project.workspace_id,
+      projectId,
+      documentId,
+      nextRevision,
+      input.filename.trim(),
+      checked.mimeType,
+      checked.sizeBytes,
+      checked.sha256,
+      sourceLocator,
+      input.content,
+      userId,
+    ],
+  );
+
+  const row = inserted.rows[0];
+  if (!row) throw new AccessDeniedError("Unable to store document revision");
+  await indexRevisionPassages(tx, {
+    workspaceId: project.workspace_id,
+    projectId,
+    documentId,
+    revisionId,
+    sourceLocator,
+    content: input.content,
+    embedder,
+  });
+  return mapRevision({ ...row, title });
+}
+
 export async function uploadDocumentRevision(
   db: SqlExecutor,
   userId: string,
@@ -96,82 +177,11 @@ export async function uploadDocumentRevision(
   input: UploadDocumentRevisionRequest,
   embedder?: EmbeddingProvider,
 ): Promise<DocumentRevision> {
-  const checked = validateSafeDocumentUpload(input);
-
+  validateSafeDocumentUpload(input);
   try {
-    return await withUserContext(db, userId, async (tx) => {
-      await requireProjectEditor(tx, projectId);
-      const projRes = await tx.query<{ workspace_id: string }>(
-        `SELECT workspace_id FROM projects WHERE id = $1`,
-        [projectId],
-      );
-      const project = projRes.rows[0];
-      if (!project) throw new AccessDeniedError("Project not found or not accessible");
-
-      let documentId = input.documentId;
-      let title = input.title;
-      if (documentId) {
-        const existingDoc = await tx.query<{ id: string; title: string }>(
-          `SELECT id, title FROM documents WHERE id = $1 AND project_id = $2 FOR UPDATE`,
-          [documentId, projectId],
-        );
-        if (!existingDoc.rows[0]) {
-          throw new AccessDeniedError("Document not found in this project");
-        }
-        title = existingDoc.rows[0].title;
-      } else {
-        documentId = `doc-${randomUUID()}`;
-        await tx.query(
-          `INSERT INTO documents (id, workspace_id, project_id, title, created_by)
-           VALUES ($1, $2, $3, $4, $5)`,
-          [documentId, project.workspace_id, projectId, title, userId],
-        );
-      }
-
-      const maxRevRes = await tx.query<{ max_rev: number | null }>(
-        `SELECT max(revision_number) AS max_rev
-         FROM document_revisions
-         WHERE document_id = $1 AND project_id = $2`,
-        [documentId, projectId],
-      );
-      const nextRevision = (maxRevRes.rows[0]?.max_rev ?? 0) + 1;
-      const revisionId = `rev-${randomUUID()}`;
-      const sourceLocator = `kyron://projects/${projectId}/documents/${documentId}/revisions/${nextRevision}`;
-
-      const inserted = await tx.query<Omit<DocumentRevisionRow, "title">>(
-        `INSERT INTO document_revisions
-           (id, workspace_id, project_id, document_id, revision_number, filename, mime_type, size_bytes, sha256, source_locator, content, status, uploaded_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'active', $12)
-         RETURNING id, document_id, project_id, revision_number, filename, mime_type, size_bytes, sha256, source_locator, content, status, uploaded_by, created_at`,
-        [
-          revisionId,
-          project.workspace_id,
-          projectId,
-          documentId,
-          nextRevision,
-          input.filename.trim(),
-          checked.mimeType,
-          checked.sizeBytes,
-          checked.sha256,
-          sourceLocator,
-          input.content,
-          userId,
-        ],
-      );
-
-      const row = inserted.rows[0];
-      if (!row) throw new AccessDeniedError("Unable to store document revision");
-      await indexRevisionPassages(tx, {
-        workspaceId: project.workspace_id,
-        projectId,
-        documentId,
-        revisionId,
-        sourceLocator,
-        content: input.content,
-        embedder,
-      });
-      return mapRevision({ ...row, title });
-    });
+    return await withUserContext(db, userId, (tx) =>
+      uploadDocumentRevisionInTx(tx, userId, projectId, input, embedder),
+    );
   } catch (error: unknown) {
     if (
       error instanceof AccessDeniedError ||
@@ -251,6 +261,22 @@ export async function getDocumentRevision(
   });
 }
 
+export async function revokeDocumentRevisionInTx(
+  tx: SqlExecutor,
+  projectId: string,
+  revisionId: string,
+): Promise<boolean> {
+  await requireProjectEditor(tx, projectId);
+  const result = await tx.query<{ id: string }>(
+    `UPDATE document_revisions
+     SET status = 'revoked', revoked_at = now()
+     WHERE id = $1 AND project_id = $2 AND status = 'active'
+     RETURNING id`,
+    [revisionId, projectId],
+  );
+  return result.rows.length > 0;
+}
+
 export async function revokeDocumentRevision(
   db: SqlExecutor,
   userId: string,
@@ -258,17 +284,9 @@ export async function revokeDocumentRevision(
   revisionId: string,
 ): Promise<boolean> {
   try {
-    return await withUserContext(db, userId, async (tx) => {
-      await requireProjectEditor(tx, projectId);
-      const result = await tx.query<{ id: string }>(
-        `UPDATE document_revisions
-         SET status = 'revoked', revoked_at = now()
-         WHERE id = $1 AND project_id = $2 AND status = 'active'
-         RETURNING id`,
-        [revisionId, projectId],
-      );
-      return result.rows.length > 0;
-    });
+    return await withUserContext(db, userId, (tx) =>
+      revokeDocumentRevisionInTx(tx, projectId, revisionId),
+    );
   } catch (error: unknown) {
     if (error instanceof AccessDeniedError) throw error;
     const message = error instanceof Error ? error.message : "";

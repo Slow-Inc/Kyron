@@ -8,7 +8,7 @@
 
 - **Unresolved Critical / High Security Blockers:** `0` (verified by `apps/api/src/security-boundaries.test.ts` — 16+ cross-domain RLS, RBAC, revocation, upload, prompt-injection, and calendar-privacy checks).
 - **Backup & Restore Integrity:** Verified (`apps/api/src/restore-drill.test.ts` — full PGlite `dumpDataDir` → destroy → `loadDataDir` restore + idempotent replay of pending outbox, failed card deliveries, and uncertain bookings with `0` lost records and `0` duplicates).
-- **Clean-Machine Setup & Smoke Test:** Verified (`docs/RUNBOOK_SETUP.md`, `bun run doctor`, `bun run smoke`, `apps/api/src/setup-doctor.test.ts`).
+- **Clean-Machine Setup & Smoke Test:** Verified via `docs/RUNBOOK_SETUP.md`, `scripts/setup-doctor.mjs`, and `apps/api/src/setup-doctor.test.ts` (included in `bun run verify`).
 
 ---
 
@@ -21,13 +21,13 @@
 3. **Cited Q&A (`G3`):** Scoped OpenCode Go runner + strict MCP tool gateway (`kyron_project_get_progress`, `kyron_api_get_readiness`, `kyron_github_list_activity`), citation/secret/injection validator, Discord mention/slash + audience checks, and live Web Q&A.
 4. **Shared Knowledge & Decision Memory (`G4`):** Versioned private documents with immutable `sourceLocator`, cross-revision hybrid passage search (`embeddingVersion`), immutable Decision Memory (`draft` → `confirmed` → `superseded` requiring active reviewer + source), time-scoped Knowledge MCP (`asOf` revision citations + `UNKNOWN` abstention for drafts/hidden sources), and clickable Evidence Trace Graph in the web UI.
 5. **Scheduling (`G6`):** Minimal-scope AES-256-GCM encrypted Google Calendar connect/revoke, DST-aware cross-timezone mutual availability without event titles (unavailable access never implies availability), actor/version/expiry-bound scheduling cards, availability-rechecked single booking with `bookingKey` reconciliation, and synchronized Inbox + deduplicated card delivery retries.
-6. **Dashboard & Team Administration (`G7`):** Weighted My Work scope without rankings or subtask double counting, lead-only Team Admin + Integration Health, live refresh/reconnect with revocation wipe, and mobile (`360x780`) + desktop (`1280x800`) verification with `0` console/HTTP errors and `0` horizontal overflow.
+6. **Dashboard & Team Administration (`G7`):** Weighted My Work scope without rankings or subtask double counting, lead-only Team Admin + Integration Health, live refresh/reconnect with revocation wipe, and responsive web shell tabs (`apps/web/src/components/workspace-shell.tsx`, `apps/web/src/lib/live-refresh.test.ts`, `project-views.test.ts`; full 20-screen visual-regression fixture suite tracked on `#62`).
 
 ### Substituted, Fixture-Backed, or Deferred Components
 
 | Component | Status | Real Evidence vs Substitution |
 | --- | --- | --- |
-| PostgreSQL + `FORCE ROW LEVEL SECURITY` | **Verified (PGlite)** | Real PostgreSQL SQL engine via `@electric-sql/pglite` across 16 up/down migrations and `dumpDataDir`/`loadDataDir` restore drill; host Docker daemon was not running locally |
+| PostgreSQL + `FORCE ROW LEVEL SECURITY` | **Verified (PGlite)** | Real PostgreSQL SQL engine via `@electric-sql/pglite` across 18 up/down migrations (`0001`–`0018`) and `dumpDataDir`/`loadDataDir` restore drill; host Docker daemon was not running locally |
 | LLM Provider (`opencode-go/deepseek-v4.1-flash`) | **Verified (Live Trial)** | Live 40-question bilingual trial recorded in `docs/VERSIONS.md` (`39/40`, `97.5%`); local demo server (`apps/api/src/server.ts`) uses a deterministic local grounded transport so offline demos run without network keys |
 | GitHub App Webhooks & Installations | **Verified (G0 Sandbox + Fixtures)** | Live sandbox delivery verified in `#20`/`#21`; automated CI suite uses deterministic fixtures |
 | Google Calendar OAuth & Booking | **Verified (G0 Sandbox + Fixtures)** | Live sandbox consent/booking verified in `#22`; automated CI & local demo use deterministic free-busy/booking ports |

@@ -18,8 +18,9 @@ import {
 } from "@kyron/contracts";
 import { AccessDeniedError, ConflictError, ValidationError } from "./access.ts";
 import { createDecisionDraft, getConfirmedDecisionsAsOf } from "./decisions.ts";
-import { revokeDocumentRevision, uploadDocumentRevision } from "./documents.ts";
+import { revokeDocumentRevisionInTx, uploadDocumentRevisionInTx } from "./documents.ts";
 import { type SqlExecutor, withUserContext } from "./migrate.ts";
+import { assertActiveProjectMember, requireProjectEditor } from "./project-helpers.ts";
 
 interface MeetingRow {
   id: string;
@@ -185,6 +186,7 @@ export async function createMeetingSession(
   }
 
   return withUserContext(db, hostUserId, async (tx) => {
+    await requireProjectEditor(tx, projectId);
     const projRes = await tx.query<{ workspace_id: string }>(
       `SELECT workspace_id FROM projects WHERE id = $1`,
       [projectId],
@@ -259,6 +261,13 @@ export async function recordMeetingConsentEvent(
 
     const eventActor =
       input.eventType === "member_joined" && input.targetUserId ? input.targetUserId : actorUserId;
+
+    if (input.eventType === "member_joined") {
+      await requireProjectEditor(tx, projectId);
+      await assertActiveProjectMember(tx, projectId, eventActor, "Participant");
+    } else if (!mtg.expected_participant_ids.includes(actorUserId)) {
+      throw new AccessDeniedError("Only expected meeting participants can record consent events");
+    }
 
     await tx.query(
       `INSERT INTO meeting_consent_events
@@ -349,6 +358,7 @@ export async function finalizePrivateMeetingTracks(
   input: FinalizeMeetingTracksRequest,
 ): Promise<{ meeting: MeetingSession; tracks: MeetingTrack[] }> {
   return withUserContext(db, actorUserId, async (tx) => {
+    await requireProjectEditor(tx, projectId);
     const mtgRes = await tx.query<MeetingRow>(
       `SELECT id, workspace_id, project_id, host_user_id, title, purpose, audience,
               retention_days, stop_control, source_kind, expected_participant_ids,
@@ -424,54 +434,86 @@ export async function ingestBilingualTranscriptSegments(
   segments: readonly IngestTranscriptSegment[],
 ): Promise<TranscriptSegment[]> {
   return withUserContext(db, actorUserId, async (tx) => {
-    const mtgRes = await tx.query<{ workspace_id: string }>(
-      `SELECT workspace_id FROM meetings WHERE id = $1 AND project_id = $2`,
+    await requireProjectEditor(tx, projectId);
+    const mtgRes = await tx.query<{
+      workspace_id: string;
+      capture_state: string;
+      source_kind: string;
+      expected_participant_ids: string[];
+    }>(
+      `SELECT workspace_id, capture_state, source_kind, expected_participant_ids
+       FROM meetings
+       WHERE id = $1 AND project_id = $2`,
       [meetingId, projectId],
     );
     const mtg = mtgRes.rows[0];
     if (!mtg) throw new AccessDeniedError("Meeting not found or not accessible");
+
+    if (
+      mtg.source_kind !== "manual_import" &&
+      mtg.capture_state !== "capturing" &&
+      mtg.capture_state !== "finalized"
+    ) {
+      throw new ConflictError(
+        `Transcript ingestion blocked while meeting capture_state is '${mtg.capture_state}'`,
+      );
+    }
 
     const results: TranscriptSegment[] = [];
     for (const seg of segments) {
       if (seg.endOffsetMs <= seg.startOffsetMs) {
         throw new ValidationError("Segment endOffsetMs must be greater than startOffsetMs");
       }
+      if (seg.speakerUserId && !mtg.expected_participant_ids.includes(seg.speakerUserId)) {
+        throw new ValidationError(
+          `Speaker is not an expected participant of this meeting: ${seg.speakerUserId}`,
+        );
+      }
+      const scopedIdemKey = `${projectId}:${meetingId}:${seg.idempotencyKey}`;
       const existing = await tx.query<SegmentRow>(
         `SELECT id, meeting_id, segment_key, revision_number, language, speaker_user_id,
                 speaker_uncertain, start_offset_ms, end_offset_ms, text, created_at
          FROM meeting_transcript_segments
-         WHERE idempotency_key = $1 AND project_id = $2`,
-        [seg.idempotencyKey, projectId],
+         WHERE idempotency_key = $1 AND meeting_id = $2 AND project_id = $3`,
+        [scopedIdemKey, meetingId, projectId],
       );
       if (existing.rows[0]) {
         results.push(mapSegment(existing.rows[0]));
         continue;
       }
 
-      const inserted = await tx.query<SegmentRow>(
-        `INSERT INTO meeting_transcript_segments
-           (id, workspace_id, project_id, meeting_id, segment_key, revision_number, language,
-            speaker_user_id, speaker_uncertain, start_offset_ms, end_offset_ms, text, idempotency_key, created_by)
-         VALUES ($1, $2, $3, $4, $5, 1, $6, $7, $8, $9, $10, $11, $12, $13)
-         RETURNING id, meeting_id, segment_key, revision_number, language, speaker_user_id,
-                   speaker_uncertain, start_offset_ms, end_offset_ms, text, created_at`,
-        [
-          `mseg-${randomUUID()}`,
-          mtg.workspace_id,
-          projectId,
-          meetingId,
-          seg.segmentKey,
-          seg.language,
-          seg.speakerUserId ?? null,
-          seg.speakerUncertain,
-          seg.startOffsetMs,
-          seg.endOffsetMs,
-          seg.text,
-          seg.idempotencyKey,
-          actorUserId,
-        ],
-      );
-      if (inserted.rows[0]) results.push(mapSegment(inserted.rows[0]));
+      try {
+        const inserted = await tx.query<SegmentRow>(
+          `INSERT INTO meeting_transcript_segments
+             (id, workspace_id, project_id, meeting_id, segment_key, revision_number, language,
+              speaker_user_id, speaker_uncertain, start_offset_ms, end_offset_ms, text, idempotency_key, created_by)
+           VALUES ($1, $2, $3, $4, $5, 1, $6, $7, $8, $9, $10, $11, $12, $13)
+           RETURNING id, meeting_id, segment_key, revision_number, language, speaker_user_id,
+                     speaker_uncertain, start_offset_ms, end_offset_ms, text, created_at`,
+          [
+            `mseg-${randomUUID()}`,
+            mtg.workspace_id,
+            projectId,
+            meetingId,
+            seg.segmentKey,
+            seg.language,
+            seg.speakerUserId ?? null,
+            seg.speakerUncertain,
+            seg.startOffsetMs,
+            seg.endOffsetMs,
+            seg.text,
+            scopedIdemKey,
+            actorUserId,
+          ],
+        );
+        if (inserted.rows[0]) results.push(mapSegment(inserted.rows[0]));
+      } catch (error: unknown) {
+        const pgCode = (error as { code?: string } | null)?.code;
+        if (pgCode === "23505") {
+          throw new ConflictError("Duplicate transcript segment or idempotency key");
+        }
+        throw error;
+      }
     }
     return results;
   });
@@ -485,6 +527,7 @@ export async function correctTranscriptSegment(
   input: CorrectTranscriptSegmentRequest,
 ): Promise<TranscriptSegment> {
   return withUserContext(db, actorUserId, async (tx) => {
+    await requireProjectEditor(tx, projectId);
     const latestRes = await tx.query<SegmentRow & { workspace_id: string }>(
       `SELECT id, workspace_id, meeting_id, segment_key, revision_number, language, speaker_user_id,
               speaker_uncertain, start_offset_ms, end_offset_ms, text, created_at
@@ -537,6 +580,7 @@ export async function draftMeetingMinutes(
   input: DraftMeetingMinutesRequest,
 ): Promise<MeetingMinutes> {
   const { workspaceId, nextRev } = await withUserContext(db, actorUserId, async (tx) => {
+    await requireProjectEditor(tx, projectId);
     const mtgRes = await tx.query<{ workspace_id: string }>(
       `SELECT workspace_id FROM meetings WHERE id = $1 AND project_id = $2`,
       [meetingId, projectId],
@@ -653,7 +697,8 @@ export async function reviewMeetingMinutes(
   minutesId: string,
   input: ReviewMeetingMinutesRequest,
 ): Promise<MeetingMinutes> {
-  const existing = await withUserContext(db, actorUserId, async (tx) => {
+  return withUserContext(db, actorUserId, async (tx) => {
+    await requireProjectEditor(tx, projectId);
     const res = await tx.query<MinutesRow & { meeting_title: string }>(
       `SELECT m.id, m.meeting_id, m.project_id, m.revision_number, m.summary, m.proposals,
               m.linked_document_locators, m.linked_segment_ids, m.linked_decision_ids, m.status,
@@ -661,67 +706,53 @@ export async function reviewMeetingMinutes(
               g.title AS meeting_title
        FROM meeting_minutes m
        JOIN meetings g ON g.id = m.meeting_id AND g.project_id = m.project_id
-       WHERE m.id = $1 AND m.project_id = $2`,
+       WHERE m.id = $1 AND m.project_id = $2
+       FOR UPDATE OF m`,
       [minutesId, projectId],
     );
-    const row = res.rows[0];
-    if (!row) throw new AccessDeniedError("Meeting minutes not found or not accessible");
+    const existing = res.rows[0];
+    if (!existing) throw new AccessDeniedError("Meeting minutes not found or not accessible");
 
-    const memRes = await tx.query<{ user_id: string }>(
-      `SELECT user_id FROM project_memberships
-       WHERE project_id = $1 AND user_id = $2 AND revoked_at IS NULL`,
-      [projectId, input.reviewerId],
-    );
-    if (memRes.rows.length === 0) {
-      throw new ValidationError("Reviewer must be an active member of this project");
-    }
-    return row;
-  });
+    await assertActiveProjectMember(tx, projectId, input.reviewerId, "Reviewer");
 
-  if (input.action === "publish") {
-    if (existing.status !== "draft") {
-      throw new ConflictError(`Only draft minutes can be published (current: ${existing.status})`);
-    }
-    // Publish into versioned documents + hybrid passage index under project RLS!
-    const docRev = await uploadDocumentRevision(db, actorUserId, projectId, {
-      title: `Minutes: ${existing.meeting_title}`,
-      filename: `minutes-${existing.meeting_id}-r${existing.revision_number}.md`,
-      mimeType: "text/markdown",
-      content: `# ${existing.meeting_title} (Minutes r${existing.revision_number})\n\n${existing.summary}`,
-    });
+    if (input.action === "publish") {
+      if (existing.status !== "draft") {
+        throw new ConflictError(
+          `Only draft minutes can be published (current: ${existing.status})`,
+        );
+      }
+      // Publish into versioned documents + passage index atomically in the same transaction.
+      const docRev = await uploadDocumentRevisionInTx(tx, actorUserId, projectId, {
+        title: `Minutes: ${existing.meeting_title}`,
+        filename: `minutes-${existing.meeting_id}-r${existing.revision_number}.md`,
+        mimeType: "text/markdown",
+        content: `# ${existing.meeting_title} (Minutes r${existing.revision_number})\n\n${existing.summary}`,
+      });
 
-    return withUserContext(db, actorUserId, async (tx) => {
       const updated = await tx.query<MinutesRow>(
         `UPDATE meeting_minutes
          SET status = 'published',
              reviewer_id = $3,
              published_document_revision_id = $4,
              updated_at = now()
-         WHERE id = $1 AND project_id = $2
+         WHERE id = $1 AND project_id = $2 AND status = 'draft'
          RETURNING id, meeting_id, project_id, revision_number, summary, proposals,
                    linked_document_locators, linked_segment_ids, linked_decision_ids, status,
                    reviewer_id, published_document_revision_id, expires_at, created_at`,
         [minutesId, projectId, input.reviewerId, docRev.id],
       );
       const row = updated.rows[0];
-      if (!row) throw new AccessDeniedError("Unable to publish meeting minutes");
+      if (!row) throw new ConflictError("Meeting minutes were concurrently published or modified");
       return mapMinutes(row);
-    });
-  }
+    }
 
-  // reject / retract / expire -> revoke published document revision immediately so it disappears from retrieval!
-  if (existing.published_document_revision_id) {
-    await revokeDocumentRevision(
-      db,
-      actorUserId,
-      projectId,
-      existing.published_document_revision_id,
-    );
-  }
-  const nextStatus =
-    input.action === "reject" ? "rejected" : input.action === "expire" ? "expired" : "retracted";
+    // reject / retract / expire -> revoke published document revision atomically so it disappears from retrieval!
+    if (existing.published_document_revision_id) {
+      await revokeDocumentRevisionInTx(tx, projectId, existing.published_document_revision_id);
+    }
+    const nextStatus =
+      input.action === "reject" ? "rejected" : input.action === "expire" ? "expired" : "retracted";
 
-  return withUserContext(db, actorUserId, async (tx) => {
     const updated = await tx.query<MinutesRow>(
       `UPDATE meeting_minutes
        SET status = $3,

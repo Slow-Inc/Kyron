@@ -619,7 +619,7 @@ export function WorkspaceShell({
     minutesId: string,
     action: "publish" | "retract" | "reject",
   ) => {
-    if (!token || !switcher.activeProject) return;
+    if (!token || !switcher.activeProject || !sessionUserId) return;
     setActionMessage(null);
     try {
       const res = await fetch(
@@ -633,7 +633,7 @@ export function WorkspaceShell({
             "content-type": "application/json",
             authorization: `Bearer ${token}`,
           },
-          body: JSON.stringify({ action, reviewerId: "user-lead" }),
+          body: JSON.stringify({ action, reviewerId: sessionUserId }),
         },
       );
       const body = (await res.json().catch(() => ({}))) as { error?: string };

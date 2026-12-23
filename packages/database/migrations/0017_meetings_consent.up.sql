@@ -69,10 +69,20 @@ CREATE POLICY meetings_member_select ON meetings
   FOR SELECT TO kyron_app
   USING (kyron_is_project_member(project_id));
 
-CREATE POLICY meetings_member_write ON meetings
-  FOR ALL TO kyron_app
-  USING (kyron_is_project_member(project_id))
-  WITH CHECK (kyron_is_project_member(project_id));
+CREATE POLICY meetings_editor_insert ON meetings
+  FOR INSERT TO kyron_app
+  WITH CHECK (kyron_is_project_editor(project_id));
+
+CREATE POLICY meetings_participant_update ON meetings
+  FOR UPDATE TO kyron_app
+  USING (
+    kyron_is_project_editor(project_id)
+    OR current_setting('app.current_user_id', true) = ANY(expected_participant_ids)
+  )
+  WITH CHECK (
+    kyron_is_project_editor(project_id)
+    OR current_setting('app.current_user_id', true) = ANY(expected_participant_ids)
+  );
 
 CREATE POLICY meeting_consent_events_member_select ON meeting_consent_events
   FOR SELECT TO kyron_app

@@ -63,4 +63,36 @@ describe("Supabase private document storage adapter", () => {
     await storage.deleteObject({ path: "proj-alpha/doc-1/r1/spec.md" });
     expect(calls[3]?.method).toBe("DELETE");
   });
+
+  it("throws on non-OK storage responses and missing signedURL", async () => {
+    const failStorage = createSupabaseDocumentStorage({
+      supabaseUrl: "https://example.supabase.co",
+      serviceRoleKey: "test-secret-key",
+      fetchImpl: async () => new Response("Internal error", { status: 500 }),
+    });
+
+    await expect(failStorage.ensurePrivateBucket?.()).rejects.toThrow(/500/);
+    await expect(
+      failStorage.uploadObject({
+        path: "proj-alpha/doc-1/r1/spec.md",
+        content: Buffer.from("hello"),
+        mimeType: "text/plain",
+      }),
+    ).rejects.toThrow(/500/);
+    await expect(
+      failStorage.createSignedUrl({ path: "proj-alpha/doc-1/r1/spec.md" }),
+    ).rejects.toThrow(/500/);
+    await expect(failStorage.deleteObject({ path: "proj-alpha/doc-1/r1/spec.md" })).rejects.toThrow(
+      /500/,
+    );
+
+    const missingUrlStorage = createSupabaseDocumentStorage({
+      supabaseUrl: "https://example.supabase.co",
+      serviceRoleKey: "test-secret-key",
+      fetchImpl: async () => new Response(JSON.stringify({}), { status: 200 }),
+    });
+    await expect(
+      missingUrlStorage.createSignedUrl({ path: "proj-alpha/doc-1/r1/spec.md" }),
+    ).rejects.toThrow(/signedURL/);
+  });
 });

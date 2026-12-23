@@ -1,3 +1,5 @@
+import { AllowedDocumentMimeSchema } from "@kyron/contracts";
+
 export interface DocumentBlobStorage {
   readonly bucket: string;
   ensurePrivateBucket?(): Promise<void>;
@@ -20,16 +22,10 @@ export interface SupabaseDocumentStorageOptions {
   fetchImpl?: typeof fetch;
 }
 
-const ALLOWED_BUCKET_MIMES = [
-  "text/markdown",
-  "text/plain",
-  "application/json",
-  "application/pdf",
-] as const;
-
 const MAX_BUCKET_FILE_SIZE_BYTES = 512 * 1024;
 const DEFAULT_SIGNED_URL_TTL_SECONDS = 300;
 const MAX_SIGNED_URL_TTL_SECONDS = 900;
+const STORAGE_TIMEOUT_MS = 15_000;
 
 export function buildDocumentStoragePath(
   projectId: string,
@@ -80,8 +76,9 @@ export function createSupabaseDocumentStorage(
           name: bucket,
           public: false,
           file_size_limit: MAX_BUCKET_FILE_SIZE_BYTES,
-          allowed_mime_types: [...ALLOWED_BUCKET_MIMES],
+          allowed_mime_types: [...AllowedDocumentMimeSchema.options],
         }),
+        signal: AbortSignal.timeout(STORAGE_TIMEOUT_MS),
       });
       if (res.ok || res.status === 409) return;
       const detail = await res.text().catch(() => "");
@@ -105,6 +102,7 @@ export function createSupabaseDocumentStorage(
             "x-upsert": "false",
           },
           body: new Uint8Array(params.content),
+          signal: AbortSignal.timeout(STORAGE_TIMEOUT_MS),
         },
       );
       if (!res.ok) {
@@ -134,6 +132,7 @@ export function createSupabaseDocumentStorage(
             "content-type": "application/json",
           },
           body: JSON.stringify({ expiresIn: ttl }),
+          signal: AbortSignal.timeout(STORAGE_TIMEOUT_MS),
         },
       );
       if (!res.ok) {
@@ -161,6 +160,7 @@ export function createSupabaseDocumentStorage(
           "content-type": "application/json",
         },
         body: JSON.stringify({ prefixes: [params.path] }),
+        signal: AbortSignal.timeout(STORAGE_TIMEOUT_MS),
       });
       if (!res.ok && res.status !== 404) {
         throw new Error(`Supabase Storage delete failed for '${params.path}' (${res.status})`);

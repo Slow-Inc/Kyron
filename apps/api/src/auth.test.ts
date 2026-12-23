@@ -122,19 +122,45 @@ describe("apps/api auth token & provider signature verification", () => {
         const auth = (init?.headers as Record<string, string> | undefined)?.authorization;
         if (auth === "Bearer hdr.valid.sig") {
           return new Response(
-            JSON.stringify({ id: "supa-u1", email: "U1@Example.com", is_anonymous: false }),
+            JSON.stringify({
+              id: "supa-u1",
+              email: "U1@Example.com",
+              email_confirmed_at: "2026-12-20T00:00:00.000Z",
+              is_anonymous: false,
+            }),
+            { status: 200 },
+          );
+        }
+        if (auth === "Bearer hdr.unconfirmed.sig") {
+          return new Response(
+            JSON.stringify({
+              id: "supa-u1-unconfirmed",
+              email: "u1@example.com",
+              email_confirmed_at: null,
+              is_anonymous: false,
+            }),
             { status: 200 },
           );
         }
         if (auth === "Bearer hdr.anon.sig") {
           return new Response(
-            JSON.stringify({ id: "supa-anon", email: "anon@example.com", is_anonymous: true }),
+            JSON.stringify({
+              id: "supa-anon",
+              email: "anon@example.com",
+              email_confirmed_at: "2026-12-20T00:00:00.000Z",
+              is_anonymous: true,
+            }),
             { status: 200 },
           );
         }
         if (auth === "Bearer hdr.unprovisioned.sig") {
           return new Response(
-            JSON.stringify({ id: "supa-u2", email: "stranger@example.com", is_anonymous: false }),
+            JSON.stringify({
+              id: "supa-u2",
+              email: "stranger@example.com",
+              email_confirmed_at: "2026-12-20T00:00:00.000Z",
+              is_anonymous: false,
+            }),
             { status: 200 },
           );
         }
@@ -153,8 +179,9 @@ describe("apps/api auth token & provider signature verification", () => {
     });
 
     try {
-      // Anonymous and invalid Supabase tokens fail closed.
+      // Anonymous, unconfirmed-email, and invalid Supabase tokens fail closed.
       expect(await verifier.verifyAccessToken("hdr.anon.sig")).toBeNull();
+      expect(await verifier.verifyAccessToken("hdr.unconfirmed.sig")).toBeNull();
       expect(await verifier.verifyAccessToken("hdr.invalid.sig")).toBeNull();
 
       // Direct 3-part Supabase Bearer JWT resolves the provisioned KYRON user.
@@ -165,6 +192,22 @@ describe("apps/api auth token & provider signature verification", () => {
         verifier,
       );
       expect(directActor).toEqual({ userId: "user-1", channel: "web" });
+
+      // Direct 3-part Supabase Bearer JWT works end-to-end through buildApp routes.
+      const directHttpRes = await app.inject({
+        method: "GET",
+        url: "/api/v1/projects",
+        headers: { authorization: "Bearer hdr.valid.sig" },
+      });
+      expect(directHttpRes.statusCode).toBe(200);
+
+      // Unconfirmed email fails closed on direct HTTP route too (401).
+      const unconfirmedHttpRes = await app.inject({
+        method: "GET",
+        url: "/api/v1/projects",
+        headers: { authorization: "Bearer hdr.unconfirmed.sig" },
+      });
+      expect(unconfirmedHttpRes.statusCode).toBe(401);
 
       // Token exchange works even in production mode (where seeded /auth/session is 403).
       const exchangeOk = await app.inject({

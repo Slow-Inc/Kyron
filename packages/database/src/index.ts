@@ -117,6 +117,7 @@ export {
   createPostgresPoolExecutor,
   type ManagedSqlExecutor,
   requiresRemoteSsl,
+  resolveSslConfig,
 } from "./pg-pool.ts";
 export {
   calculateFeatureProgress,

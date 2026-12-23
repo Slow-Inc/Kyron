@@ -342,4 +342,58 @@ describe("P4-01 (#42): Private versioned document uploads, source locators & uns
       await db.close();
     }
   });
+
+  it("revokes the DB revision if private storage upload fails so no orphan active revision remains", async () => {
+    const db = await createSeededDb();
+    const config = parseApiConfig({
+      KYRON_ENV: "test",
+      KYRON_SESSION_SECRET: "test-documents-storage-fail-0123456789",
+    });
+    const app = buildApp(config, {
+      db,
+      sessionSecret: "test-documents-storage-fail-0123456789",
+      documentStorage: {
+        bucket: "kyron-documents",
+        async uploadObject() {
+          throw new Error("Storage outage");
+        },
+        async createSignedUrl() {
+          throw new Error("unreachable");
+        },
+        async deleteObject() {},
+      },
+    });
+    try {
+      const loginRes = await app.inject({
+        method: "POST",
+        url: "/api/v1/auth/session",
+        payload: { email: "lead@example.com" },
+      });
+      const leadToken = (loginRes.json() as { token: string }).token;
+
+      const failedUpload = await app.inject({
+        method: "POST",
+        url: "/api/v1/projects/proj-alpha/documents/revisions",
+        headers: { authorization: `Bearer ${leadToken}` },
+        payload: {
+          title: "Failing Storage Spec",
+          filename: "fail-spec.md",
+          mimeType: "text/markdown",
+          content: "# Should rollback",
+        },
+      });
+      expect(failedUpload.statusCode).toBe(500);
+
+      const listRes = await app.inject({
+        method: "GET",
+        url: "/api/v1/projects/proj-alpha/documents/revisions",
+        headers: { authorization: `Bearer ${leadToken}` },
+      });
+      expect(listRes.statusCode).toBe(200);
+      expect((listRes.json() as { revisions: unknown[] }).revisions).toHaveLength(0);
+    } finally {
+      await app.close();
+      await db.close();
+    }
+  });
 });

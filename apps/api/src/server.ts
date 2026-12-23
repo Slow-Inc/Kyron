@@ -408,12 +408,7 @@ async function main() {
   const db =
     pgExecutor ?? (await createLocalSeededDb(isDev ? calendarEncryptionSecret : undefined));
   if (pgExecutor) {
-    const applied = await applyMigrations(pgExecutor);
-    console.log(
-      applied.length > 0
-        ? `Connected to PostgreSQL (applied ${applied.length} migration(s)).`
-        : "Connected to PostgreSQL (schema up to date).",
-    );
+    console.log("Connected to PostgreSQL (run `bun run db:migrate` to apply pending migrations).");
   }
   const createdEvents = new Map<string, string>();
   let evtSeq = 0;

@@ -41,11 +41,15 @@ export function createSupabaseAuthVerifier(
         const data = (await res.json()) as {
           id?: unknown;
           email?: unknown;
+          email_confirmed_at?: unknown;
           is_anonymous?: unknown;
         };
         if (data.is_anonymous === true) return null;
         if (typeof data.id !== "string" || !data.id.trim()) return null;
         if (typeof data.email !== "string" || !data.email.trim()) return null;
+        if (typeof data.email_confirmed_at !== "string" || !data.email_confirmed_at.trim()) {
+          return null;
+        }
         return { id: data.id.trim(), email: data.email.trim().toLowerCase() };
       } catch {
         return null;

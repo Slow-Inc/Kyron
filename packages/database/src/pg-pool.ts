@@ -22,6 +22,22 @@ export function requiresRemoteSsl(connectionString: string): boolean {
   }
 }
 
+export function resolveSslConfig(connectionString: string): PoolConfig["ssl"] | undefined {
+  if (!requiresRemoteSsl(connectionString)) return undefined;
+  try {
+    const sslMode = new URL(connectionString).searchParams.get("sslmode")?.toLowerCase();
+    if (sslMode === "no-verify") {
+      return { rejectUnauthorized: false };
+    }
+  } catch {
+    // Fall through to secure default.
+  }
+  if (process.env.DATABASE_SSL_REJECT_UNAUTHORIZED === "false") {
+    return { rejectUnauthorized: false };
+  }
+  return { rejectUnauthorized: true };
+}
+
 /**
  * Creates a `pg.Pool`-backed `SqlExecutor` implementing `connect()` so
  * `withUserContext` pins a single connection for `BEGIN -> SET LOCAL ROLE kyron_app -> set_config -> COMMIT/ROLLBACK`.
@@ -30,13 +46,13 @@ export function createPostgresPoolExecutor(
   connectionString: string,
   overrides: Partial<PoolConfig> = {},
 ): ManagedSqlExecutor {
-  const useSsl = requiresRemoteSsl(connectionString);
+  const ssl = resolveSslConfig(connectionString);
   const pool = new Pool({
     connectionString,
     max: 10,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 10_000,
-    ...(useSsl ? { ssl: { rejectUnauthorized: false } } : {}),
+    ...(ssl ? { ssl } : {}),
     ...overrides,
   });
 

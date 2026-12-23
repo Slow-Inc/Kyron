@@ -35,11 +35,31 @@ const MIGRATIONS = [
   "0016_team_admin_rls",
   "0017_meetings_consent",
   "0018_meeting_transcripts_minutes",
+  "0019_supabase_role_grant",
 ] as const;
 
 function migrationPath(name: string, direction: "up" | "down"): string {
   return fileURLToPath(new URL(`../migrations/${name}.${direction}.sql`, import.meta.url));
 }
+
+const PREEXISTING_SENTINEL_TABLE: Partial<Record<(typeof MIGRATIONS)[number], string>> = {
+  "0001_init_rls": "public.workspaces",
+  "0002_work_items": "public.tasks",
+  "0003_api_plans": "public.api_plans",
+  "0004_audit_outbox": "public.audit_events",
+  "0005_github_bindings": "public.github_repo_bindings",
+  "0006_github_activity": "public.github_activity_items",
+  "0007_github_webhooks": "public.github_webhook_deliveries",
+  "0008_readiness_evidence": "public.api_readiness_evidence",
+  "0009_documents": "public.documents",
+  "0010_decisions": "public.decisions",
+  "0011_document_passages": "public.document_passages",
+  "0012_calendar_connections": "public.calendar_connections",
+  "0013_scheduling_requests": "public.scheduling_requests",
+  "0014_scheduling_deliveries": "public.scheduling_deliveries",
+  "0017_meetings_consent": "public.meetings",
+  "0018_meeting_transcripts_minutes": "public.meeting_minutes",
+};
 
 export async function applyMigrations(executor: SqlExecutor): Promise<string[]> {
   await executor.exec(`
@@ -52,6 +72,51 @@ export async function applyMigrations(executor: SqlExecutor): Promise<string[]> 
     `SELECT name FROM kyron_schema_migrations`,
   );
   const appliedSet = new Set(existing.rows.map((r) => r.name));
+
+  // Backfill pre-existing schemas created before kyron_schema_migrations existed.
+  if (appliedSet.size === 0) {
+    const hasCore = await executor.query<{ exists: boolean }>(
+      `SELECT to_regclass('public.workspaces') IS NOT NULL AS exists`,
+    );
+    if (hasCore.rows[0]?.exists) {
+      for (const name of MIGRATIONS) {
+        if (name === "0019_supabase_role_grant") continue;
+        const sentinel = PREEXISTING_SENTINEL_TABLE[name];
+        let present = false;
+        if (sentinel) {
+          const res = await executor.query<{ exists: boolean }>(
+            `SELECT to_regclass($1) IS NOT NULL AS exists`,
+            [sentinel],
+          );
+          present = Boolean(res.rows[0]?.exists);
+        } else if (name === "0015_task_weights") {
+          const res = await executor.query<{ exists: boolean }>(
+            `SELECT EXISTS (
+               SELECT 1 FROM information_schema.columns
+               WHERE table_schema = 'public' AND table_name = 'tasks' AND column_name = 'weight'
+             ) AS exists`,
+          );
+          present = Boolean(res.rows[0]?.exists);
+        } else if (name === "0016_team_admin_rls") {
+          const res = await executor.query<{ exists: boolean }>(
+            `SELECT EXISTS (
+               SELECT 1 FROM pg_policies
+               WHERE schemaname = 'public' AND tablename = 'project_memberships' AND policyname = 'memberships_manager_insert'
+             ) AS exists`,
+          );
+          present = Boolean(res.rows[0]?.exists);
+        }
+        if (present) {
+          await executor.query(
+            `INSERT INTO kyron_schema_migrations (name) VALUES ($1) ON CONFLICT (name) DO NOTHING`,
+            [name],
+          );
+          appliedSet.add(name);
+        }
+      }
+    }
+  }
+
   const newlyApplied: string[] = [];
 
   for (const name of MIGRATIONS) {

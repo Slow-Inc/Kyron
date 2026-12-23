@@ -345,8 +345,12 @@ describe("Security hardening regressions", () => {
 
     it("lets owners and maintainers confirm and supersede, but not members", async () => {
       const id = await draftDecision();
+      // The role is checked before the sources, so members learn nothing about what exists.
+      const missing = ["kyron://projects/proj-1/documents/missing/revisions/1"];
+      expect((await confirm("user-member", id, missing)).statusCode).toBe(403);
       expect((await confirm("user-member", id)).statusCode).toBe(403);
       expect((await confirm("user-maint", id)).statusCode).toBe(200);
+      expect((await supersede("user-member", id, missing)).statusCode).toBe(403);
       expect((await supersede("user-member", id)).statusCode).toBe(403);
       expect((await supersede("user-owner", id)).statusCode).toBe(201);
     });
@@ -392,7 +396,7 @@ describe("Security hardening regressions", () => {
       const id = await draftDecision([]);
       const sources = [
         sourceLocator,
-        `${sourceLocator}#p=1`,
+        `${sourceLocator}#p=0`,
         elsewhere.sourceLocator,
         "kyron://projects/proj-1/features/feat-1",
         "https://example.com/not-checked",
@@ -422,6 +426,9 @@ describe("Security hardening regressions", () => {
         "kyron://projects/proj-1/documents/missing/revisions/1",
         "KYRON://projects/proj-1/documents/missing/revisions/1",
         "kyron:whatever",
+        `${active.sourceLocator}#p=9999`,
+        `${active.sourceLocator}#garbage`,
+        `${revoked.sourceLocator}#p=0`,
         `kyron://projects/proj-1/decisions/${id}`,
         elsewhere.sourceLocator,
       ];

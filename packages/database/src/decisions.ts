@@ -62,12 +62,15 @@ function normalizeStringList(values: readonly string[]): string[] {
 async function assertKyronSourcesExist(tx: SqlExecutor, locators: string[]): Promise<void> {
   const internal = locators.filter((locator) => /^kyron:/i.test(locator));
   if (internal.length === 0) return;
-  // A passage locator is its document revision's locator plus "#p=<index>".
   const missing = await tx.query<{ locator: string }>(
     `SELECT locator
      FROM unnest($1::text[]) AS cited(locator)
-     WHERE split_part(locator, '#', 1) NOT IN (
+     WHERE locator NOT IN (
        SELECT source_locator FROM document_revisions WHERE status = 'active'
+       UNION ALL
+       SELECT p.passage_locator FROM document_passages p
+       JOIN document_revisions r ON r.id = p.revision_id AND r.status = 'active'
+       WHERE p.passage_locator = ANY($1)
        UNION ALL
        SELECT 'kyron://projects/' || project_id || '/features/' || id FROM features
        UNION ALL

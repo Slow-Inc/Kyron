@@ -9,7 +9,10 @@ import {
   connectGoogleCalendar,
   createDecisionDraft,
   createMeetingSession,
+  createPostgresPoolExecutor,
   createSchedulingRequest,
+  createSupabaseDocumentStorage,
+  type DocumentBlobStorage,
   draftMeetingMinutes,
   enqueueSchedulingDeliveries,
   type FreeBusyProvider,
@@ -23,6 +26,7 @@ import {
 } from "@kyron/database";
 import { type OpenCodeSessionTransport, UsageQuotaTracker } from "@kyron/opencode-client";
 import { buildApp } from "./app.ts";
+import { createSupabaseAuthVerifier, type SupabaseAuthVerifier } from "./auth.ts";
 
 async function createLocalSeededDb(devCalendarSecret?: string) {
   const db = new PGlite();
@@ -400,7 +404,17 @@ async function main() {
   const calendarEncryptionSecret =
     config.KYRON_CALENDAR_ENCRYPTION_SECRET ??
     (isDev ? randomBytes(32).toString("hex") : undefined);
-  const db = await createLocalSeededDb(isDev ? calendarEncryptionSecret : undefined);
+  const pgExecutor = config.DATABASE_URL ? createPostgresPoolExecutor(config.DATABASE_URL) : null;
+  const db =
+    pgExecutor ?? (await createLocalSeededDb(isDev ? calendarEncryptionSecret : undefined));
+  if (pgExecutor) {
+    const applied = await applyMigrations(pgExecutor);
+    console.log(
+      applied.length > 0
+        ? `Connected to PostgreSQL (applied ${applied.length} migration(s)).`
+        : "Connected to PostgreSQL (schema up to date).",
+    );
+  }
   const createdEvents = new Map<string, string>();
   let evtSeq = 0;
 
@@ -429,6 +443,26 @@ async function main() {
     },
   };
 
+  let documentStorage: DocumentBlobStorage | undefined;
+  if (config.SUPABASE_URL && config.SUPABASE_SERVICE_ROLE_KEY) {
+    documentStorage = createSupabaseDocumentStorage({
+      supabaseUrl: config.SUPABASE_URL,
+      serviceRoleKey: config.SUPABASE_SERVICE_ROLE_KEY,
+      bucket: config.SUPABASE_STORAGE_BUCKET,
+    });
+    await documentStorage.ensurePrivateBucket?.();
+    console.log(`Supabase private storage bucket ready: ${documentStorage.bucket}`);
+  }
+
+  let supabaseAuthVerifier: SupabaseAuthVerifier | undefined;
+  if (config.SUPABASE_URL && config.SUPABASE_PUBLISHABLE_KEY) {
+    supabaseAuthVerifier = createSupabaseAuthVerifier({
+      supabaseUrl: config.SUPABASE_URL,
+      publishableKey: config.SUPABASE_PUBLISHABLE_KEY,
+    });
+    console.log("Supabase Auth JWT verification enabled.");
+  }
+
   const app = buildApp(config, {
     db,
     sessionSecret: config.KYRON_SESSION_SECRET,
@@ -441,9 +475,20 @@ async function main() {
     schedulingCardTransport: isDev ? schedulingCardTransport : undefined,
     assistantTransport: isDev ? createLocalGroundedTransport() : undefined,
     assistantQuota: new UsageQuotaTracker({ maxRuns: 30, windowMs: 60_000 }),
+    documentStorage,
+    supabaseAuthVerifier,
   });
   await app.listen({ host: config.API_HOST, port: config.API_PORT });
   console.log(`kyron-api listening on http://${config.API_HOST}:${config.API_PORT}`);
+  if (pgExecutor) {
+    const shutdown = async () => {
+      await app.close();
+      await pgExecutor.close();
+      process.exit(0);
+    };
+    process.once("SIGINT", shutdown);
+    process.once("SIGTERM", shutdown);
+  }
 }
 
 main().catch((error: unknown) => {

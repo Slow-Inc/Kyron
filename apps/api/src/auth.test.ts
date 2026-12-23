@@ -1,8 +1,11 @@
 import { PGlite } from "@electric-sql/pglite";
+import { parseApiConfig } from "@kyron/config";
 import { applyMigrations } from "@kyron/database";
 import type { FastifyRequest } from "fastify";
 import { describe, expect, it } from "vitest";
+import { buildApp } from "./app.ts";
 import {
+  createSupabaseAuthVerifier,
   issueSessionToken,
   resolveRequestActor,
   signProviderIdentity,
@@ -97,6 +100,105 @@ describe("apps/api auth token & provider signature verification", () => {
       );
       expect(web).toEqual({ userId: "user-1", channel: "web" });
     } finally {
+      await db.close();
+    }
+  });
+
+  it("verifies Supabase Auth JWTs via /auth/v1/user, rejects anonymous/invalid tokens, and exchanges valid tokens in production mode", async () => {
+    const db = new PGlite();
+    await applyMigrations(db);
+    await db.exec(`
+      INSERT INTO workspaces (id, slug, name) VALUES ('ws-1', 'slow-inc', 'Slow Inc');
+      INSERT INTO users (id, email, display_name) VALUES ('user-1', 'u1@example.com', 'User One');
+      INSERT INTO projects (id, workspace_id, slug, name) VALUES ('proj-1', 'ws-1', 'p1', 'Project One');
+      INSERT INTO project_memberships (id, workspace_id, project_id, user_id, role)
+      VALUES ('mem-1', 'ws-1', 'proj-1', 'user-1', 'owner');
+    `);
+
+    const verifier = createSupabaseAuthVerifier({
+      supabaseUrl: "https://example.supabase.co/",
+      publishableKey: "sb_publishable_test_key",
+      fetchImpl: async (_url, init) => {
+        const auth = (init?.headers as Record<string, string> | undefined)?.authorization;
+        if (auth === "Bearer hdr.valid.sig") {
+          return new Response(
+            JSON.stringify({ id: "supa-u1", email: "U1@Example.com", is_anonymous: false }),
+            { status: 200 },
+          );
+        }
+        if (auth === "Bearer hdr.anon.sig") {
+          return new Response(
+            JSON.stringify({ id: "supa-anon", email: "anon@example.com", is_anonymous: true }),
+            { status: 200 },
+          );
+        }
+        if (auth === "Bearer hdr.unprovisioned.sig") {
+          return new Response(
+            JSON.stringify({ id: "supa-u2", email: "stranger@example.com", is_anonymous: false }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ message: "Invalid JWT" }), { status: 401 });
+      },
+    });
+
+    const config = parseApiConfig({
+      KYRON_ENV: "production",
+      KYRON_SESSION_SECRET: SECRET,
+    });
+    const app = buildApp(config, {
+      db,
+      sessionSecret: SECRET,
+      supabaseAuthVerifier: verifier,
+    });
+
+    try {
+      // Anonymous and invalid Supabase tokens fail closed.
+      expect(await verifier.verifyAccessToken("hdr.anon.sig")).toBeNull();
+      expect(await verifier.verifyAccessToken("hdr.invalid.sig")).toBeNull();
+
+      // Direct 3-part Supabase Bearer JWT resolves the provisioned KYRON user.
+      const directActor = await resolveRequestActor(
+        fakeRequest({ authorization: "Bearer hdr.valid.sig" }),
+        db,
+        SECRET,
+        verifier,
+      );
+      expect(directActor).toEqual({ userId: "user-1", channel: "web" });
+
+      // Token exchange works even in production mode (where seeded /auth/session is 403).
+      const exchangeOk = await app.inject({
+        method: "POST",
+        url: "/api/v1/auth/supabase/session",
+        headers: { authorization: "Bearer hdr.valid.sig" },
+      });
+      expect(exchangeOk.statusCode).toBe(200);
+      const { token } = exchangeOk.json() as { token: string };
+      expect(token).toBeTruthy();
+
+      const projectsRes = await app.inject({
+        method: "GET",
+        url: "/api/v1/projects",
+        headers: { authorization: `Bearer ${token}` },
+      });
+      expect(projectsRes.statusCode).toBe(200);
+
+      // Invalid token -> 401; unprovisioned email -> 403.
+      const exchangeBad = await app.inject({
+        method: "POST",
+        url: "/api/v1/auth/supabase/session",
+        payload: { accessToken: "hdr.invalid.sig" },
+      });
+      expect(exchangeBad.statusCode).toBe(401);
+
+      const exchangeUnprovisioned = await app.inject({
+        method: "POST",
+        url: "/api/v1/auth/supabase/session",
+        payload: { accessToken: "hdr.unprovisioned.sig" },
+      });
+      expect(exchangeUnprovisioned.statusCode).toBe(403);
+    } finally {
+      await app.close();
       await db.close();
     }
   });

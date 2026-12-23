@@ -41,11 +41,30 @@ function migrationPath(name: string, direction: "up" | "down"): string {
   return fileURLToPath(new URL(`../migrations/${name}.${direction}.sql`, import.meta.url));
 }
 
-export async function applyMigrations(executor: SqlExecutor): Promise<void> {
+export async function applyMigrations(executor: SqlExecutor): Promise<string[]> {
+  await executor.exec(`
+    CREATE TABLE IF NOT EXISTS kyron_schema_migrations (
+      name text PRIMARY KEY,
+      applied_at timestamptz NOT NULL DEFAULT now()
+    );
+  `);
+  const existing = await executor.query<{ name: string }>(
+    `SELECT name FROM kyron_schema_migrations`,
+  );
+  const appliedSet = new Set(existing.rows.map((r) => r.name));
+  const newlyApplied: string[] = [];
+
   for (const name of MIGRATIONS) {
+    if (appliedSet.has(name)) continue;
     const sql = await readFile(migrationPath(name, "up"), "utf8");
     await executor.exec(sql);
+    await executor.query(
+      `INSERT INTO kyron_schema_migrations (name) VALUES ($1) ON CONFLICT (name) DO NOTHING`,
+      [name],
+    );
+    newlyApplied.push(name);
   }
+  return newlyApplied;
 }
 
 export async function rollbackMigrations(executor: SqlExecutor): Promise<void> {
@@ -53,6 +72,7 @@ export async function rollbackMigrations(executor: SqlExecutor): Promise<void> {
     const sql = await readFile(migrationPath(name, "down"), "utf8");
     await executor.exec(sql);
   }
+  await executor.exec(`DROP TABLE IF EXISTS kyron_schema_migrations;`);
 }
 
 const unpooledLocks = new WeakMap<SqlExecutor, Promise<void>>();

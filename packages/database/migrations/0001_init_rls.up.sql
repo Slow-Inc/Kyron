@@ -71,6 +71,9 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kyron_app') THEN
     CREATE ROLE kyron_app NOLOGIN NOBYPASSRLS;
   END IF;
+  IF current_user <> 'kyron_app' THEN
+    EXECUTE format('GRANT kyron_app TO %I', current_user);
+  END IF;
 END
 $$;
 

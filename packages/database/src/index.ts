@@ -58,6 +58,12 @@ export {
   type TextPassageChunk,
 } from "./document-search.ts";
 export {
+  buildDocumentStoragePath,
+  createSupabaseDocumentStorage,
+  type DocumentBlobStorage,
+  type SupabaseDocumentStorageOptions,
+} from "./document-storage.ts";
+export {
   getDocumentRevision,
   listDocumentRevisions,
   revokeDocumentRevision,
@@ -107,6 +113,11 @@ export {
   withUserContext,
 } from "./migrate.ts";
 export { getMyWorkProjection } from "./my-work.ts";
+export {
+  createPostgresPoolExecutor,
+  type ManagedSqlExecutor,
+  requiresRemoteSsl,
+} from "./pg-pool.ts";
 export {
   calculateFeatureProgress,
   getProjectProgressProjection,

@@ -1,5 +1,6 @@
 import { PGlite } from "@electric-sql/pglite";
 import { parseApiConfig } from "@kyron/config";
+import type { DocumentRevision } from "@kyron/contracts";
 import { applyMigrations } from "@kyron/database";
 import { describe, expect, it } from "vitest";
 import { buildApp } from "./app.ts";
@@ -233,6 +234,109 @@ describe("P4-01 (#42): Private versioned document uploads, source locators & uns
       await expect(
         db.query("UPDATE document_revisions SET content = 'tampered' WHERE id = $1", [rev2.id]),
       ).rejects.toThrow(/immutable/i);
+    } finally {
+      await app.close();
+      await db.close();
+    }
+  });
+
+  it("uploads document blobs to private storage, issues short-lived signed URLs only after RLS check, and deletes blobs on revoke", async () => {
+    const db = await createSeededDb();
+    const storedObjects = new Map<string, { content: string; mimeType: string }>();
+    const config = parseApiConfig({
+      KYRON_ENV: "test",
+      KYRON_SESSION_SECRET: "test-documents-storage-secret-0123456789",
+    });
+    const app = buildApp(config, {
+      db,
+      sessionSecret: "test-documents-storage-secret-0123456789",
+      documentStorage: {
+        bucket: "kyron-documents",
+        async uploadObject({ path, content, mimeType }) {
+          storedObjects.set(path, { content: content.toString("utf8"), mimeType });
+          return { bucket: "kyron-documents", path };
+        },
+        async createSignedUrl({ path, expiresInSeconds = 300 }) {
+          if (!storedObjects.has(path)) throw new Error("Object not found");
+          return {
+            signedUrl: `https://example.supabase.co/storage/v1/object/sign/kyron-documents/${path}?ttl=${expiresInSeconds}`,
+            expiresAt: new Date(Date.now() + expiresInSeconds * 1000).toISOString(),
+          };
+        },
+        async deleteObject({ path }) {
+          storedObjects.delete(path);
+        },
+      },
+    });
+
+    async function login(email: string): Promise<string> {
+      const res = await app.inject({
+        method: "POST",
+        url: "/api/v1/auth/session",
+        payload: { email },
+      });
+      return (res.json() as { token: string }).token;
+    }
+
+    try {
+      const leadToken = await login("lead@example.com");
+      const viewerToken = await login("viewer@example.com");
+      const otherToken = await login("other@example.com");
+
+      const uploadRes = await app.inject({
+        method: "POST",
+        url: "/api/v1/projects/proj-alpha/documents/revisions",
+        headers: { authorization: `Bearer ${leadToken}` },
+        payload: {
+          title: "Private Spec",
+          filename: "private-spec.md",
+          mimeType: "text/markdown",
+          content: "# Confidential spec",
+        },
+      });
+      expect(uploadRes.statusCode).toBe(201);
+      const { revision } = uploadRes.json() as { revision: DocumentRevision };
+      expect(storedObjects.size).toBe(1);
+
+      // Authorized viewer in proj-alpha gets a short-lived signed URL.
+      const viewerSigned = await app.inject({
+        method: "GET",
+        url: `/api/v1/projects/proj-alpha/documents/revisions/${revision.id}/signed-url`,
+        headers: { authorization: `Bearer ${viewerToken}` },
+      });
+      expect(viewerSigned.statusCode).toBe(200);
+      const signedBody = viewerSigned.json() as {
+        signedUrl: string;
+        bucket: string;
+        sourceLocator: string;
+      };
+      expect(signedBody.bucket).toBe("kyron-documents");
+      expect(signedBody.signedUrl).toContain("ttl=300");
+      expect(signedBody.sourceLocator).toBe(revision.sourceLocator);
+
+      // Outsider in proj-beta is blocked (403) before signing.
+      const outsiderSigned = await app.inject({
+        method: "GET",
+        url: `/api/v1/projects/proj-alpha/documents/revisions/${revision.id}/signed-url`,
+        headers: { authorization: `Bearer ${otherToken}` },
+      });
+      expect(outsiderSigned.statusCode).toBe(403);
+
+      // Revoking removes the object from storage and immediately blocks signed URLs (403).
+      const revokeRes = await app.inject({
+        method: "POST",
+        url: `/api/v1/projects/proj-alpha/documents/revisions/${revision.id}/revoke`,
+        headers: { authorization: `Bearer ${leadToken}` },
+      });
+      expect(revokeRes.statusCode).toBe(200);
+      expect(storedObjects.size).toBe(0);
+
+      const revokedSigned = await app.inject({
+        method: "GET",
+        url: `/api/v1/projects/proj-alpha/documents/revisions/${revision.id}/signed-url`,
+        headers: { authorization: `Bearer ${leadToken}` },
+      });
+      expect(revokedSigned.statusCode).toBe(403);
     } finally {
       await app.close();
       await db.close();

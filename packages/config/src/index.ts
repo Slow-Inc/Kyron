@@ -37,6 +37,26 @@ export const ApiConfigSchema = z.object({
     .optional()
     .transform((value) => (value === "" ? undefined : value))
     .pipe(PostgresUrlSchema.optional()),
+  SUPABASE_URL: z
+    .string()
+    .optional()
+    .transform((value) => (value === "" ? undefined : value))
+    .pipe(HttpUrlSchema.optional()),
+  SUPABASE_PUBLISHABLE_KEY: z
+    .string()
+    .optional()
+    .transform((value) => (value === "" ? undefined : value))
+    .pipe(z.string().trim().min(1, "must not be blank").optional()),
+  SUPABASE_SERVICE_ROLE_KEY: z
+    .string()
+    .optional()
+    .transform((value) => (value === "" ? undefined : value))
+    .pipe(z.string().trim().min(1, "must not be blank").optional()),
+  SUPABASE_STORAGE_BUCKET: z
+    .string()
+    .optional()
+    .transform((value) => (value === "" ? undefined : value))
+    .pipe(z.string().trim().min(1, "must not be blank").optional()),
   OPENCODE_GO_API_KEY: z
     .string()
     .optional()

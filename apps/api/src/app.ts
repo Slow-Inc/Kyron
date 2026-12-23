@@ -40,6 +40,7 @@ import {
   assignOrUpdateTeamMember,
   bindGitHubRepository,
   bookApprovedSchedulingRequest,
+  buildDocumentStoragePath,
   type CalendarBookingProvider,
   type CardDeliveryTransport,
   ConflictError,
@@ -52,6 +53,7 @@ import {
   createMeetingSession,
   createSchedulingRequest,
   createTask,
+  type DocumentBlobStorage,
   deleteApiPlan,
   deleteFeature,
   deleteTask,
@@ -111,7 +113,7 @@ import {
 } from "@kyron/database";
 import { type OpenCodeSessionTransport, UsageQuotaTracker } from "@kyron/opencode-client";
 import Fastify, { type FastifyInstance } from "fastify";
-import { issueSessionToken, resolveRequestActor } from "./auth.ts";
+import { issueSessionToken, resolveRequestActor, type SupabaseAuthVerifier } from "./auth.ts";
 import { askKyron } from "./kyron-qa.ts";
 import { getSeededWorkspace } from "./seed.ts";
 
@@ -127,6 +129,8 @@ export interface BuildAppOptions {
   schedulingCardTransport?: CardDeliveryTransport;
   assistantTransport?: OpenCodeSessionTransport;
   assistantQuota?: UsageQuotaTracker;
+  documentStorage?: DocumentBlobStorage;
+  supabaseAuthVerifier?: SupabaseAuthVerifier;
   clock?: () => Date;
 }
 
@@ -154,6 +158,8 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
   const assistantTransport = options.assistantTransport;
   const assistantQuota =
     options.assistantQuota ?? new UsageQuotaTracker({ maxRuns: 30, windowMs: 60_000 });
+  const documentStorage = options.documentStorage;
+  const supabaseAuthVerifier = options.supabaseAuthVerifier;
 
   // Preserve raw bytes on webhook route so HMAC-SHA256 is verified against exact wire payload.
   app.addContentTypeParser(
@@ -216,6 +222,37 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
     const user = await findUserByEmail(db, email);
     if (!user) return reply.code(401).send({ error: "Invalid credentials" });
+
+    const token = issueSessionToken(user.id, sessionSecret);
+    return { token, user };
+  });
+
+  app.post("/api/v1/auth/supabase/session", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    if (!supabaseAuthVerifier) {
+      return reply.code(503).send({ error: "Supabase Auth is not configured" });
+    }
+    const authHeader = request.headers.authorization;
+    const body = request.body as { accessToken?: unknown } | null;
+    const rawToken =
+      typeof authHeader === "string" && authHeader.startsWith("Bearer ")
+        ? authHeader.slice("Bearer ".length).trim()
+        : typeof body?.accessToken === "string"
+          ? body.accessToken.trim()
+          : "";
+    if (!rawToken) {
+      return reply.code(400).send({ error: "Supabase access token is required" });
+    }
+
+    const supaUser = await supabaseAuthVerifier.verifyAccessToken(rawToken);
+    if (!supaUser) {
+      return reply.code(401).send({ error: "Invalid or expired Supabase access token" });
+    }
+
+    const user = await findUserByEmail(db, supaUser.email);
+    if (!user) {
+      return reply.code(403).send({ error: "No provisioned KYRON account for this email" });
+    }
 
     const token = issueSessionToken(user.id, sessionSecret);
     return { token, user };
@@ -1033,6 +1070,24 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     if (!parsed.success) return reply.code(400).send({ error: "Invalid document upload payload" });
     try {
       const revision = await uploadDocumentRevision(db, actor.userId, projectId, parsed.data);
+      if (documentStorage) {
+        const storagePath = buildDocumentStoragePath(
+          projectId,
+          revision.documentId,
+          revision.revisionNumber,
+          revision.filename,
+        );
+        try {
+          await documentStorage.uploadObject({
+            path: storagePath,
+            content: Buffer.from(parsed.data.content, "utf8"),
+            mimeType: revision.mimeType,
+          });
+        } catch (storageError) {
+          await revokeDocumentRevision(db, actor.userId, projectId, revision.id).catch(() => {});
+          throw storageError;
+        }
+      }
       return reply.code(201).send({ revision });
     } catch (error) {
       if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
@@ -1086,6 +1141,48 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     }
   });
 
+  app.get(
+    "/api/v1/projects/:projectId/documents/revisions/:revisionId/signed-url",
+    async (request, reply) => {
+      if (!db) return reply.code(503).send({ error: "Database not configured" });
+      if (!documentStorage) {
+        return reply.code(503).send({ error: "Document object storage not configured" });
+      }
+      const actor = await resolveRequestActor(request, db, sessionSecret);
+      if (!actor) return reply.code(401).send({ error: "Authentication required" });
+      const { projectId, revisionId } = request.params as {
+        projectId?: string;
+        revisionId?: string;
+      };
+      if (!projectId || !revisionId) {
+        return reply.code(400).send({ error: "Missing route parameters" });
+      }
+      try {
+        // Enforce PostgreSQL RLS & active status BEFORE issuing any signed URL.
+        const revision = await getDocumentRevision(db, actor.userId, projectId, revisionId);
+        const path = buildDocumentStoragePath(
+          projectId,
+          revision.documentId,
+          revision.revisionNumber,
+          revision.filename,
+        );
+        const signed = await documentStorage.createSignedUrl({ path, expiresInSeconds: 300 });
+        return {
+          signedUrl: signed.signedUrl,
+          expiresAt: signed.expiresAt,
+          bucket: documentStorage.bucket,
+          path,
+          sourceLocator: revision.sourceLocator,
+        };
+      } catch (error) {
+        if (error instanceof AccessDeniedError) {
+          return reply.code(403).send({ error: error.message });
+        }
+        throw error;
+      }
+    },
+  );
+
   app.post(
     "/api/v1/projects/:projectId/documents/revisions/:revisionId/revoke",
     async (request, reply) => {
@@ -1100,8 +1197,25 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
         return reply.code(400).send({ error: "Missing route parameters" });
       }
       try {
+        let storagePath: string | null = null;
+        if (documentStorage) {
+          try {
+            const rev = await getDocumentRevision(db, actor.userId, projectId, revisionId);
+            storagePath = buildDocumentStoragePath(
+              projectId,
+              rev.documentId,
+              rev.revisionNumber,
+              rev.filename,
+            );
+          } catch {
+            // Let revokeDocumentRevision enforce exact editor/404/403 semantics.
+          }
+        }
         const revoked = await revokeDocumentRevision(db, actor.userId, projectId, revisionId);
         if (!revoked) return reply.code(404).send({ error: "Revision not found" });
+        if (documentStorage && storagePath) {
+          await documentStorage.deleteObject({ path: storagePath }).catch(() => {});
+        }
         return { revoked: true };
       } catch (error) {
         if (error instanceof AccessDeniedError)

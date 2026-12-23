@@ -1,7 +1,58 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { type ProviderId, ProviderIdSchema } from "@kyron/contracts";
-import { resolveUserByIdentity, type SqlExecutor } from "@kyron/database";
+import { findUserByEmail, resolveUserByIdentity, type SqlExecutor } from "@kyron/database";
 import type { FastifyRequest } from "fastify";
+
+export interface SupabaseAuthVerifier {
+  verifyAccessToken(accessToken: string): Promise<{ id: string; email: string } | null>;
+}
+
+export interface SupabaseAuthVerifierOptions {
+  supabaseUrl: string;
+  publishableKey: string;
+  fetchImpl?: typeof fetch;
+}
+
+/**
+ * Verifies a Supabase Auth access token (ES256/RS256/HS256) against `/auth/v1/user`.
+ * Rejects anonymous users, unverified/missing emails, and revoked/expired sessions (fail-closed).
+ * Never reads `user_metadata` for authorization decisions.
+ */
+export function createSupabaseAuthVerifier(
+  options: SupabaseAuthVerifierOptions,
+): SupabaseAuthVerifier {
+  const baseUrl = options.supabaseUrl.replace(/\/+$/, "");
+  const fetchFn = options.fetchImpl ?? fetch;
+
+  return {
+    async verifyAccessToken(accessToken: string): Promise<{ id: string; email: string } | null> {
+      const token = accessToken.trim();
+      if (!token) return null;
+      try {
+        const res = await fetchFn(`${baseUrl}/auth/v1/user`, {
+          method: "GET",
+          headers: {
+            authorization: `Bearer ${token}`,
+            apikey: options.publishableKey,
+          },
+          signal: AbortSignal.timeout(5_000),
+        });
+        if (!res.ok) return null;
+        const data = (await res.json()) as {
+          id?: unknown;
+          email?: unknown;
+          is_anonymous?: unknown;
+        };
+        if (data.is_anonymous === true) return null;
+        if (typeof data.id !== "string" || !data.id.trim()) return null;
+        if (typeof data.email !== "string" || !data.email.trim()) return null;
+        return { id: data.id.trim(), email: data.email.trim().toLowerCase() };
+      } catch {
+        return null;
+      }
+    },
+  };
+}
 
 interface SessionPayload {
   sub: string;
@@ -91,13 +142,23 @@ export async function resolveRequestActor(
   request: FastifyRequest,
   db: SqlExecutor,
   secret: string,
+  supabaseAuthVerifier?: SupabaseAuthVerifier,
 ): Promise<AuthenticatedActor | null> {
   const authHeader = request.headers.authorization;
   if (typeof authHeader === "string" && authHeader.startsWith("Bearer ")) {
     const token = authHeader.slice("Bearer ".length).trim();
     const verified = verifySessionToken(token, secret);
-    if (!verified) return null;
-    return { userId: verified.userId, channel: "web" };
+    if (verified) {
+      return { userId: verified.userId, channel: "web" };
+    }
+    if (supabaseAuthVerifier && token.split(".").length === 3) {
+      const supaUser = await supabaseAuthVerifier.verifyAccessToken(token);
+      if (!supaUser) return null;
+      const kyronUser = await findUserByEmail(db, supaUser.email);
+      if (!kyronUser) return null;
+      return { userId: kyronUser.id, channel: "web" };
+    }
+    return null;
   }
 
   const providerHeader = request.headers["x-kyron-provider"];

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isSecureUrl } from "./secure-url.ts";
 
 const HttpUrlSchema = z
   .string()
@@ -7,25 +8,13 @@ const HttpUrlSchema = z
     message: "must use http:// or https://",
   });
 
-const SupabaseUrlSchema = z
+const SecureUrlSchema = z
   .string()
   .url("must be a valid URL")
-  .refine(
-    (value) => {
-      try {
-        const parsed = new URL(value);
-        if (parsed.protocol === "https:") return true;
-        const host = parsed.hostname.toLowerCase();
-        return (
-          parsed.protocol === "http:" &&
-          (host === "localhost" || host === "127.0.0.1" || host === "[::1]")
-        );
-      } catch {
-        return false;
-      }
-    },
-    { message: "must use https:// (http:// is allowed only for localhost)" },
-  );
+  // Runs even when url() has failed, so it must not throw.
+  .refine((value) => URL.canParse(value) && isSecureUrl(new URL(value)), {
+    message: "must use https:// (http:// is allowed only for localhost)",
+  });
 
 const PostgresUrlSchema = z
   .string()
@@ -61,7 +50,7 @@ export const ApiConfigSchema = z.object({
     .string()
     .optional()
     .transform((value) => (value === "" ? undefined : value))
-    .pipe(SupabaseUrlSchema.optional()),
+    .pipe(SecureUrlSchema.optional()),
   SUPABASE_PUBLISHABLE_KEY: z
     .string()
     .optional()
@@ -92,6 +81,18 @@ export const ApiConfigSchema = z.object({
 export const WebConfigSchema = z.object({
   KYRON_ENV: KyronEnvSchema.default("production"),
   API_BASE_URL: HttpUrlSchema.default("http://127.0.0.1:4000"),
+  // Only a download button depends on it, so a bad value must not stop the web app.
+  DESKTOP_DOWNLOAD_URL: z
+    .string()
+    .optional()
+    .transform((value) => (value === "" ? undefined : value))
+    .pipe(SecureUrlSchema.optional())
+    .catch(() => {
+      console.warn(
+        "DESKTOP_DOWNLOAD_URL is ignored: it must use https:// (http:// is allowed only for localhost)",
+      );
+      return undefined;
+    }),
 });
 
 export type ApiConfig = z.infer<typeof ApiConfigSchema>;

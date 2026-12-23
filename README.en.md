@@ -2,7 +2,7 @@
 
 Shared knowledge and decision memory for a software team: an agentic assistant that sits inside the tools the team already uses (Discord, GitHub, Google Calendar, meeting documents) instead of asking anyone to change how they work.
 
-**Status: Phase 1 (G1 Core Foundation) — monorepo (`apps/api`, `apps/web`, `packages/{config,contracts,database}`) with PostgreSQL RLS and full CI checks.**
+**Status: Phase 1 (G1 Core Foundation) — monorepo (`apps/api`, `apps/web`, `apps/desktop`, `packages/{config,contracts,database}`) with PostgreSQL RLS and full CI checks.**
 
 ## Documents
 

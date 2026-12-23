@@ -2,7 +2,7 @@
 
 คลังความรู้และความจำการตัดสินใจของทีมพัฒนา ในรูปผู้ช่วยแบบ agentic ที่เข้าไปอยู่ในเครื่องมือที่ทีมใช้อยู่แล้ว (Discord, GitHub, Google Calendar, เอกสารประชุม) แทนที่จะขอให้ใครเปลี่ยนวิธีทำงาน
 
-**สถานะ: Phase 1 (G1 Core Foundation) — มีโครงสร้าง monorepo (`apps/api`, `apps/web`, `packages/{config,contracts,database}`) พร้อม PostgreSQL RLS และ CI ครบ 7 checks**
+**สถานะ: Phase 1 (G1 Core Foundation) — มีโครงสร้าง monorepo (`apps/api`, `apps/web`, `apps/desktop`, `packages/{config,contracts,database}`) พร้อม PostgreSQL RLS และ CI ครบ 7 checks**
 
 ## เอกสาร
 

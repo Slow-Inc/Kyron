@@ -1,0 +1,273 @@
+import { EventEmitter } from "node:events";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const SERVER = "https://kyron.example.com";
+const APP_PATH = join(tmpdir(), "kyron app");
+const SETUP_URL = `${pathToFileURL(join(APP_PATH, "src", "setup.html"))}?address=`;
+
+type Connect = (
+  event: { sender: unknown; senderFrame: { url: string } | null },
+  address: unknown,
+) => boolean;
+
+const electron = vi.hoisted(() => ({
+  userData: "",
+  windows: [] as unknown[],
+  openExternal: vi.fn(),
+  connect: undefined as unknown,
+  permissionRequest: undefined as unknown,
+  permissionCheck: undefined as unknown,
+  menu: [] as { submenu: { label?: string; click?: () => void }[] }[],
+  app: { userAgentFallback: "" },
+}));
+
+class FakeWindow extends EventEmitter {
+  page = "";
+  destroyed = false;
+  openWindow: (details: { url: string }) => unknown = () => undefined;
+  webContents = Object.assign(new EventEmitter(), {
+    setWindowOpenHandler: (handler: FakeWindow["openWindow"]) => {
+      this.openWindow = handler;
+    },
+  });
+  constructor(
+    readonly options: {
+      show?: boolean;
+      parent?: unknown;
+      modal?: boolean;
+      webPreferences?: { preload?: string };
+    },
+  ) {
+    super();
+    electron.windows.push(this);
+  }
+  static fromWebContents(contents: unknown) {
+    return (electron.windows as FakeWindow[]).find((window) => window.webContents === contents);
+  }
+  removeMenu() {}
+  isDestroyed() {
+    return this.destroyed;
+  }
+  destroy() {
+    this.destroyed = true;
+  }
+  async loadFile(_path: string, { query }: { query: Record<string, string> }) {
+    this.page = `setup ${JSON.stringify(query)}`;
+  }
+  async loadURL(url: string) {
+    this.page = url;
+  }
+  /** Tries to go to a page and reports whether the app stopped it. */
+  go(url: string, event = "will-navigate", isMainFrame = true) {
+    const preventDefault = vi.fn();
+    this.webContents.emit(event, { url, preventDefault, isMainFrame });
+    return preventDefault.mock.calls.length > 0;
+  }
+}
+
+vi.mock("electron", () => ({
+  app: Object.assign(electron.app, {
+    getPath: () => electron.userData,
+    getAppPath: () => APP_PATH,
+    getVersion: () => "1.2.3",
+    requestSingleInstanceLock: () => true,
+    whenReady: () => Promise.resolve(),
+    on: () => {},
+    quit: () => {},
+  }),
+  BrowserWindow: FakeWindow,
+  ipcMain: {
+    handle: (_channel: string, handler: unknown) => {
+      electron.connect = handler;
+    },
+  },
+  Menu: {
+    buildFromTemplate: (template: typeof electron.menu) => {
+      electron.menu = template;
+    },
+    setApplicationMenu: () => {},
+  },
+  nativeTheme: { shouldUseDarkColors: false },
+  session: {
+    defaultSession: {
+      setPermissionRequestHandler: (handler: unknown) => {
+        electron.permissionRequest = handler;
+      },
+      setPermissionCheckHandler: (handler: unknown) => {
+        electron.permissionCheck = handler;
+      },
+    },
+  },
+  shell: { openExternal: electron.openExternal },
+}));
+
+const settingsFile = () => join(electron.userData, "settings.json");
+const lastWindow = () => electron.windows.at(-1) as FakeWindow;
+const connect = (address: unknown, url: string | null = SETUP_URL) =>
+  (electron.connect as Connect)(
+    { sender: lastWindow().webContents, senderFrame: url === null ? null : { url } },
+    address,
+  );
+const chooseChangeServer = () =>
+  electron.menu
+    .flatMap((menu) => menu.submenu)
+    .find((entry) => entry.click)
+    ?.click?.();
+
+async function startApp(savedServer?: string) {
+  if (savedServer) writeFileSync(settingsFile(), JSON.stringify({ server: savedServer }));
+  vi.resetModules();
+  await import("./main");
+  await vi.waitFor(() => expect(electron.windows).toHaveLength(1));
+  return lastWindow();
+}
+
+beforeEach(() => {
+  electron.userData = mkdtempSync(join(tmpdir(), "kyron-desktop-"));
+  electron.windows.length = 0;
+  electron.openExternal.mockClear();
+  electron.app.userAgentFallback = "Chrome";
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(electron.userData, { recursive: true, force: true });
+});
+
+describe("desktop app", () => {
+  it("asks for the address first, then remembers and opens it", async () => {
+    const setup = await startApp();
+    expect(setup.page).toBe('setup {"address":""}');
+    expect(setup.options.webPreferences).toEqual({
+      preload: join(APP_PATH, "dist", "preload.cjs"),
+    });
+
+    expect(connect(`${SERVER}/projects`)).toBe(true);
+    expect(JSON.parse(readFileSync(settingsFile(), "utf8"))).toEqual({ server: SERVER });
+    expect(lastWindow().page).toBe(SERVER);
+    expect(setup.destroyed).toBe(true);
+  });
+
+  it("opens the address set when the installer was built", async () => {
+    vi.stubEnv("KYRON_DESKTOP_SERVER", SERVER);
+    expect((await startApp()).page).toBe(SERVER);
+  });
+
+  it("ignores damaged settings", async () => {
+    writeFileSync(settingsFile(), "{ damaged");
+    expect((await startApp()).page).toBe('setup {"address":""}');
+  });
+
+  it("suggests the address in use, the built-in one, or none when changing servers", async () => {
+    vi.stubEnv("KYRON_DESKTOP_SERVER", SERVER);
+    await startApp();
+    chooseChangeServer();
+    expect(lastWindow().page).toBe(`setup {"address":"${SERVER}"}`);
+
+    vi.unstubAllEnvs();
+    electron.windows.length = 0;
+    await startApp(SERVER);
+    writeFileSync(settingsFile(), "{ damaged");
+    chooseChangeServer();
+    expect(lastWindow().page).toBe('setup {"address":""}');
+  });
+
+  it("shows every window at once, even while the server is silent", async () => {
+    const setup = await startApp();
+    connect(SERVER);
+    for (const window of [setup, lastWindow()]) expect(window.options.show).not.toBe(false);
+  });
+
+  it("tells the web app that it runs inside the desktop app", async () => {
+    await startApp(SERVER);
+    expect(electron.app.userAgentFallback).toBe("Chrome KyronDesktop/1.2.3");
+  });
+
+  it("keeps the page open while the address is being changed", async () => {
+    const page = await startApp(SERVER);
+    chooseChangeServer();
+    const dialog = lastWindow();
+    expect(dialog.page).toBe(`setup {"address":"${SERVER}"}`);
+    expect(dialog.options).toMatchObject({ parent: page, modal: true });
+    expect(page.destroyed).toBe(false);
+
+    expect(connect("https://new.example.com")).toBe(true);
+    expect(page.destroyed).toBe(true);
+    expect(dialog.destroyed).toBe(true);
+    expect(lastWindow().page).toBe("https://new.example.com");
+    expect(lastWindow().destroyed).toBe(false);
+  });
+
+  it("changes the server only for the setup page and a safe address", async () => {
+    await startApp();
+    const otherFile = `${pathToFileURL(join(APP_PATH, "src", "other.html"))}`;
+    for (const sender of [`${SERVER}/setup.html`, otherFile, null])
+      expect(connect(SERVER, sender), String(sender)).toBe(false);
+    expect(connect("http://kyron.example.com")).toBe(false);
+    expect(electron.windows).toHaveLength(1);
+  });
+
+  it("keeps the window on the server and hands other web links to the browser", async () => {
+    const window = await startApp(SERVER);
+    expect(window.page).toBe(SERVER);
+    window.webContents.emit("did-navigate");
+
+    expect(window.go(`${SERVER}/projects`)).toBe(false);
+    expect(window.go("https://kyron.example.com.evil.test/")).toBe(true);
+    expect(window.go("ms-settings:")).toBe(true);
+    expect(window.go("https://embed.example.com/", "will-redirect", false)).toBe(false);
+    expect(window.go("https://github.com/", "will-redirect")).toBe(true);
+    expect(window.openWindow({ url: "https://example.com/" })).toEqual({ action: "deny" });
+    expect(window.openWindow({ url: "file:///C:/Windows/win.ini" })).toEqual({ action: "deny" });
+    expect(electron.openExternal.mock.calls.flat()).toEqual([
+      "https://kyron.example.com.evil.test/",
+      "https://github.com/",
+      "https://example.com/",
+    ]);
+    expect(electron.windows).toHaveLength(1);
+  });
+
+  it("returns to the setup page when the server redirects away or cannot be reached", async () => {
+    const redirected = await startApp(SERVER);
+    expect(redirected.go("https://elsewhere.example.com/", "will-redirect")).toBe(true);
+    redirected.webContents.emit("did-stop-loading");
+    await vi.waitFor(() => expect(electron.windows).toHaveLength(2));
+    expect(lastWindow().page).toBe(
+      `setup {"address":"${SERVER}","redirect":"https://elsewhere.example.com"}`,
+    );
+    expect(electron.openExternal).not.toHaveBeenCalled();
+
+    const fail = async (window: FakeWindow, code: number, isMainFrame = true) => {
+      window.webContents.emit("did-fail-load", {}, code, "", SERVER, isMainFrame);
+      window.webContents.emit("did-stop-loading");
+      await new Promise((resolve) => setImmediate(resolve));
+    };
+    const ABORTED = -3;
+    const NOT_FOUND = -105;
+    connect(SERVER);
+    await fail(lastWindow(), ABORTED);
+    expect(lastWindow().page).toBe(`setup {"address":"${SERVER}","failed":"1"}`);
+
+    connect(SERVER);
+    const open = lastWindow();
+    open.webContents.emit("did-navigate");
+    await fail(open, ABORTED);
+    await fail(open, NOT_FOUND, false);
+    expect(lastWindow()).toBe(open);
+    await fail(open, NOT_FOUND);
+    expect(lastWindow().page).toContain('"failed":"1"');
+  });
+
+  it("gives server pages no preload script and no device permissions", async () => {
+    const window = await startApp(SERVER);
+    expect(window.options.webPreferences).toBeUndefined();
+    const reply = vi.fn();
+    (electron.permissionRequest as (...args: unknown[]) => void)({}, "media", reply);
+    expect(reply).toHaveBeenCalledWith(false);
+    expect((electron.permissionCheck as () => boolean)()).toBe(false);
+  });
+});

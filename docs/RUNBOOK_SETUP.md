@@ -58,7 +58,27 @@ bun run dev:web
 
 Sign in with `lead@example.com` (owner of `Atlas Auth` and `Beacon Billing API`) or `dev@example.com` (member of `Atlas Auth` only).
 
-## 4. Recovery for Common Issues
+## 4. Desktop App (Windows)
+
+The app opens the same web app as the browser ([ADR 0003](adr/0003-desktop-app-opens-the-web-app.md)). Electron itself is downloaded the first time you run or package the app, not by `bun install`.
+
+With the demo from section 3 running, start the app and enter `127.0.0.1:3000`:
+
+```bash
+bun --filter @kyron/desktop dev
+```
+
+Build the installer at `apps/desktop/release/KYRON-Setup.exe`. Set `KYRON_DESKTOP_SERVER` to the public web address to skip the address prompt:
+
+```bash
+bun --filter @kyron/desktop dist
+```
+
+To offer it for download, raise `version` in `apps/desktop/package.json`, publish the file, for example as a GitHub Release asset, then set `DESKTOP_DOWNLOAD_URL` for the web app. The download button stays hidden while the variable is empty or is not an `https://` link (`http://` is allowed only for localhost). For the newest GitHub Release the link is `https://github.com/Slow-Inc/Kyron/releases/latest/download/KYRON-Setup.exe`.
+
+The installer is not signed, so Windows may warn before running it.
+
+## 5. Recovery for Common Issues
 
 | Symptom | Cause | Recovery |
 | --- | --- | --- |

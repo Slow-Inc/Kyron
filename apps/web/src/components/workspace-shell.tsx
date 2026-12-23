@@ -63,6 +63,7 @@ const READINESS_META: Record<ReadinessState, { label: string; tone: string }> = 
 
 export interface WorkspaceShellProps {
   apiBaseUrl: string;
+  installerUrl: string | null;
   providers: readonly ProviderCatalogEntry[];
   initialSeed:
     | { ok: true; workspace: SeededWorkspace }
@@ -104,6 +105,7 @@ const DECISION_STATUS_META: Record<string, { label: string; tone: string }> = {
 
 export function WorkspaceShell({
   apiBaseUrl,
+  installerUrl,
   providers,
   initialSeed,
   initialTab = "overview",
@@ -827,6 +829,24 @@ export function WorkspaceShell({
       </aside>
 
       <main id="main-content" className="min-w-0 flex-1 px-4 py-6 sm:px-8 sm:py-8">
+        {!token && installerUrl && (
+          <section
+            aria-label="แอปสำหรับ Windows"
+            className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm dark:border-slate-800 dark:bg-slate-900"
+          >
+            <p className="min-w-0 flex-1 basis-60 text-slate-600 dark:text-slate-400">
+              เข้าสู่ระบบเพื่อใช้บนเว็บนี้ได้เลย หรือติดตั้งแอปบน Windows ซึ่งใช้ข้อมูลชุดเดียวกัน เปิดแอปครั้งแรกให้ใส่ที่อยู่เว็บนี้
+            </p>
+            <a
+              href={installerUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex min-h-11 items-center rounded-lg border border-slate-300 px-4 font-medium text-slate-700 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              ดาวน์โหลดสำหรับ Windows
+            </a>
+          </section>
+        )}
         {token && switcher.selectedProjectId && (
           <div className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-900">
             <div className="flex flex-wrap items-center gap-2">

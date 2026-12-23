@@ -20,6 +20,7 @@ record พวกนี้พูดถึง **repository นี้**: ตัว 
 |---|-------|------|--------|
 | [0001](0001-required-checks-mechanism.md) | บังคับ required checks บน `main` ด้วย classic branch protection เสริม ruleset | Infra | `Accepted (2026-12-10) — implemented` |
 | [0002](0002-standalone-app-and-provider-registry.md) | Standalone App พร้อม Capability-based Provider Registry | Data / Backend | `Accepted (2026-12-19) — implemented` |
+| [0003](0003-desktop-app-opens-the-web-app.md) | แอป desktop เปิดเว็บ KYRON ตัวเดียวกัน | Frontend | `Accepted (2026-12-23) — implemented` |
 
 <!-- Format example only — NOT a recorded decision, do not treat as history.
      แถวมีหน้าตาแบบนี้:

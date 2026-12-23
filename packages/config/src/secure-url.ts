@@ -1,0 +1,11 @@
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** Whether the URL points to this computer. */
+export function isLocalUrl(url: URL): boolean {
+  return LOCAL_HOSTS.has(url.hostname);
+}
+
+/** Allows https anywhere, and http only on this computer. */
+export function isSecureUrl(url: URL): boolean {
+  return url.protocol === "https:" || (url.protocol === "http:" && isLocalUrl(url));
+}

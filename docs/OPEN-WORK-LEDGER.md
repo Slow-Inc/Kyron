@@ -12,7 +12,7 @@
 **สัญลักษณ์:** ✅ เสร็จแล้ว รอ merge · 🚧 กำลังทำ · 🟢 เริ่มได้เลยตอนนี้ · 🟡 ติด gate (ต้องมีคน,
 credential หรือ layer อื่นก่อน) · 🔴 **UNTRACKED** (ไม่มี GitHub issue — เสี่ยงตกหล่นที่สุด)
 
-**Tier:** Phase 1 (G1 Core Foundation) — มี monorepo (`apps/{api,web}`, `packages/{config,contracts,database}`) พร้อม PostgreSQL RLS, ADR 0002 และ CI ครบชุดแล้ว (อ้างอิง layout ใน `docs/MASTER_PLAN_V1.0.md` §15)
+**Tier:** Phase 1 (G1 Core Foundation) — มี monorepo (`apps/{api,web,desktop}`, `packages/{config,contracts,database}`) พร้อม PostgreSQL RLS, ADR 0002 และ CI ครบชุดแล้ว (อ้างอิง layout ใน `docs/MASTER_PLAN_V1.0.md` §15)
 
 ---
 
@@ -39,6 +39,7 @@ credential หรือ layer อื่นก่อน) · 🔴 **UNTRACKED** (�
 | **Upstream patch: reviewer รองรับ `CONTRIBUTOR`** — `.github/workflows/opencode-review.yml` ถูก patch ให้รับ `author_association: CONTRIBUTOR` (ค่าที่ event ของ repo นี้รายงานให้ owner) ซึ่งเป็น local divergence จุดแรกจาก bundle `xeno-skills` · จุดที่สองคือ job `opencode-gate` กับ `.github/opencode/merge-gate-check.sh` (#75) | 🟢 | `setup-opencode.sh --force` จะทับทั้งสอง patch; หลักฐานว่าจุดแรกจำเป็น: debug run `48441288056`, review จริง run `48441582113` · จุดที่สอง: run `50635014122` ที่ `opencode-gate` บล็อก PR #76 ด้วย 7 major | เปิด PR/issue ที่ `xenodeve/xeno-skills` ให้รับ `CONTRIBUTOR` ในเงื่อนไข reviewer และให้ bundle มี job `opencode-gate` แล้วดึง bundle ใหม่ — หลัง upstream merge จึงลบ patch ท้องถิ่นทั้งสอง |
 | **Product implementation** — `apps/{web,api,discord-bot,worker,agent-runtime}` + `packages/{contracts,database,core,opencode-client,mcp-tools,integrations,knowledge-engine,ui,config}` ตาม `docs/MASTER_PLAN_V1.0.md` §15 | 🟢 | **G0 อนุมัติแล้วเมื่อ 2026-12-14** ([#24](https://github.com/Slow-Inc/Kyron/issues/24) · [VERSIONS.md](VERSIONS.md#p0-06b-การตัดสินขอบเขต-g0)): ผ่าน P0-01/02, P0-03 Discord, P0-05a–c GitHub/Calendar, และ P0-06a LLM (`opencode-go/deepseek-v4.1-flash`, 39/40) | [#9](https://github.com/Slow-Inc/Kyron/issues/9) [แผนงาน](planning/README.md) · **พร้อมเริ่ม Phase 1 ([G1](planning/G1.md))** · ข้อยกเว้นที่ยังห้ามเปิดใช้ก่อนผ่านเกณฑ์: Embedding (ก่อน G4 vector/hybrid search) และ Discord Voice [#19](https://github.com/Slow-Inc/Kyron/issues/19) + STT (ก่อน G5 บันทึกเสียงประชุม) |
 | **มอบหมายผู้ตรวจการตัดสินใจ** — `docs/MASTER_PLAN_V1.0.md` §13.1 ให้ผู้ที่ถูกมอบหมายยืนยันการตัดสินใจได้ แต่ยังไม่มีระบบมอบหมาย developer เลือกไว้เมื่อ 2026-12-23 ให้เฉพาะ `owner` และ `maintainer` ยืนยันได้ก่อน และตรวจเฉพาะแหล่งอ้างอิงใน KYRON | 🟡 | รอ developer: ต้องยืนยันก่อนว่าต้องการระบบนี้ จึงยังไม่เปิด issue | developer ยืนยันว่าต้องการ แล้วเปิด issue |
+| **เผยแพร่แอป Windows** — `apps/desktop` build ตัวติดตั้งได้แล้ว แต่ยังไม่มีไฟล์เผยแพร่ ปุ่มดาวน์โหลดบนเว็บจึงซ่อนอยู่ | 🟡 | รอ host จริง ([#110](https://github.com/Slow-Inc/Kyron/issues/110)) และ developer: ต้องอนุมัติการเผยแพร่ไฟล์ ใบรับรองสำหรับเซ็นชื่อ และโลโก้ (ไอคอนตอนนี้เป็นตัวชั่วคราว) | ทำตาม [RUNBOOK_SETUP.md](RUNBOOK_SETUP.md) §4 แล้วตั้ง `DESKTOP_DOWNLOAD_URL` |
 
 ---
 

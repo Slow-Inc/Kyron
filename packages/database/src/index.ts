@@ -109,20 +109,11 @@ export {
 } from "./migrate.ts";
 export { getMyWorkProjection } from "./my-work.ts";
 export {
-  createPostgresPoolExecutor,
-  type PgPoolClientLike,
-  type PgPoolLike,
-} from "./pg-adapter.ts";
-export {
   calculateFeatureProgress,
   getProjectProgressProjection,
   type ProgressFeatureInput,
   type ProgressTaskInput,
 } from "./progress.ts";
-export {
-  ProviderAdapterRegistry,
-  type ProviderRuntimeAdapter,
-} from "./provider-adapters.ts";
 export {
   type ApiPlanReadinessReport,
   computeEnvironmentReadiness,

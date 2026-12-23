@@ -2,6 +2,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 function runTool(bin, args, extraOptions = {}) {
   if (process.platform === "win32") {
@@ -17,7 +18,7 @@ export function checkPrerequisites(options = {}) {
     options.bunVersion !== undefined
       ? { ok: Boolean(options.bunVersion), version: options.bunVersion }
       : (() => {
-          const res = runTool("bun", ["--version"], { encoding: "utf8" });
+          const res = runTool("bun", ["--version"], { cwd, encoding: "utf8" });
           return {
             ok: res.status === 0 && Boolean(res.stdout?.trim()),
             version: res.stdout?.trim() || null,
@@ -115,6 +116,6 @@ function main() {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]?.replace(/\\/g, "/")}` || process.argv[1]?.endsWith("setup-doctor.mjs")) {
+if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
   main();
 }

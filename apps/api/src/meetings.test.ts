@@ -379,6 +379,28 @@ describe("Phase 5 (G5 #47-#53): Meeting consent, private tracks, bilingual trans
       expect(corrected.endOffsetMs).toBe(12000);
 
       // --- P5-04 (#50): Draft sourced minutes (cited proposal -> draft decision; uncited stays uncited) ---
+      // Reject proposal carrying an unauthorized / unknown sourceLocator (400).
+      const badPropLocatorRes = await app.inject({
+        method: "POST",
+        url: `/api/v1/projects/proj-alpha/meetings/${mtg.id}/minutes`,
+        headers: { authorization: `Bearer ${hostToken}` },
+        payload: {
+          summary: "Should fail because proposal cites foreign locator",
+          linkedDocumentLocators: [refDoc.sourceLocator],
+          linkedSegmentIds: [segs1[0]?.id ?? ""],
+          proposals: [
+            {
+              decisionKey: "forged-source-proposal",
+              title: "Forged citation",
+              proposal: "Cite unauthorized doc",
+              rationale: "Should be rejected",
+              sourceLocators: ["kyron://projects/proj-beta/documents/doc-secret/revisions/1"],
+            },
+          ],
+        },
+      });
+      expect(badPropLocatorRes.statusCode).toBe(400);
+
       const draftMinRes = await app.inject({
         method: "POST",
         url: `/api/v1/projects/proj-alpha/meetings/${mtg.id}/minutes`,
@@ -475,6 +497,38 @@ describe("Phase 5 (G5 #47-#53): Meeting consent, private tracks, bilingual trans
         })
       ).json() as DocumentSearchResponse;
       expect(searchAfterRetract.hits).toHaveLength(0);
+
+      // Expired draft cannot be published (409), and a draft can be rejected (200).
+      const expiredDraftRes = await app.inject({
+        method: "POST",
+        url: `/api/v1/projects/proj-alpha/meetings/${mtg.id}/minutes`,
+        headers: { authorization: `Bearer ${hostToken}` },
+        payload: {
+          summary: "Expired draft summary",
+          linkedDocumentLocators: [refDoc.sourceLocator],
+          linkedSegmentIds: [segs1[0]?.id ?? ""],
+          proposals: [],
+          expiresAt: "2020-01-01T00:00:00.000Z",
+        },
+      });
+      expect(expiredDraftRes.statusCode).toBe(201);
+      const expiredMin = (expiredDraftRes.json() as { minutes: MeetingMinutes }).minutes;
+      const pubExpired = await app.inject({
+        method: "POST",
+        url: `/api/v1/projects/proj-alpha/meetings/minutes/${expiredMin.id}/review`,
+        headers: { authorization: `Bearer ${hostToken}` },
+        payload: { action: "publish", reviewerId: "user-dev" },
+      });
+      expect(pubExpired.statusCode).toBe(409);
+
+      const rejectDraft = await app.inject({
+        method: "POST",
+        url: `/api/v1/projects/proj-alpha/meetings/minutes/${expiredMin.id}/review`,
+        headers: { authorization: `Bearer ${hostToken}` },
+        payload: { action: "reject", reviewerId: "user-dev" },
+      });
+      expect(rejectDraft.statusCode).toBe(200);
+      expect((rejectDraft.json() as { minutes: MeetingMinutes }).minutes.status).toBe("rejected");
 
       // --- P5-06a (#52): Manual import carries visible manual_import label in meeting history ---
       await app.inject({

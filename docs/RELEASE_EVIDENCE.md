@@ -8,7 +8,7 @@
 
 - **Unresolved Critical / High Security Blockers:** `0` (verified by `apps/api/src/security-boundaries.test.ts` — 16+ cross-domain RLS, RBAC, revocation, upload, prompt-injection, and calendar-privacy checks).
 - **Backup & Restore Integrity:** Verified (`apps/api/src/restore-drill.test.ts` — full PGlite `dumpDataDir` → destroy → `loadDataDir` restore + idempotent replay of pending outbox, failed card deliveries, and uncertain bookings with `0` lost records and `0` duplicates).
-- **Clean-Machine Setup & Smoke Test:** Verified via `docs/RUNBOOK_SETUP.md`, `scripts/setup-doctor.mjs`, and `apps/api/src/setup-doctor.test.ts` (included in `bun run verify`).
+- **Clean-Machine Setup Doctor:** Prerequisite checks and CLI exit-code/recovery behavior verified via `docs/RUNBOOK_SETUP.md`, `scripts/setup-doctor.mjs`, and `apps/api/src/setup-doctor.test.ts` (unit + spawned CLI fixture tests included in `bun run verify`; full `bun run smoke` executes the vitest smoke subset on a provisioned workstation).
 
 ---
 

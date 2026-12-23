@@ -17,7 +17,7 @@ import {
   TranscriptSegmentSchema,
 } from "@kyron/contracts";
 import { AccessDeniedError, ConflictError, ValidationError } from "./access.ts";
-import { createDecisionDraft, getConfirmedDecisionsAsOf } from "./decisions.ts";
+import { createDecisionDraftInTx, getConfirmedDecisionsAsOf } from "./decisions.ts";
 import { revokeDocumentRevisionInTx, uploadDocumentRevisionInTx } from "./documents.ts";
 import { type SqlExecutor, withUserContext } from "./migrate.ts";
 import { assertActiveProjectMember, requireProjectEditor } from "./project-helpers.ts";
@@ -598,10 +598,10 @@ export async function draftMeetingMinutes(
   meetingId: string,
   input: DraftMeetingMinutesRequest,
 ): Promise<MeetingMinutes> {
-  const { workspaceId, nextRev } = await withUserContext(db, actorUserId, async (tx) => {
+  return withUserContext(db, actorUserId, async (tx) => {
     await requireProjectEditor(tx, projectId);
     const mtgRes = await tx.query<{ workspace_id: string }>(
-      `SELECT workspace_id FROM meetings WHERE id = $1 AND project_id = $2`,
+      `SELECT workspace_id FROM meetings WHERE id = $1 AND project_id = $2 FOR UPDATE`,
       [meetingId, projectId],
     );
     const mtg = mtgRes.rows[0];
@@ -635,76 +635,92 @@ export async function draftMeetingMinutes(
       `SELECT max(revision_number) AS max_rev FROM meeting_minutes WHERE meeting_id = $1`,
       [meetingId],
     );
-    return { workspaceId: mtg.workspace_id, nextRev: (revRes.rows[0]?.max_rev ?? 0) + 1 };
-  });
+    const nextRev = (revRes.rows[0]?.max_rev ?? 0) + 1;
 
-  // Create draft decisions ONLY for proposals that carry sources; uncited proposals stay uncited & unconfirmed.
-  const evaluatedProposals: Array<{
-    decisionKey: string;
-    title: string;
-    proposal: string;
-    rationale: string;
-    sourceLocators: string[];
-    status: "draft_decision_created" | "uncited_proposal";
-    draftDecisionId: string | null;
-  }> = [];
-  const linkedDecisionIds: string[] = [];
+    // Create draft decisions ONLY for proposals that carry authorized project sources; uncited proposals stay uncited & unconfirmed.
+    const evaluatedProposals: Array<{
+      decisionKey: string;
+      title: string;
+      proposal: string;
+      rationale: string;
+      sourceLocators: string[];
+      status: "draft_decision_created" | "uncited_proposal";
+      draftDecisionId: string | null;
+    }> = [];
+    const linkedDecisionIds: string[] = [];
 
-  for (const prop of input.proposals) {
-    const sources = Array.from(new Set(prop.sourceLocators.map((s) => s.trim()).filter(Boolean)));
-    if (sources.length === 0) {
+    for (const prop of input.proposals) {
+      const sources = Array.from(new Set(prop.sourceLocators.map((s) => s.trim()).filter(Boolean)));
+      if (sources.length === 0) {
+        evaluatedProposals.push({
+          ...prop,
+          sourceLocators: [],
+          status: "uncited_proposal",
+          draftDecisionId: null,
+        });
+        continue;
+      }
+      for (const loc of sources) {
+        const docRes = await tx.query<{ id: string }>(
+          `SELECT id FROM document_revisions
+           WHERE project_id = $1 AND source_locator = $2 AND status = 'active'`,
+          [projectId, loc],
+        );
+        if (docRes.rows.length === 0) {
+          throw new ValidationError(`Unauthorized or missing proposal source locator: ${loc}`);
+        }
+      }
+      const draft = await createDecisionDraftInTx(tx, actorUserId, projectId, {
+        decisionKey: prop.decisionKey,
+        title: prop.title,
+        decision: prop.proposal,
+        rationale: prop.rationale,
+        alternatives: [],
+        sourceLocators: sources,
+      });
+      linkedDecisionIds.push(draft.id);
       evaluatedProposals.push({
         ...prop,
-        sourceLocators: [],
-        status: "uncited_proposal",
-        draftDecisionId: null,
+        sourceLocators: sources,
+        status: "draft_decision_created",
+        draftDecisionId: draft.id,
       });
-      continue;
     }
-    const draft = await createDecisionDraft(db, actorUserId, projectId, {
-      decisionKey: prop.decisionKey,
-      title: prop.title,
-      decision: prop.proposal,
-      rationale: prop.rationale,
-      alternatives: [],
-      sourceLocators: sources,
-    });
-    linkedDecisionIds.push(draft.id);
-    evaluatedProposals.push({
-      ...prop,
-      sourceLocators: sources,
-      status: "draft_decision_created",
-      draftDecisionId: draft.id,
-    });
-  }
 
-  return withUserContext(db, actorUserId, async (tx) => {
-    const inserted = await tx.query<MinutesRow>(
-      `INSERT INTO meeting_minutes
-         (id, workspace_id, project_id, meeting_id, revision_number, summary, proposals,
-          linked_document_locators, linked_segment_ids, linked_decision_ids, status, expires_at, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, 'draft', $11::timestamptz, $12)
-       RETURNING id, meeting_id, project_id, revision_number, summary, proposals,
-                 linked_document_locators, linked_segment_ids, linked_decision_ids, status,
-                 reviewer_id, published_document_revision_id, expires_at, created_at`,
-      [
-        `mmin-${randomUUID()}`,
-        workspaceId,
-        projectId,
-        meetingId,
-        nextRev,
-        input.summary,
-        JSON.stringify(evaluatedProposals),
-        input.linkedDocumentLocators,
-        input.linkedSegmentIds,
-        linkedDecisionIds,
-        input.expiresAt ?? null,
-        actorUserId,
-      ],
-    );
-    const row = inserted.rows[0];
-    if (!row) throw new AccessDeniedError("Unable to store draft meeting minutes");
-    return mapMinutes(row);
+    try {
+      const inserted = await tx.query<MinutesRow>(
+        `INSERT INTO meeting_minutes
+           (id, workspace_id, project_id, meeting_id, revision_number, summary, proposals,
+            linked_document_locators, linked_segment_ids, linked_decision_ids, status, expires_at, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, 'draft', $11::timestamptz, $12)
+         RETURNING id, meeting_id, project_id, revision_number, summary, proposals,
+                   linked_document_locators, linked_segment_ids, linked_decision_ids, status,
+                   reviewer_id, published_document_revision_id, expires_at, created_at`,
+        [
+          `mmin-${randomUUID()}`,
+          mtg.workspace_id,
+          projectId,
+          meetingId,
+          nextRev,
+          input.summary,
+          JSON.stringify(evaluatedProposals),
+          input.linkedDocumentLocators,
+          input.linkedSegmentIds,
+          linkedDecisionIds,
+          input.expiresAt ?? null,
+          actorUserId,
+        ],
+      );
+      const row = inserted.rows[0];
+      if (!row) throw new AccessDeniedError("Unable to store draft meeting minutes");
+      return mapMinutes(row);
+    } catch (error: unknown) {
+      const pgCode = (error as { code?: string } | null)?.code;
+      if (pgCode === "23505") {
+        throw new ConflictError("Concurrent meeting minutes revision conflict");
+      }
+      throw error;
+    }
   });
 }
 

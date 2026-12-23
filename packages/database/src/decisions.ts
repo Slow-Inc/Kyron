@@ -179,6 +179,7 @@ export async function confirmDecisionDraft(
       const existing = existingRes.rows[0];
       if (!existing) throw new AccessDeniedError("Decision not found or not accessible");
       await requireProjectEditor(tx, projectId);
+      assertReviewerIsActor(userId, input.reviewerId);
       if (existing.status !== "draft") {
         throw new ConflictError("Only draft decisions can be confirmed");
       }
@@ -193,8 +194,6 @@ export async function confirmDecisionDraft(
           "A confirmed revision already exists for this decision key; use supersede instead",
         );
       }
-
-      assertReviewerIsActor(userId, input.reviewerId);
 
       const mergedSources =
         input.sourceLocators !== undefined
@@ -217,7 +216,7 @@ export async function confirmDecisionDraft(
          RETURNING id, project_id, decision_key, revision_number, title, decision, rationale,
                    alternatives, source_locators, status, reviewer_id, effective_at,
                    superseded_by_id, superseded_at, created_by, created_at`,
-        [decisionId, projectId, input.reviewerId.trim(), mergedSources, effectiveAt],
+        [decisionId, projectId, userId, mergedSources, effectiveAt],
       );
       const updated = updatedRes.rows[0];
       if (!updated) throw new AccessDeniedError("Insufficient permissions to confirm decision");
@@ -270,11 +269,10 @@ export async function supersedeDecision(
       const existing = existingRes.rows[0];
       if (!existing) throw new AccessDeniedError("Decision not found or not accessible");
       await requireProjectEditor(tx, projectId);
+      assertReviewerIsActor(userId, input.reviewerId);
       if (existing.status !== "confirmed") {
         throw new ConflictError("Only confirmed decisions can be superseded");
       }
-
-      assertReviewerIsActor(userId, input.reviewerId);
 
       await lockDecisionRevisions(tx, projectId);
 
@@ -333,7 +331,7 @@ export async function supersedeDecision(
           input.rationale.trim(),
           alternatives,
           sourceLocators,
-          input.reviewerId.trim(),
+          userId,
           effectiveAt,
           userId,
         ],

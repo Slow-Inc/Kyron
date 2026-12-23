@@ -1,7 +1,7 @@
 import { PGlite } from "@electric-sql/pglite";
 import { parseApiConfig } from "@kyron/config";
 import { applyMigrations } from "@kyron/database";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "./app.ts";
 import { issueSessionToken } from "./auth.ts";
 
@@ -101,6 +101,11 @@ describe("Security hardening regressions", () => {
     expect(confirmed.json()).toMatchObject({
       decision: { status: "confirmed", reviewerId: "user-owner" },
     });
+    // A forged reviewer is refused as such, whatever state the decision is in.
+    const forgedReconfirm = await post("user-member", `/decisions/${draftId}/confirm`, {
+      reviewerId: "user-owner",
+    });
+    expect(forgedReconfirm.statusCode).toBe(400);
 
     const supersede = {
       title: "MFA",
@@ -170,19 +175,22 @@ describe("Security hardening regressions", () => {
   });
 
   it("holds a project-wide lock while numbering decision revisions", async () => {
-    // PGlite runs one query at a time, so a race cannot be staged here. Instead the database
-    // itself refuses any new revision written without the lock.
-    await db.exec(`
-      CREATE FUNCTION require_revision_lock() RETURNS trigger LANGUAGE plpgsql AS $$
-      BEGIN
-        IF NOT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted) THEN
-          RAISE EXCEPTION 'revision written without lock';
-        END IF;
-        RETURN NEW;
-      END $$;
-      CREATE TRIGGER require_revision_lock BEFORE INSERT ON decisions
-        FOR EACH ROW EXECUTE FUNCTION require_revision_lock();
-    `);
+    // PGlite runs one query at a time, so a race cannot be staged here. Instead, check that this
+    // project's lock is already held whenever the latest revision number is read.
+    const lockHeldWhenNumbering: boolean[] = [];
+    const query = db.query.bind(db);
+    vi.spyOn(db, "query").mockImplementation(async (sql, ...rest) => {
+      if (sql.includes("max(revision_number)")) {
+        const locks = await query(
+          `SELECT 1 FROM pg_locks
+           WHERE locktype = 'advisory' AND granted
+             AND (classid::bigint << 32) | objid::bigint
+                 = hashtextextended('kyron:decisions:proj-1', 0)`,
+        );
+        lockHeldWhenNumbering.push(locks.rows.length === 1);
+      }
+      return query(sql, ...rest);
+    });
     const content = {
       title: "Cache",
       decision: "Use Redis",
@@ -202,6 +210,7 @@ describe("Security hardening regressions", () => {
     });
     expect(superseded.statusCode).toBe(201);
     expect(superseded.json()).toMatchObject({ current: { revisionNumber: 2 } });
+    expect(lockHeldWhenNumbering).toEqual([true, true]);
   });
 
   it("rejects documents that split into too many passages without storing anything", async () => {

@@ -21,7 +21,7 @@
 3. **สมาชิกทั่วไปสร้างร่างไม่ได้ (`packages/database/src/decisions.ts`)**
    - **สาเหตุ:** `SELECT ... FOR UPDATE` บน `projects` ต้องผ่าน UPDATE policy (`projects_manager_update`) ด้วย RLS จึงซ่อนแถวจาก `member` และโค้ดตีความว่าไม่มีสิทธิ์เข้าถึงโปรเจกต์ ส่วนใน `supersedeDecision` คำสั่งเดียวกันไม่ได้ล็อกอะไรเลยสำหรับ `member` โดยไม่มี error
    - **การแก้:** ใช้ `pg_advisory_xact_lock` ต่อโปรเจกต์แทน
-   - **การยืนยัน:** `member` ได้ `201`, `viewer` ได้ `403` และ trigger ใน test ปฏิเสธทุก revision ที่เขียนโดยไม่มี lock
+   - **การยืนยัน:** `member` ได้ `201`, `viewer` ได้ `403` และ test ยืนยันว่า lock ของโปรเจกต์นั้นถูกถืออยู่แล้วทุกครั้งที่อ่านเลข revision ล่าสุด
 4. **ไฟล์เล็กทำให้ API ค้าง (`packages/database/src/document-search.ts`)**
    - **สาเหตุ:** `indexRevisionPassages` รัน `INSERT` ทีละ passage โดยไม่จำกัดจำนวน ขณะที่ขีดจำกัดเดิมนับเฉพาะขนาดไฟล์
    - **การแก้:** จำกัด 5,000 passages ต่อ revision และบันทึกทั้งหมดด้วย `INSERT ... SELECT FROM unnest(...)` คำสั่งเดียว

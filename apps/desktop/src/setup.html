@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="th">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'" />
+    <title>KYRON</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font: 15px/1.6 system-ui, "Segoe UI", sans-serif;
+        background: light-dark(#f8fafc, #020617);
+        color: light-dark(#0f172a, #f1f5f9);
+      }
+      body { margin: 0; padding: 32px; }
+      h1 { margin: 0 0 8px; font-size: 22px; line-height: 1.4; }
+      p { margin: 0 0 20px; color: light-dark(#475569, #94a3b8); }
+      label { display: block; margin-bottom: 6px; font-weight: 600; }
+      input, button { box-sizing: border-box; width: 100%; min-height: 44px; border-radius: 8px; font: inherit; }
+      input {
+        padding: 0 12px;
+        border: 1px solid light-dark(#94a3b8, #475569);
+        background: light-dark(#fff, #0f172a);
+        color: inherit;
+      }
+      button { margin-top: 12px; border: 0; background: #4f46e5; color: #fff; font-weight: 600; }
+      button:hover { background: #4338ca; }
+      :focus-visible { outline: 2px solid #6366f1; outline-offset: 2px; }
+      [role="alert"] { margin: 12px 0 0; color: light-dark(#be123c, #fda4af); }
+    </style>
+  </head>
+  <body>
+    <h1>เชื่อมต่อกับ KYRON</h1>
+    <p>ใส่ที่อยู่เว็บ KYRON ที่ทีมใช้ คัดลอกจากแถบที่อยู่ของเบราว์เซอร์ได้เลย</p>
+    <form>
+      <label for="address">ที่อยู่เว็บ</label>
+      <input id="address" name="address" placeholder="https://" autocomplete="off" spellcheck="false" required />
+      <button type="submit">เชื่อมต่อ</button>
+      <p role="alert"></p>
+    </form>
+  </body>
+</html>

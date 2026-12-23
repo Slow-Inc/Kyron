@@ -519,6 +519,7 @@ These are proposed application config names, not claims about vendor-native env 
 agentic-team-knowledge-assistant/
 ├── apps/
 │   ├── web/                       # Next.js dashboard
+│   ├── desktop/                   # Windows app that opens the web dashboard (ADR 0003)
 │   ├── api/                       # NestJS: policies, domain modules, API
 │   ├── discord-bot/               # text, interaction, voice lifecycle
 │   ├── worker/                    # sync, STT, indexing, outbox, notifications

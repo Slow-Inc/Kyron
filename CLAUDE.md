@@ -76,7 +76,8 @@ DONE.md                   # ship log
 | `bun install` | ติดตั้ง toolchain ของ monorepo (`apps/`, `packages/`, `spikes/`, markdownlint) |
 | `bun run docs:lint` | markdown lint ทั้ง repo ตาม `.markdownlint-cli2.jsonc` |
 | `bun run verify` | รัน `docs:lint`, `lint` (Biome), `typecheck` (tsc) และ `test` (Vitest) |
-| `bun run build` | build `@kyron/api` และ `@kyron/web` |
+| `bun run build` | build `@kyron/api`, `@kyron/web` และ `@kyron/desktop` |
+| `bun --filter @kyron/desktop dist` | สร้างตัวติดตั้ง Windows ที่ `apps/desktop/release/` |
 | `bun run test:spikes` | รันชุดทดสอบ Phase 0 spikes ทั้ง 6 ชุด |
 | `git config core.hooksPath .githooks` | เปิด guard ของ git ครั้งเดียวต่อ clone |
 | `gh pr checks <n> --watch` | รอ CI |

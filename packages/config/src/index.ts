@@ -7,7 +7,8 @@ const HttpUrlSchema = z
     message: "must use http:// or https://",
   });
 
-const SupabaseUrlSchema = z
+// https anywhere, http only on this computer.
+const SecureUrlSchema = z
   .string()
   .url("must be a valid URL")
   .refine(
@@ -61,7 +62,7 @@ export const ApiConfigSchema = z.object({
     .string()
     .optional()
     .transform((value) => (value === "" ? undefined : value))
-    .pipe(SupabaseUrlSchema.optional()),
+    .pipe(SecureUrlSchema.optional()),
   SUPABASE_PUBLISHABLE_KEY: z
     .string()
     .optional()
@@ -92,6 +93,11 @@ export const ApiConfigSchema = z.object({
 export const WebConfigSchema = z.object({
   KYRON_ENV: KyronEnvSchema.default("production"),
   API_BASE_URL: HttpUrlSchema.default("http://127.0.0.1:4000"),
+  DESKTOP_DOWNLOAD_URL: z
+    .string()
+    .optional()
+    .transform((value) => (value === "" ? undefined : value))
+    .pipe(SecureUrlSchema.optional()),
 });
 
 export type ApiConfig = z.infer<typeof ApiConfigSchema>;

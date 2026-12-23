@@ -1,0 +1,20 @@
+import { ipcRenderer } from "electron";
+
+window.addEventListener("DOMContentLoaded", () => {
+  const form = document.querySelector("form");
+  const input = document.querySelector("input");
+  const error = document.querySelector<HTMLElement>("[role=alert]");
+  if (!form || !input || !error) return;
+
+  const query = new URLSearchParams(location.search);
+  input.value = query.get("address") ?? "";
+  if (query.has("failed")) {
+    error.textContent = `เปิด ${input.value} ไม่ได้ ตรวจสอบที่อยู่และอินเทอร์เน็ต แล้วลองอีกครั้ง`;
+  }
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const opened = await ipcRenderer.invoke("connect", input.value);
+    if (!opened) error.textContent = "ที่อยู่นี้ใช้ไม่ได้ ต้องเป็นเว็บที่ขึ้นต้นด้วย https://";
+  });
+});

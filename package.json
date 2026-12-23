@@ -10,9 +10,9 @@
   "scripts": {
     "docs:lint": "markdownlint-cli2",
     "lint": "biome check apps packages tests",
-    "typecheck": "tsc -p packages/config/tsconfig.json --noEmit && tsc -p packages/contracts/tsconfig.json --noEmit && tsc -p packages/database/tsconfig.json --noEmit && tsc -p packages/opencode-client/tsconfig.json --noEmit && tsc -p packages/mcp-tools/tsconfig.json --noEmit && tsc -p apps/api/tsconfig.json --noEmit && tsc -p apps/web/tsconfig.json --noEmit && tsc -p tests/tsconfig.json --noEmit",
+    "typecheck": "tsc -p packages/config/tsconfig.json --noEmit && tsc -p packages/contracts/tsconfig.json --noEmit && tsc -p packages/database/tsconfig.json --noEmit && tsc -p packages/opencode-client/tsconfig.json --noEmit && tsc -p packages/mcp-tools/tsconfig.json --noEmit && tsc -p apps/api/tsconfig.json --noEmit && tsc -p apps/web/tsconfig.json --noEmit && tsc -p apps/desktop/tsconfig.json --noEmit && tsc -p tests/tsconfig.json --noEmit",
     "test": "vitest run",
-    "build": "bun --filter @kyron/api build && bun --filter @kyron/web build",
+    "build": "bun --filter @kyron/api build && bun --filter @kyron/web build && bun --filter @kyron/desktop build",
     "db:migrate": "bun packages/database/src/cli-migrate.ts",
     "doctor": "node scripts/setup-doctor.mjs",
     "smoke": "node scripts/setup-doctor.mjs --smoke",

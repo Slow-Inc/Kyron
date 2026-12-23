@@ -22,6 +22,14 @@ describe("@kyron/config", () => {
     expect(() => parseApiConfig({})).toThrow(ConfigError);
   });
 
+  it("accepts an https desktop installer link and treats an empty one as not published", () => {
+    const link = "https://example.com/KYRON-Setup.exe";
+    expect(parseWebConfig({ DESKTOP_DOWNLOAD_URL: link }).DESKTOP_DOWNLOAD_URL).toBe(link);
+    expect(parseWebConfig({ DESKTOP_DOWNLOAD_URL: "" }).DESKTOP_DOWNLOAD_URL).toBeUndefined();
+    for (const value of ["http://example.com/KYRON-Setup.exe", "javascript:alert(1)", "setup.exe"])
+      expect(() => parseWebConfig({ DESKTOP_DOWNLOAD_URL: value }), value).toThrow(ConfigError);
+  });
+
   it("rejects invalid config with a safe diagnostic that never leaks secret values", () => {
     const fakeSecret = "super-secret-db-password-9999";
     const fakeKey = "oc_sk_top_secret_value";

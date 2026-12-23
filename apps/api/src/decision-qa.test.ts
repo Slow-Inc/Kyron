@@ -57,7 +57,7 @@ async function createSeededDb() {
     alternatives: ["GitHub App webhooks"],
     sourceLocators: [doc1.sourceLocator],
   });
-  const confirmed1 = await confirmDecisionDraft(db, "user-lead", "proj-alpha", draft1.id, {
+  const confirmed1 = await confirmDecisionDraft(db, "user-reviewer", "proj-alpha", draft1.id, {
     reviewerId: "user-reviewer",
     effectiveAt: "2026-10-01T09:00:00.000Z",
   });

@@ -51,6 +51,7 @@ describe("P4-03 (#44): Decision Memory confirmation, superseding & historical pr
 
     try {
       const leadToken = await login("lead@example.com");
+      const reviewerToken = await login("reviewer@example.com");
       const viewerToken = await login("viewer@example.com");
       const otherToken = await login("other@example.com");
 
@@ -89,7 +90,7 @@ describe("P4-03 (#44): Decision Memory confirmation, superseding & historical pr
       const noSourceRes = await app.inject({
         method: "POST",
         url: `/api/v1/projects/proj-alpha/decisions/${draft.id}/confirm`,
-        headers: { authorization: `Bearer ${leadToken}` },
+        headers: { authorization: `Bearer ${reviewerToken}` },
         payload: {
           reviewerId: "user-reviewer",
         },
@@ -112,7 +113,7 @@ describe("P4-03 (#44): Decision Memory confirmation, superseding & historical pr
       const prematureSupersede = await app.inject({
         method: "POST",
         url: `/api/v1/projects/proj-alpha/decisions/${draft.id}/supersede`,
-        headers: { authorization: `Bearer ${leadToken}` },
+        headers: { authorization: `Bearer ${reviewerToken}` },
         payload: {
           title: "GitHub sync transport",
           decision: "Use signed webhooks",
@@ -128,7 +129,7 @@ describe("P4-03 (#44): Decision Memory confirmation, superseding & historical pr
       const confirmRes = await app.inject({
         method: "POST",
         url: `/api/v1/projects/proj-alpha/decisions/${draft.id}/confirm`,
-        headers: { authorization: `Bearer ${leadToken}` },
+        headers: { authorization: `Bearer ${reviewerToken}` },
         payload: {
           reviewerId: "user-reviewer",
           effectiveAt: "2026-10-01T09:00:00.000Z",
@@ -147,7 +148,7 @@ describe("P4-03 (#44): Decision Memory confirmation, superseding & historical pr
       const reconfirmRes = await app.inject({
         method: "POST",
         url: `/api/v1/projects/proj-alpha/decisions/${draft.id}/confirm`,
-        headers: { authorization: `Bearer ${leadToken}` },
+        headers: { authorization: `Bearer ${reviewerToken}` },
         payload: {
           reviewerId: "user-reviewer",
           sourceLocators: ["kyron://projects/proj-alpha/documents/doc-1/revisions/1"],

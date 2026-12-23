@@ -500,7 +500,7 @@ describe("Phase 5 (G5 #47-#53): Meeting consent, private tracks, bilingual trans
       const publishRes = await app.inject({
         method: "POST",
         url: `/api/v1/projects/proj-alpha/meetings/minutes/${draftMin.id}/review`,
-        headers: { authorization: `Bearer ${hostToken}` },
+        headers: { authorization: `Bearer ${devToken}` },
         payload: { action: "publish", reviewerId: "user-dev" },
       });
       expect(publishRes.statusCode).toBe(200);
@@ -510,7 +510,7 @@ describe("Phase 5 (G5 #47-#53): Meeting consent, private tracks, bilingual trans
       const doublePublishRes = await app.inject({
         method: "POST",
         url: `/api/v1/projects/proj-alpha/meetings/minutes/${draftMin.id}/review`,
-        headers: { authorization: `Bearer ${hostToken}` },
+        headers: { authorization: `Bearer ${devToken}` },
         payload: { action: "publish", reviewerId: "user-dev" },
       });
       expect(doublePublishRes.statusCode).toBe(409);
@@ -536,7 +536,7 @@ describe("Phase 5 (G5 #47-#53): Meeting consent, private tracks, bilingual trans
       const retractRes = await app.inject({
         method: "POST",
         url: `/api/v1/projects/proj-alpha/meetings/minutes/${draftMin.id}/review`,
-        headers: { authorization: `Bearer ${hostToken}` },
+        headers: { authorization: `Bearer ${devToken}` },
         payload: { action: "retract", reviewerId: "user-dev" },
       });
       expect(retractRes.statusCode).toBe(200);
@@ -569,7 +569,7 @@ describe("Phase 5 (G5 #47-#53): Meeting consent, private tracks, bilingual trans
       const pubExpired = await app.inject({
         method: "POST",
         url: `/api/v1/projects/proj-alpha/meetings/minutes/${expiredMin.id}/review`,
-        headers: { authorization: `Bearer ${hostToken}` },
+        headers: { authorization: `Bearer ${devToken}` },
         payload: { action: "publish", reviewerId: "user-dev" },
       });
       expect(pubExpired.statusCode).toBe(409);
@@ -577,7 +577,7 @@ describe("Phase 5 (G5 #47-#53): Meeting consent, private tracks, bilingual trans
       const rejectDraft = await app.inject({
         method: "POST",
         url: `/api/v1/projects/proj-alpha/meetings/minutes/${expiredMin.id}/review`,
-        headers: { authorization: `Bearer ${hostToken}` },
+        headers: { authorization: `Bearer ${devToken}` },
         payload: { action: "reject", reviewerId: "user-dev" },
       });
       expect(rejectDraft.statusCode).toBe(200);
@@ -599,13 +599,13 @@ describe("Phase 5 (G5 #47-#53): Meeting consent, private tracks, bilingual trans
       await app.inject({
         method: "POST",
         url: `/api/v1/projects/proj-alpha/meetings/minutes/${expMin.id}/review`,
-        headers: { authorization: `Bearer ${hostToken}` },
+        headers: { authorization: `Bearer ${devToken}` },
         payload: { action: "publish", reviewerId: "user-dev" },
       });
       const expireRes = await app.inject({
         method: "POST",
         url: `/api/v1/projects/proj-alpha/meetings/minutes/${expMin.id}/review`,
-        headers: { authorization: `Bearer ${hostToken}` },
+        headers: { authorization: `Bearer ${devToken}` },
         payload: { action: "expire", reviewerId: "user-dev" },
       });
       expect(expireRes.statusCode).toBe(200);
@@ -682,7 +682,7 @@ describe("Phase 5 (G5 #47-#53): Meeting consent, private tracks, bilingual trans
         alternatives: ["Shared static token"],
         sourceLocators: [refDoc.sourceLocator],
       });
-      await confirmDecisionDraft(db, "user-host", "proj-alpha", confirmedDraft.id, {
+      await confirmDecisionDraft(db, "user-dev", "proj-alpha", confirmedDraft.id, {
         reviewerId: "user-dev",
         effectiveAt: "2026-10-01T00:00:00.000Z",
       });

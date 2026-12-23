@@ -94,7 +94,6 @@ import {
   revokeCalendarConnection,
   revokeDocumentRevision,
   revokeGitHubRepository,
-  revokeProjectMembership,
   revokeTeamMember,
   type SqlExecutor,
   searchDocumentPassages,
@@ -323,7 +322,8 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     }
 
     try {
-      const revoked = await revokeProjectMembership(
+      // Same guards as /team/members/:targetUserId/revoke: owners and the last owner are protected.
+      const revoked = await revokeTeamMember(
         db,
         actor.userId,
         params.projectId,
@@ -332,6 +332,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       if (!revoked) return reply.code(403).send({ error: "Unable to revoke membership" });
       return { revoked: true };
     } catch (error) {
+      if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
       if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
       throw error;
     }

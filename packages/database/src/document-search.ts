@@ -22,6 +22,8 @@ export interface TextPassageChunk {
 }
 
 const EMBEDDING_DIMS = 64;
+/** Bounds indexing work per upload; 512 KiB of ordinary prose stays well below this. */
+const MAX_PASSAGES_PER_REVISION = 5_000;
 
 function tokenizeForSearch(text: string): string[] {
   const normalized = text.toLowerCase().normalize("NFKC");
@@ -131,31 +133,42 @@ export async function indexRevisionPassages(
   const embedder = params.embedder ?? resolveEmbeddingProvider().provider;
   const chunks = chunkDocumentContent(params.content);
 
-  for (const chunk of chunks) {
-    const vector = await embedder.embed(chunk.content);
-    const passageId = `psg-${randomUUID()}`;
-    const passageLocator = `${params.sourceLocator}#p=${chunk.passageIndex}`;
-    await tx.query(
-      `INSERT INTO document_passages
-         (id, workspace_id, project_id, document_id, revision_id, passage_index, passage_locator,
-          content, char_start, char_end, embedding_version, embedding_vector)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-      [
-        passageId,
-        params.workspaceId,
-        params.projectId,
-        params.documentId,
-        params.revisionId,
-        chunk.passageIndex,
-        passageLocator,
-        chunk.content,
-        chunk.charStart,
-        chunk.charEnd,
-        embedder.version,
-        vector,
-      ],
+  if (chunks.length > MAX_PASSAGES_PER_REVISION) {
+    throw new ValidationError(
+      `Document splits into too many passages (${chunks.length}, maximum ${MAX_PASSAGES_PER_REVISION})`,
     );
   }
+
+  const vectors: string[] = [];
+  for (const chunk of chunks) {
+    // Array literals, because unnest() would flatten a two-dimensional array parameter.
+    vectors.push(`{${(await embedder.embed(chunk.content)).join(",")}}`);
+  }
+
+  // One statement for the whole revision: a round trip per passage stalls every other request.
+  await tx.query(
+    `INSERT INTO document_passages
+       (id, workspace_id, project_id, document_id, revision_id, passage_index, passage_locator,
+        content, char_start, char_end, embedding_version, embedding_vector)
+     SELECT p.id, $1, $2, $3, $4, p.passage_index, p.passage_locator,
+            p.content, p.char_start, p.char_end, $5, p.embedding_vector::double precision[]
+     FROM unnest($6::text[], $7::int[], $8::text[], $9::text[], $10::int[], $11::int[], $12::text[])
+       AS p(id, passage_index, passage_locator, content, char_start, char_end, embedding_vector)`,
+    [
+      params.workspaceId,
+      params.projectId,
+      params.documentId,
+      params.revisionId,
+      embedder.version,
+      chunks.map(() => `psg-${randomUUID()}`),
+      chunks.map((chunk) => chunk.passageIndex),
+      chunks.map((chunk) => `${params.sourceLocator}#p=${chunk.passageIndex}`),
+      chunks.map((chunk) => chunk.content),
+      chunks.map((chunk) => chunk.charStart),
+      chunks.map((chunk) => chunk.charEnd),
+      vectors,
+    ],
+  );
 
   return chunks.length;
 }

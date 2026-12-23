@@ -20,7 +20,7 @@ import { AccessDeniedError, ConflictError, ValidationError } from "./access.ts";
 import { createDecisionDraftInTx, getConfirmedDecisionsAsOf } from "./decisions.ts";
 import { revokeDocumentRevisionInTx, uploadDocumentRevisionInTx } from "./documents.ts";
 import { type SqlExecutor, withUserContext } from "./migrate.ts";
-import { assertActiveProjectMember, requireProjectEditor } from "./project-helpers.ts";
+import { assertReviewerIsActor, requireProjectEditor } from "./project-helpers.ts";
 
 interface MeetingRow {
   id: string;
@@ -781,7 +781,7 @@ export async function reviewMeetingMinutes(
     const existing = res.rows[0];
     if (!existing) throw new AccessDeniedError("Meeting minutes not found or not accessible");
 
-    await assertActiveProjectMember(tx, projectId, input.reviewerId, "Reviewer");
+    assertReviewerIsActor(actorUserId, input.reviewerId);
 
     if (input.action === "publish") {
       if (existing.status !== "draft") {

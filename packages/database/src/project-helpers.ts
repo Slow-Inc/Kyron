@@ -41,6 +41,13 @@ export async function assertActiveProjectMember(
   }
 }
 
+/** Approvals are recorded only in the name of the person making the request. */
+export function assertReviewerIsActor(actorUserId: string, reviewerId: string): void {
+  if (reviewerId.trim() !== actorUserId) {
+    throw new ValidationError("Reviewer must be the signed-in user");
+  }
+}
+
 export async function assertActiveProjectOwner(
   tx: SqlExecutor,
   projectId: string,

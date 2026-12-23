@@ -246,29 +246,3 @@ export async function upsertProjectIntegration(
     throw error;
   }
 }
-
-export async function revokeProjectMembership(
-  db: SqlExecutor,
-  actorUserId: string,
-  projectId: string,
-  targetUserId: string,
-): Promise<boolean> {
-  try {
-    return await withUserContext(db, actorUserId, async (tx) => {
-      const result = await tx.query<{ id: string }>(
-        `UPDATE project_memberships
-         SET revoked_at = now()
-         WHERE project_id = $1 AND user_id = $2 AND revoked_at IS NULL
-         RETURNING id`,
-        [projectId, targetUserId],
-      );
-      return result.rows.length > 0;
-    });
-  } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : "";
-    if (/row-level security/i.test(message)) {
-      throw new AccessDeniedError("Only project owners or maintainers can revoke memberships");
-    }
-    throw error;
-  }
-}

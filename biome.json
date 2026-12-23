@@ -1,7 +1,14 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
   "files": {
-    "includes": ["apps/**", "packages/**", "!**/dist/**", "!**/.next/**", "!**/next-env.d.ts"]
+    "includes": [
+      "apps/**",
+      "packages/**",
+      "tests/**",
+      "!**/dist/**",
+      "!**/.next/**",
+      "!**/next-env.d.ts"
+    ]
   },
   "formatter": {
     "enabled": true,

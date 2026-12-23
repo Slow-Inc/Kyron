@@ -7,7 +7,9 @@
     "**/*.md",
     "!**/node_modules/**",
     "!.git/**",
-    "!.github/opencode/**"
+    "!.github/opencode/**",
+    // Other branches' checkouts, each with its own copy of the bundle above.
+    "!.claude/worktrees/**"
   ],
   "$schema": "https://raw.githubusercontent.com/DavidAnson/markdownlint-cli2/main/schema/markdownlint-cli2-config-schema.json",
   "config": {

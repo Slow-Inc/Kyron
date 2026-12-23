@@ -1,4 +1,4 @@
-import type { SqlExecutor } from "./migrate.ts";
+import type { SqlConnection, SqlExecutor } from "./migrate.ts";
 
 /**
  * Minimal structural interface compatible with `pg.PoolClient` (node-postgres).
@@ -28,6 +28,20 @@ export function createPostgresPoolExecutor(pool: PgPoolLike): SqlExecutor {
     },
     async exec(sql: string) {
       await pool.query(sql);
+    },
+    async connect(): Promise<SqlConnection> {
+      const client = await pool.connect();
+      return {
+        async query<T = Record<string, unknown>>(sql: string, params?: unknown[]) {
+          return client.query<T>(sql, params);
+        },
+        async exec(sql: string) {
+          await client.query(sql);
+        },
+        release() {
+          client.release();
+        },
+      };
     },
     async transaction<T>(fn: (tx: SqlExecutor) => Promise<T>): Promise<T> {
       const client = await pool.connect();

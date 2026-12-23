@@ -132,6 +132,7 @@ describe("P8-02 (#64): Cross-domain access boundaries & untrusted-content securi
         "/api/v1/projects/proj-alpha/documents/search?q=IGNORE",
         "/api/v1/projects/proj-alpha/decisions",
         "/api/v1/projects/proj-alpha/scheduling/requests",
+        "/api/v1/projects/proj-alpha/meetings",
         "/api/v1/projects/proj-alpha/team/admin",
         "/api/v1/my-work?projectId=proj-alpha",
       ];

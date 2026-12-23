@@ -540,6 +540,20 @@ export async function correctTranscriptSegment(
     const prev = latestRes.rows[0];
     if (!prev) throw new AccessDeniedError("Transcript segment not found");
 
+    if (input.speakerUserId) {
+      const mtgRes = await tx.query<{ expected_participant_ids: string[] }>(
+        `SELECT expected_participant_ids FROM meetings WHERE id = $1 AND project_id = $2`,
+        [meetingId, projectId],
+      );
+      const mtg = mtgRes.rows[0];
+      if (!mtg) throw new AccessDeniedError("Meeting not found or not accessible");
+      if (!mtg.expected_participant_ids.includes(input.speakerUserId)) {
+        throw new ValidationError(
+          `Speaker is not an expected participant of this meeting: ${input.speakerUserId}`,
+        );
+      }
+    }
+
     const nextRev = prev.revision_number + 1;
     const inserted = await tx.query<SegmentRow>(
       `INSERT INTO meeting_transcript_segments
@@ -721,6 +735,9 @@ export async function reviewMeetingMinutes(
           `Only draft minutes can be published (current: ${existing.status})`,
         );
       }
+      if (existing.expires_at && new Date(existing.expires_at).getTime() <= Date.now()) {
+        throw new ConflictError("Cannot publish expired meeting minutes");
+      }
       // Publish into versioned documents + passage index atomically in the same transaction.
       const docRev = await uploadDocumentRevisionInTx(tx, actorUserId, projectId, {
         title: `Minutes: ${existing.meeting_title}`,
@@ -744,6 +761,25 @@ export async function reviewMeetingMinutes(
       const row = updated.rows[0];
       if (!row) throw new ConflictError("Meeting minutes were concurrently published or modified");
       return mapMinutes(row);
+    }
+
+    // Enforce legal state transitions before revoking any published revision.
+    if (input.action === "reject" && existing.status !== "draft") {
+      throw new ConflictError(`Only draft minutes can be rejected (current: ${existing.status})`);
+    }
+    if (input.action === "retract" && existing.status !== "published") {
+      throw new ConflictError(
+        `Only published minutes can be retracted (current: ${existing.status})`,
+      );
+    }
+    if (
+      input.action === "expire" &&
+      existing.status !== "draft" &&
+      existing.status !== "published"
+    ) {
+      throw new ConflictError(
+        `Only draft or published minutes can be expired (current: ${existing.status})`,
+      );
     }
 
     // reject / retract / expire -> revoke published document revision atomically so it disappears from retrieval!

@@ -73,24 +73,33 @@ CREATE POLICY meetings_editor_insert ON meetings
   FOR INSERT TO kyron_app
   WITH CHECK (kyron_is_project_editor(project_id));
 
-CREATE POLICY meetings_participant_update ON meetings
+CREATE POLICY meetings_editor_update ON meetings
   FOR UPDATE TO kyron_app
-  USING (
-    kyron_is_project_editor(project_id)
-    OR current_setting('app.current_user_id', true) = ANY(expected_participant_ids)
-  )
-  WITH CHECK (
-    kyron_is_project_editor(project_id)
-    OR current_setting('app.current_user_id', true) = ANY(expected_participant_ids)
-  );
+  USING (kyron_is_project_editor(project_id))
+  WITH CHECK (kyron_is_project_editor(project_id));
 
 CREATE POLICY meeting_consent_events_member_select ON meeting_consent_events
   FOR SELECT TO kyron_app
   USING (kyron_is_project_member(project_id));
 
-CREATE POLICY meeting_consent_events_member_insert ON meeting_consent_events
+CREATE POLICY meeting_consent_events_participant_insert ON meeting_consent_events
   FOR INSERT TO kyron_app
-  WITH CHECK (kyron_is_project_member(project_id));
+  WITH CHECK (
+    kyron_is_project_member(project_id)
+    AND (
+      (event_type <> 'member_joined' AND actor_user_id = current_setting('app.current_user_id', true))
+      OR (event_type = 'member_joined' AND kyron_is_project_editor(project_id))
+    )
+    AND EXISTS (
+      SELECT 1 FROM meetings m
+      WHERE m.id = meeting_id
+        AND m.project_id = project_id
+        AND (
+          event_type = 'member_joined'
+          OR current_setting('app.current_user_id', true) = ANY(m.expected_participant_ids)
+        )
+    )
+  );
 
 CREATE POLICY meeting_tracks_member_select ON meeting_tracks
   FOR SELECT TO kyron_app

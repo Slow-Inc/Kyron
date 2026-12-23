@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ConfigError, parseApiConfig, parseWebConfig } from "./index.ts";
 
 const TEST_SESSION_SECRET = "test-session-secret-must-be-at-least-32-chars";
@@ -31,8 +31,19 @@ describe("@kyron/config", () => {
     ])
       expect(parseWebConfig({ DESKTOP_DOWNLOAD_URL: link }).DESKTOP_DOWNLOAD_URL).toBe(link);
     expect(parseWebConfig({ DESKTOP_DOWNLOAD_URL: "" }).DESKTOP_DOWNLOAD_URL).toBeUndefined();
-    for (const value of ["http://example.com/KYRON-Setup.exe", "javascript:alert(1)", "setup.exe"])
-      expect(() => parseWebConfig({ DESKTOP_DOWNLOAD_URL: value }), value).toThrow(ConfigError);
+  });
+
+  it("ignores an unsafe installer link with a warning and keeps the rest of the config", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const API_BASE_URL = "https://api.example.com";
+    const unsafe = ["http://example.com/KYRON-Setup.exe", "javascript:alert(1)", "setup.exe"];
+    for (const DESKTOP_DOWNLOAD_URL of unsafe) {
+      const config = parseWebConfig({ API_BASE_URL, DESKTOP_DOWNLOAD_URL });
+      expect(config.API_BASE_URL).toBe(API_BASE_URL);
+      expect(config.DESKTOP_DOWNLOAD_URL, DESKTOP_DOWNLOAD_URL).toBeUndefined();
+    }
+    expect(warn).toHaveBeenCalledTimes(unsafe.length);
+    warn.mockRestore();
   });
 
   it("rejects invalid config with a safe diagnostic that never leaks secret values", () => {

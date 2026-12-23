@@ -18,6 +18,8 @@ const electron = vi.hoisted(() => ({
   connect: undefined as unknown,
   permissionRequest: undefined as unknown,
   permissionCheck: undefined as unknown,
+  menu: [] as { submenu: { label?: string; click?: () => void }[] }[],
+  app: { userAgentFallback: "" },
 }));
 
 class FakeWindow extends EventEmitter {
@@ -29,11 +31,18 @@ class FakeWindow extends EventEmitter {
       this.openWindow = handler;
     },
   });
-  constructor(readonly options: { webPreferences?: { preload?: string } }) {
+  constructor(
+    readonly options: {
+      show?: boolean;
+      parent?: unknown;
+      modal?: boolean;
+      webPreferences?: { preload?: string };
+    },
+  ) {
     super();
     electron.windows.push(this);
   }
-  show() {}
+  removeMenu() {}
   destroy() {
     this.destroyed = true;
   }
@@ -44,15 +53,15 @@ class FakeWindow extends EventEmitter {
     this.page = url;
   }
   /** Tries to go to a page and reports whether the app stopped it. */
-  go(url: string, event = "will-navigate") {
+  go(url: string, event = "will-navigate", isMainFrame = true) {
     const preventDefault = vi.fn();
-    this.webContents.emit(event, { url, preventDefault });
+    this.webContents.emit(event, { url, preventDefault, isMainFrame });
     return preventDefault.mock.calls.length > 0;
   }
 }
 
 vi.mock("electron", () => ({
-  app: {
+  app: Object.assign(electron.app, {
     getPath: () => electron.userData,
     getAppPath: () => APP_PATH,
     getVersion: () => "1.2.3",
@@ -60,15 +69,20 @@ vi.mock("electron", () => ({
     whenReady: () => Promise.resolve(),
     on: () => {},
     quit: () => {},
-    userAgentFallback: "Chrome",
-  },
+  }),
   BrowserWindow: FakeWindow,
   ipcMain: {
     handle: (_channel: string, handler: unknown) => {
       electron.connect = handler;
     },
   },
-  Menu: { buildFromTemplate: () => ({}), setApplicationMenu: () => {} },
+  Menu: {
+    buildFromTemplate: (template: typeof electron.menu) => {
+      electron.menu = template;
+    },
+    setApplicationMenu: () => {},
+  },
+  nativeTheme: { shouldUseDarkColors: false },
   session: {
     defaultSession: {
       setPermissionRequestHandler: (handler: unknown) => {
@@ -99,19 +113,56 @@ beforeEach(() => {
   electron.userData = mkdtempSync(join(tmpdir(), "kyron-desktop-"));
   electron.windows.length = 0;
   electron.openExternal.mockClear();
+  electron.app.userAgentFallback = "Chrome";
 });
 
-afterEach(() => rmSync(electron.userData, { recursive: true, force: true }));
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(electron.userData, { recursive: true, force: true });
+});
 
 describe("desktop app", () => {
   it("asks for the address first, then remembers and opens it", async () => {
     const setup = await startApp();
-    expect(setup.page).toContain("setup");
+    expect(setup.page).toBe('setup {"address":""}');
+    expect(setup.options.webPreferences).toEqual({
+      preload: join(APP_PATH, "dist", "preload.cjs"),
+    });
 
     expect(connect(`${SERVER}/projects`)).toBe(true);
     expect(JSON.parse(readFileSync(settingsFile(), "utf8"))).toEqual({ server: SERVER });
     expect(lastWindow().page).toBe(SERVER);
     expect(setup.destroyed).toBe(true);
+  });
+
+  it("opens the address set when the installer was built", async () => {
+    vi.stubEnv("KYRON_DESKTOP_SERVER", SERVER);
+    expect((await startApp()).page).toBe(SERVER);
+  });
+
+  it("shows every window at once, even while the server is silent", async () => {
+    const setup = await startApp();
+    connect(SERVER);
+    for (const window of [setup, lastWindow()]) expect(window.options.show).toBeUndefined();
+  });
+
+  it("tells the web app that it runs inside the desktop app", async () => {
+    await startApp(SERVER);
+    expect(electron.app.userAgentFallback).toBe("Chrome KyronDesktop/1.2.3");
+  });
+
+  it("keeps the page open while the address is being changed", async () => {
+    const page = await startApp(SERVER);
+    const item = electron.menu.flatMap((menu) => menu.submenu).find((entry) => entry.click);
+    item?.click?.();
+    const dialog = lastWindow();
+    expect(dialog.page).toBe(`setup {"address":"${SERVER}"}`);
+    expect(dialog.options).toMatchObject({ parent: page, modal: true });
+    expect(page.destroyed).toBe(false);
+
+    expect(connect("https://new.example.com")).toBe(true);
+    expect(page.destroyed).toBe(true);
+    expect(lastWindow().page).toBe("https://new.example.com");
   });
 
   it("changes the server only for the setup page and a safe address", async () => {
@@ -131,6 +182,7 @@ describe("desktop app", () => {
     expect(window.go(`${SERVER}/projects`)).toBe(false);
     expect(window.go("https://kyron.example.com.evil.test/")).toBe(true);
     expect(window.go("ms-settings:")).toBe(true);
+    expect(window.go("https://embed.example.com/", "will-redirect", false)).toBe(false);
     expect(window.go("https://github.com/", "will-redirect")).toBe(true);
     expect(window.openWindow({ url: "https://example.com/" })).toEqual({ action: "deny" });
     expect(window.openWindow({ url: "file:///C:/Windows/win.ini" })).toEqual({ action: "deny" });
@@ -145,18 +197,31 @@ describe("desktop app", () => {
   it("returns to the setup page when the server redirects away or cannot be reached", async () => {
     const redirected = await startApp(SERVER);
     expect(redirected.go("https://elsewhere.example.com/", "will-redirect")).toBe(true);
+    redirected.webContents.emit("did-stop-loading");
     await vi.waitFor(() => expect(electron.windows).toHaveLength(2));
-    expect(lastWindow().page).toBe(`setup {"address":"${SERVER}","failed":"1"}`);
+    expect(lastWindow().page).toBe(
+      `setup {"address":"${SERVER}","redirect":"https://elsewhere.example.com"}`,
+    );
     expect(electron.openExternal).not.toHaveBeenCalled();
 
+    const fail = async (window: FakeWindow, code: number, isMainFrame = true) => {
+      window.webContents.emit("did-fail-load", {}, code, "", SERVER, isMainFrame);
+      window.webContents.emit("did-stop-loading");
+      await new Promise((resolve) => setImmediate(resolve));
+    };
+    const ABORTED = -3;
+    const NOT_FOUND = -105;
     connect(SERVER);
-    const failing = lastWindow();
-    const fail = (code: number, isMainFrame: boolean) =>
-      failing.webContents.emit("did-fail-load", {}, code, "", SERVER, isMainFrame);
-    fail(-3, true);
-    fail(-105, false);
-    expect(lastWindow()).toBe(failing);
-    fail(-105, true);
+    await fail(lastWindow(), ABORTED);
+    expect(lastWindow().page).toBe(`setup {"address":"${SERVER}","failed":"1"}`);
+
+    connect(SERVER);
+    const open = lastWindow();
+    open.webContents.emit("did-navigate");
+    await fail(open, ABORTED);
+    await fail(open, NOT_FOUND, false);
+    expect(lastWindow()).toBe(open);
+    await fail(open, NOT_FOUND);
     expect(lastWindow().page).toContain('"failed":"1"');
   });
 

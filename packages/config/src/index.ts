@@ -80,11 +80,16 @@ export const ApiConfigSchema = z.object({
 export const WebConfigSchema = z.object({
   KYRON_ENV: KyronEnvSchema.default("production"),
   API_BASE_URL: HttpUrlSchema.default("http://127.0.0.1:4000"),
+  // Only a download button depends on it, so a bad value must not stop the web app.
   DESKTOP_DOWNLOAD_URL: z
     .string()
     .optional()
     .transform((value) => (value === "" ? undefined : value))
-    .pipe(SecureUrlSchema.optional()),
+    .pipe(SecureUrlSchema.optional())
+    .catch(() => {
+      console.warn("DESKTOP_DOWNLOAD_URL is ignored: it must be an https:// link");
+      return undefined;
+    }),
 });
 
 export type ApiConfig = z.infer<typeof ApiConfigSchema>;

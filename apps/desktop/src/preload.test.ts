@@ -17,7 +17,10 @@ async function openSetupPage(search: string) {
   page.dispatchEvent(new Event("DOMContentLoaded"));
   const submit = async (address: string) => {
     input.value = address;
-    form.dispatchEvent(new Event("submit"));
+    const event = new Event("submit", { cancelable: true });
+    form.dispatchEvent(event);
+    // Without this the form reloads the page and the address is lost.
+    expect(event.defaultPrevented).toBe(true);
     await new Promise((resolve) => setImmediate(resolve));
     return error.textContent;
   };
@@ -35,6 +38,11 @@ describe("setup page", () => {
     const { input, error } = await openSetupPage("?address=https%3A%2F%2Fa.example&failed=1");
     expect(input.value).toBe("https://a.example");
     expect(error.textContent).toContain("https://a.example");
+  });
+
+  it("names the address that the server redirects to", async () => {
+    const { error } = await openSetupPage("?address=https://a.example&redirect=https://b.example");
+    expect(error.textContent).toContain("https://b.example");
   });
 
   it("explains a refused address and a failed save", async () => {

@@ -10,6 +10,8 @@ window.addEventListener("DOMContentLoaded", () => {
   input.value = query.get("address") ?? "";
   if (query.has("failed")) {
     error.textContent = `เปิด ${input.value} ไม่ได้ ตรวจสอบที่อยู่และอินเทอร์เน็ต แล้วลองอีกครั้ง`;
+  } else if (query.has("redirect")) {
+    error.textContent = `${input.value} ส่งต่อไปที่ ${query.get("redirect")} ถ้าเป็นเว็บของทีม ให้ใส่ที่อยู่นั้นแทน`;
   }
 
   form.addEventListener("submit", async (event) => {

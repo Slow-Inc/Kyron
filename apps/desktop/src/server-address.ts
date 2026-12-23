@@ -1,13 +1,14 @@
 import { isLocalUrl, isSecureUrl } from "@kyron/config/secure-url";
 
+const HAS_SCHEME = /^[a-z][a-z\d+.-]*:[\\/]/i;
 const parseUrl = (text: string) => (URL.canParse(text) ? new URL(text) : null);
 
 /** Returns the origin of a KYRON web address, or null when it is not safe to open. */
 export function parseServerAddress(input: unknown): string | null {
   if (typeof input !== "string") return null;
   const text = input.trim();
-  let url = parseUrl(text.includes("://") ? text : `http://${text}`);
-  if (url && !text.includes("://") && !isLocalUrl(url)) url = parseUrl(`https://${text}`);
+  let url = parseUrl(HAS_SCHEME.test(text) ? text : `http://${text}`);
+  if (url && !HAS_SCHEME.test(text) && !isLocalUrl(url)) url = parseUrl(`https://${text}`);
   if (!url || url.username || url.password) return null;
   return isSecureUrl(url) ? url.origin : null;
 }

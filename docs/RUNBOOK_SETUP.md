@@ -74,7 +74,7 @@ Build the installer at `apps/desktop/release/KYRON-Setup.exe`. Set `KYRON_DESKTO
 bun --filter @kyron/desktop dist
 ```
 
-To offer it for download, raise `version` in `apps/desktop/package.json`, publish the file, for example as a GitHub Release asset, then set `DESKTOP_DOWNLOAD_URL` for the web app. The download button stays hidden while the variable is empty. For the newest GitHub Release the link is `https://github.com/Slow-Inc/Kyron/releases/latest/download/KYRON-Setup.exe`.
+To offer it for download, raise `version` in `apps/desktop/package.json`, publish the file, for example as a GitHub Release asset, then set `DESKTOP_DOWNLOAD_URL` for the web app. The download button stays hidden while the variable is empty or is not an `https://` link. For the newest GitHub Release the link is `https://github.com/Slow-Inc/Kyron/releases/latest/download/KYRON-Setup.exe`.
 
 The installer is not signed, so Windows may warn before running it.
 

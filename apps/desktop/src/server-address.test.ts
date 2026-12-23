@@ -8,6 +8,10 @@ describe("parseServerAddress", () => {
       "https://kyron.example.com",
     );
     expect(parseServerAddress("kyron.example.com:8443")).toBe("https://kyron.example.com:8443");
+    expect(parseServerAddress("https:/kyron.example.com")).toBe("https://kyron.example.com");
+    expect(parseServerAddress("kyron.example.com/?next=https://a.example")).toBe(
+      "https://kyron.example.com",
+    );
   });
 
   it("allows http only for this computer", () => {

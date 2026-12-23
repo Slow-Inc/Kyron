@@ -66,6 +66,10 @@ export {
   validateSafeDocumentUpload,
 } from "./documents.ts";
 export {
+  type EmbeddingGateConfig,
+  resolveEmbeddingProvider,
+} from "./embedding-gate.ts";
+export {
   assertApprovedGitHubRepoAccess,
   bindGitHubRepository,
   type GitHubInstallationVerifier,
@@ -86,6 +90,17 @@ export {
   reconcileGitHubWebhook,
   verifyGitHubWebhookSignature,
 } from "./github-webhooks.ts";
+export {
+  correctTranscriptSegment,
+  createMeetingSession,
+  draftMeetingMinutes,
+  finalizePrivateMeetingTracks,
+  handleMeetingSuggestionRequest,
+  ingestBilingualTranscriptSegments,
+  listProjectMeetingHistory,
+  recordMeetingConsentEvent,
+  reviewMeetingMinutes,
+} from "./meetings.ts";
 export {
   applyMigrations,
   rollbackMigrations,

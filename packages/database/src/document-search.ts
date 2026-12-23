@@ -6,6 +6,7 @@ import {
   DocumentSearchResponseSchema,
 } from "@kyron/contracts";
 import { AccessDeniedError, ValidationError } from "./access.ts";
+import { resolveEmbeddingProvider } from "./embedding-gate.ts";
 import { type SqlExecutor, withUserContext } from "./migrate.ts";
 
 export interface EmbeddingProvider {
@@ -127,7 +128,7 @@ export async function indexRevisionPassages(
   tx: SqlExecutor,
   params: IndexRevisionPassagesParams,
 ): Promise<number> {
-  const embedder = params.embedder ?? FIXTURE_LEXICAL_EMBEDDER;
+  const embedder = params.embedder ?? resolveEmbeddingProvider().provider;
   const chunks = chunkDocumentContent(params.content);
 
   for (const chunk of chunks) {
@@ -239,7 +240,7 @@ export async function searchDocumentPassages(
   }
   const limit = Math.max(1, Math.min(50, options.limit ?? 10));
   const useVector = options.enableVectorSearch === true;
-  const embedder = options.embedder ?? FIXTURE_LEXICAL_EMBEDDER;
+  const embedder = options.embedder ?? resolveEmbeddingProvider().provider;
   const queryVector = useVector ? await embedder.embed(query) : null;
 
   return withUserContext(db, userId, async (tx) => {

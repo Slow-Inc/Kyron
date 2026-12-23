@@ -5,15 +5,27 @@ import type {
   GitHubActivityItem,
   GitHubRepoBinding,
   GitHubSyncStatus,
+  MeetingMinutes,
+  MeetingSession,
+  MeetingTrack,
   MyWorkProjection,
   ProgressScope,
   ProjectProgressProjection,
   SchedulingInboxItem,
   SchedulingRequestRecord,
   TeamAdminOverview,
+  TranscriptSegment,
 } from "@kyron/contracts";
 
 export type ViewStateKind = "ready" | "empty" | "stale" | "error";
+
+export interface MeetingHistoryEntry {
+  meeting: MeetingSession;
+  sourceLabel: "manual_import" | "live_capture";
+  tracks: MeetingTrack[];
+  transcriptSegments: TranscriptSegment[];
+  minutes: MeetingMinutes[];
+}
 
 export interface ProjectDashboardViews {
   progress: ProjectProgressProjection;
@@ -35,6 +47,7 @@ export interface ProjectDashboardViews {
   myWork: MyWorkProjection | null;
   schedulingRequests: SchedulingRequestRecord[];
   schedulingInbox: SchedulingInboxItem[];
+  meetings: MeetingHistoryEntry[];
   teamAdmin: TeamAdminOverview | null;
   viewState: {
     work: ViewStateKind;
@@ -97,6 +110,7 @@ export async function loadProjectDashboardViews(
       myWorkRes,
       schedReqRes,
       inboxRes,
+      meetingsRes,
       teamAdminRes,
     ] = await Promise.all([
       fetchImpl(new URL(`/api/v1/projects/${projectId}/progress?scope=${scope}`, apiBaseUrl), {
@@ -135,6 +149,10 @@ export async function loadProjectDashboardViews(
         cache: "no-store",
       }),
       fetchImpl(new URL(`/api/v1/inbox/scheduling?projectId=${projectId}`, apiBaseUrl), {
+        headers,
+        cache: "no-store",
+      }),
+      fetchImpl(new URL(`/api/v1/projects/${projectId}/meetings`, apiBaseUrl), {
         headers,
         cache: "no-store",
       }),
@@ -199,6 +217,9 @@ export async function loadProjectDashboardViews(
     const schedulingInbox = inboxRes.ok
       ? ((await inboxRes.json()) as { items: SchedulingInboxItem[] }).items
       : [];
+    const meetings = meetingsRes.ok
+      ? ((await meetingsRes.json()) as { history: MeetingHistoryEntry[] }).history
+      : [];
     // team/admin returns 403 for ordinary members — treat gracefully as null.
     const teamAdmin = teamAdminRes.ok ? ((await teamAdminRes.json()) as TeamAdminOverview) : null;
 
@@ -214,6 +235,7 @@ export async function loadProjectDashboardViews(
         myWork,
         schedulingRequests,
         schedulingInbox,
+        meetings,
         teamAdmin,
         viewState: classifyViewStates({
           progress,

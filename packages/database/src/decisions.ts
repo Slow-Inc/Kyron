@@ -75,8 +75,8 @@ async function assertActiveProjectReviewer(
   await assertActiveProjectMember(tx, projectId, reviewerId, "Reviewer");
 }
 
-export async function createDecisionDraft(
-  db: SqlExecutor,
+export async function createDecisionDraftInTx(
+  tx: SqlExecutor,
   userId: string,
   projectId: string,
   input: CreateDecisionDraftRequest,
@@ -84,53 +84,62 @@ export async function createDecisionDraft(
   const alternatives = normalizeStringList(input.alternatives);
   const sourceLocators = normalizeStringList(input.sourceLocators);
 
+  await requireProjectEditor(tx, projectId);
+  const projRes = await tx.query<{ workspace_id: string }>(
+    `SELECT workspace_id FROM projects WHERE id = $1 FOR UPDATE`,
+    [projectId],
+  );
+  const project = projRes.rows[0];
+  if (!project) throw new AccessDeniedError("Project not found or not accessible");
+
+  const maxRevRes = await tx.query<{ max_rev: number | null }>(
+    `SELECT max(revision_number) AS max_rev
+     FROM decisions
+     WHERE project_id = $1 AND decision_key = $2`,
+    [projectId, input.decisionKey.trim()],
+  );
+  const nextRevision = (maxRevRes.rows[0]?.max_rev ?? 0) + 1;
+  const decisionId = `dec-${randomUUID()}`;
+
+  const inserted = await tx.query<DecisionRow>(
+    `INSERT INTO decisions
+       (id, workspace_id, project_id, decision_key, revision_number, title, decision, rationale,
+        alternatives, source_locators, status, reviewer_id, effective_at, superseded_by_id,
+        superseded_at, created_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'draft', NULL, NULL, NULL, NULL, $11)
+     RETURNING id, project_id, decision_key, revision_number, title, decision, rationale,
+               alternatives, source_locators, status, reviewer_id, effective_at,
+               superseded_by_id, superseded_at, created_by, created_at`,
+    [
+      decisionId,
+      project.workspace_id,
+      projectId,
+      input.decisionKey.trim(),
+      nextRevision,
+      input.title.trim(),
+      input.decision.trim(),
+      input.rationale.trim(),
+      alternatives,
+      sourceLocators,
+      userId,
+    ],
+  );
+
+  const row = inserted.rows[0];
+  if (!row) throw new AccessDeniedError("Unable to create decision draft");
+  return mapDecision(row);
+}
+
+export async function createDecisionDraft(
+  db: SqlExecutor,
+  userId: string,
+  projectId: string,
+  input: CreateDecisionDraftRequest,
+): Promise<DecisionRecord> {
   try {
-    return await withUserContext(db, userId, async (tx) => {
-      await requireProjectEditor(tx, projectId);
-      const projRes = await tx.query<{ workspace_id: string }>(
-        `SELECT workspace_id FROM projects WHERE id = $1 FOR UPDATE`,
-        [projectId],
-      );
-      const project = projRes.rows[0];
-      if (!project) throw new AccessDeniedError("Project not found or not accessible");
-
-      const maxRevRes = await tx.query<{ max_rev: number | null }>(
-        `SELECT max(revision_number) AS max_rev
-         FROM decisions
-         WHERE project_id = $1 AND decision_key = $2`,
-        [projectId, input.decisionKey.trim()],
-      );
-      const nextRevision = (maxRevRes.rows[0]?.max_rev ?? 0) + 1;
-      const decisionId = `dec-${randomUUID()}`;
-
-      const inserted = await tx.query<DecisionRow>(
-        `INSERT INTO decisions
-           (id, workspace_id, project_id, decision_key, revision_number, title, decision, rationale,
-            alternatives, source_locators, status, reviewer_id, effective_at, superseded_by_id,
-            superseded_at, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'draft', NULL, NULL, NULL, NULL, $11)
-         RETURNING id, project_id, decision_key, revision_number, title, decision, rationale,
-                   alternatives, source_locators, status, reviewer_id, effective_at,
-                   superseded_by_id, superseded_at, created_by, created_at`,
-        [
-          decisionId,
-          project.workspace_id,
-          projectId,
-          input.decisionKey.trim(),
-          nextRevision,
-          input.title.trim(),
-          input.decision.trim(),
-          input.rationale.trim(),
-          alternatives,
-          sourceLocators,
-          userId,
-        ],
-      );
-
-      const row = inserted.rows[0];
-      if (!row) throw new AccessDeniedError("Unable to create decision draft");
-      return mapDecision(row);
-    });
+    return await withUserContext(db, userId, async (tx) =>
+      createDecisionDraftInTx(tx, userId, projectId, input),
+    );
   } catch (error: unknown) {
     if (
       error instanceof AccessDeniedError ||

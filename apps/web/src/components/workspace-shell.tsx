@@ -134,6 +134,19 @@ export function WorkspaceShell({
   const [searchQuery, setSearchQuery] = useState("signed webhook");
   const [searchResult, setSearchResult] = useState<DocumentSearchResponse | null>(null);
   const [searchBusy, setSearchBusy] = useState(false);
+  const [meetingSuggestInput, setMeetingSuggestInput] = useState(
+    "ควรเพิ่ม dead-letter queue สำหรับ webhook ไหม",
+  );
+  const [meetingMentionBot, setMeetingMentionBot] = useState(true);
+  const [meetingSuggestReply, setMeetingSuggestReply] = useState<
+    | { silent: true }
+    | {
+        silent: false;
+        confirmedFacts: Array<{ citationId: string; summary: string; source: string }>;
+        suggestions: Array<{ label: string; idea: string }>;
+      }
+    | null
+  >(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [liveState, setLiveState] = useState<LiveRefreshState>(() => createInitialLiveState());
   const highlightedLocator = liveState.selectedSourceLocator;
@@ -602,6 +615,70 @@ export function WorkspaceShell({
     }
   };
 
+  const handleReviewMinutes = async (
+    minutesId: string,
+    action: "publish" | "retract" | "reject",
+  ) => {
+    if (!token || !switcher.activeProject || !sessionUserId) return;
+    setActionMessage(null);
+    try {
+      const res = await fetch(
+        new URL(
+          `/api/v1/projects/${switcher.activeProject.id}/meetings/minutes/${minutesId}/review`,
+          apiBaseUrl,
+        ),
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ action, reviewerId: sessionUserId }),
+        },
+      );
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setActionMessage(`อัปเดตรายงานประชุมไม่สำเร็จ (${res.status}): ${body.error ?? "ไม่สำเร็จ"}`);
+        return;
+      }
+      setActionMessage(
+        action === "publish"
+          ? "เผยแพร่รายงานประชุมเข้าสู่ระบบค้นหาของโครงการแล้ว"
+          : `เปลี่ยนสถานะรายงานประชุมเป็น ${action} และนำออกจากผลค้นหาแล้ว`,
+      );
+      await handleLiveRefresh();
+    } catch {
+      setActionMessage("เชื่อมต่อ API สำหรับรายงานประชุมไม่สำเร็จ");
+    }
+  };
+
+  const handleMeetingSuggest = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!token || !switcher.activeProject || !meetingSuggestInput.trim()) return;
+    setMeetingSuggestReply(null);
+    try {
+      const res = await fetch(
+        new URL(`/api/v1/projects/${switcher.activeProject.id}/meetings/suggest`, apiBaseUrl),
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            message: meetingSuggestInput.trim(),
+            botMentioned: meetingMentionBot,
+          }),
+        },
+      );
+      if (res.ok) {
+        setMeetingSuggestReply(await res.json());
+      }
+    } catch {
+      setActionMessage("เชื่อมต่อ API สำหรับข้อเสนอระหว่างประชุมไม่สำเร็จ");
+    }
+  };
+
   useEffect(() => {
     syncUrl(tab, switcher.selectedProjectId);
   }, [syncUrl, tab, switcher.selectedProjectId]);
@@ -674,6 +751,7 @@ export function WorkspaceShell({
                 ["api", "ความพร้อม API (Readiness)"],
                 ["github", "ความเคลื่อนไหว GitHub"],
                 ["knowledge", "คลังความรู้และมติ (Knowledge)"],
+                ["meetings", "การประชุมและรายงาน (Meetings)"],
                 ["scheduling", "นัดหมายและกล่องแจ้งเตือน (Inbox)"],
                 ["kyron", "ถาม KYRON (Web Q&A)"],
                 ["team", "จัดการทีม (Team Admin)"],
@@ -1631,6 +1709,220 @@ export function WorkspaceShell({
                   </div>
                 )}
               </div>
+            )}
+          </section>
+        )}
+
+        {tab === "meetings" && (!token || switcher.status === "ready") && (
+          <section className="space-y-6">
+            <header>
+              <h1 className="text-2xl font-semibold tracking-tight">
+                ประวัติการประชุม บทถอดเสียง และรายงานที่มีหลักฐาน (Meetings)
+              </h1>
+              <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+                แยกความยินยอมจากแทร็กเสียง ระบุป้าย manual_import ชัดเจน และตรวจทานก่อนเผยแพร่เข้าสู่ระบบค้นหา
+              </p>
+            </header>
+
+            {!token ? (
+              <p className="text-sm text-slate-500">เข้าสู่ระบบเพื่อดูประวัติการประชุมของโครงการ</p>
+            ) : !views ? (
+              <p className="text-sm text-slate-500">กำลังโหลดข้อมูลการประชุม...</p>
+            ) : (
+              <>
+                <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+                  <h2 className="text-base font-semibold">
+                    ขอข้อเสนอระหว่างประชุม (เงียบหากไม่เรียก @KYRON)
+                  </h2>
+                  <form onSubmit={handleMeetingSuggest} className="mt-3 space-y-3">
+                    <input
+                      type="text"
+                      value={meetingSuggestInput}
+                      onChange={(event) => setMeetingSuggestInput(event.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+                        <input
+                          type="checkbox"
+                          checked={meetingMentionBot}
+                          onChange={(event) => setMeetingMentionBot(event.target.checked)}
+                        />
+                        เรียกบอตชัดเจน (@KYRON) — หากเอาออก บอตต้องเงียบ (silent)
+                      </label>
+                      <button
+                        type="submit"
+                        className="rounded-lg bg-indigo-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-indigo-700"
+                      >
+                        ส่งข้อความทดสอบ
+                      </button>
+                    </div>
+                  </form>
+                  {meetingSuggestReply && (
+                    <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs dark:border-slate-800 dark:bg-slate-950">
+                      {meetingSuggestReply.silent ? (
+                        <p className="font-mono text-slate-600 dark:text-slate-400">
+                          silent=true (ไม่แทรกการสนทนาเพราะไม่ได้เรียก @KYRON)
+                        </p>
+                      ) : (
+                        <div className="space-y-2">
+                          <div>
+                            <p className="font-semibold text-amber-800 dark:text-amber-300">
+                              ข้อเสนอที่ยังไม่ยืนยัน (Suggestions):
+                            </p>
+                            {meetingSuggestReply.suggestions.map((s) => (
+                              <p key={s.idea} className="mt-1">
+                                <span className="mr-1.5 rounded bg-amber-100 px-1.5 py-0.5 font-mono text-[11px] text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+                                  {s.label}
+                                </span>
+                                {s.idea}
+                              </p>
+                            ))}
+                          </div>
+                          <div>
+                            <p className="font-semibold text-emerald-800 dark:text-emerald-300">
+                              ข้อเท็จจริงจากมติที่ยืนยันแล้ว (Confirmed Facts):
+                            </p>
+                            {meetingSuggestReply.confirmedFacts.length === 0 ? (
+                              <p className="text-slate-500">(ยังไม่มีมติที่ยืนยัน)</p>
+                            ) : (
+                              meetingSuggestReply.confirmedFacts.map((f) => (
+                                <p key={f.citationId} className="mt-1 font-mono text-[11px]">
+                                  [{f.citationId}] {f.summary}
+                                </p>
+                              ))
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {views.meetings.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500 dark:border-slate-700">
+                    ยังไม่มีประวัติการประชุมในโครงการนี้
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {views.meetings.map((entry) => (
+                      <article
+                        key={entry.meeting.id}
+                        className="rounded-xl border border-slate-200 bg-white p-5 text-xs dark:border-slate-800 dark:bg-slate-900"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h2 className="text-base font-semibold">{entry.meeting.title}</h2>
+                          <div className="flex flex-wrap gap-1.5">
+                            <span
+                              className={`rounded-full px-2.5 py-0.5 font-mono text-[11px] font-medium ${
+                                entry.sourceLabel === "manual_import"
+                                  ? "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200"
+                                  : "bg-cyan-100 text-cyan-900 dark:bg-cyan-950 dark:text-cyan-200"
+                              }`}
+                            >
+                              {entry.sourceLabel}
+                            </span>
+                            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-mono text-[11px] dark:bg-slate-800">
+                              {entry.meeting.captureState} · round {entry.meeting.consentRound}
+                            </span>
+                          </div>
+                        </div>
+                        <p className="mt-1.5 text-slate-600 dark:text-slate-400">
+                          วัตถุประสงค์: {entry.meeting.purpose} · ผู้เข้าถึง: {entry.meeting.audience} ·
+                          เก็บ {entry.meeting.retentionDays} วัน
+                        </p>
+                        <p className="mt-1 font-mono text-[11px] text-slate-500">
+                          stop: {entry.meeting.stopControl} · tracks={entry.tracks.length} ·
+                          consented={entry.meeting.consentedUserIds.length}/
+                          {entry.meeting.expectedParticipantIds.length}
+                        </p>
+
+                        {entry.transcriptSegments.length > 0 && (
+                          <div className="mt-3 space-y-1.5 border-t border-slate-200 pt-3 dark:border-slate-800">
+                            <p className="font-semibold text-slate-700 dark:text-slate-200">
+                              บทถอดเสียงสองภาษา (Bilingual Transcript):
+                            </p>
+                            {entry.transcriptSegments.map((seg) => (
+                              <div
+                                key={seg.id}
+                                className="rounded-lg bg-slate-50 p-2.5 dark:bg-slate-950"
+                              >
+                                <span className="mr-2 rounded bg-indigo-100 px-1.5 py-0.5 font-mono text-[10px] uppercase text-indigo-900 dark:bg-indigo-950 dark:text-indigo-200">
+                                  {seg.language} · r{seg.revisionNumber}
+                                </span>
+                                <span className="font-mono text-[11px] text-slate-500">
+                                  {(seg.startOffsetMs / 1000).toFixed(1)}s–
+                                  {(seg.endOffsetMs / 1000).toFixed(1)}s
+                                </span>
+                                {seg.speakerUncertain && (
+                                  <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 font-mono text-[10px] text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+                                    speaker_uncertain
+                                  </span>
+                                )}
+                                <p className="mt-1 text-slate-800 dark:text-slate-200">
+                                  {seg.text}
+                                </p>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {entry.minutes.length > 0 && (
+                          <div className="mt-3 space-y-2 border-t border-slate-200 pt-3 dark:border-slate-800">
+                            <p className="font-semibold text-slate-700 dark:text-slate-200">
+                              รายงานการประชุม (Sourced Minutes):
+                            </p>
+                            {entry.minutes.map((min) => (
+                              <div
+                                key={min.id}
+                                className="rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <span className="font-mono font-semibold">
+                                    Minutes r{min.revisionNumber} · status={min.status}
+                                  </span>
+                                  <div className="flex gap-2">
+                                    {min.status === "draft" && (
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleReviewMinutes(min.id, "publish")}
+                                        className="rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-700"
+                                      >
+                                        เผยแพร่เข้าการค้นหา (Publish)
+                                      </button>
+                                    )}
+                                    {min.status === "published" && (
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleReviewMinutes(min.id, "retract")}
+                                        className="rounded-md bg-rose-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-rose-700"
+                                      >
+                                        ถอนรายงาน (Retract)
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                                <p className="mt-1.5 text-slate-800 dark:text-slate-200">
+                                  {min.summary}
+                                </p>
+                                {min.proposals.length > 0 && (
+                                  <ul className="mt-2 space-y-1 text-[11px] text-slate-600 dark:text-slate-400">
+                                    {min.proposals.map((prop) => (
+                                      <li key={prop.decisionKey}>
+                                        • <strong>{prop.title}</strong> ({prop.status})
+                                      </li>
+                                    ))}
+                                  </ul>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </>
             )}
           </section>
         )}

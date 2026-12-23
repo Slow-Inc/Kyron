@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,8 +14,9 @@ describe("checkout and docs lint settings", () => {
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "kyron-checkout-"));
+    mkdirSync(join(dir, "repo"));
     for (const file of [".gitattributes", ".gitignore", ".markdownlint-cli2.jsonc"]) {
-      cpSync(join(ROOT, file), join(dir, "repo", file));
+      copyFileSync(join(ROOT, file), join(dir, "repo", file));
     }
     git("init", "--quiet");
   });
@@ -41,14 +42,24 @@ describe("checkout and docs lint settings", () => {
 
   it("checks out text as LF and leaves binaries alone when core.autocrlf is true", () => {
     const png = Buffer.from("89504e470d0a1a0a0000000d0a", "hex");
-    write("src/app.ts", "const a = 1;\nconst b = 2;\n");
+    const text = "first\nsecond\n";
+    const textFiles = [
+      "app.ts",
+      "notes.md",
+      "data.json",
+      "0001.sql",
+      "script.py",
+      "run.sh",
+      "LICENSE",
+    ];
+    for (const file of textFiles) write(file, text);
     write("logo.png", png);
     git("add", ".");
     git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "-m", "x");
     git("-c", "core.autocrlf=true", "worktree", "add", "--quiet", "--detach", "../checkout");
 
     const checkedOut = (path: string) => readFileSync(join(dir, "checkout", path));
-    expect(checkedOut("src/app.ts").toString()).toBe("const a = 1;\nconst b = 2;\n");
+    for (const file of textFiles) expect(checkedOut(file).toString(), file).toBe(text);
     expect(checkedOut("logo.png").equals(png)).toBe(true);
   });
 

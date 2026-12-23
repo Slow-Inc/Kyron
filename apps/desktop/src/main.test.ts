@@ -9,7 +9,10 @@ const SERVER = "https://kyron.example.com";
 const APP_PATH = join(tmpdir(), "kyron app");
 const SETUP_URL = `${pathToFileURL(join(APP_PATH, "src", "setup.html"))}?address=`;
 
-type Connect = (event: { senderFrame: { url: string } | null }, address: unknown) => boolean;
+type Connect = (
+  event: { sender: unknown; senderFrame: { url: string } | null },
+  address: unknown,
+) => boolean;
 
 const electron = vi.hoisted(() => ({
   userData: "",
@@ -42,7 +45,13 @@ class FakeWindow extends EventEmitter {
     super();
     electron.windows.push(this);
   }
+  static fromWebContents(contents: unknown) {
+    return (electron.windows as FakeWindow[]).find((window) => window.webContents === contents);
+  }
   removeMenu() {}
+  isDestroyed() {
+    return this.destroyed;
+  }
   destroy() {
     this.destroyed = true;
   }
@@ -99,7 +108,15 @@ vi.mock("electron", () => ({
 const settingsFile = () => join(electron.userData, "settings.json");
 const lastWindow = () => electron.windows.at(-1) as FakeWindow;
 const connect = (address: unknown, url: string | null = SETUP_URL) =>
-  (electron.connect as Connect)({ senderFrame: url === null ? null : { url } }, address);
+  (electron.connect as Connect)(
+    { sender: lastWindow().webContents, senderFrame: url === null ? null : { url } },
+    address,
+  );
+const chooseChangeServer = () =>
+  electron.menu
+    .flatMap((menu) => menu.submenu)
+    .find((entry) => entry.click)
+    ?.click?.();
 
 async function startApp(savedServer?: string) {
   if (savedServer) writeFileSync(settingsFile(), JSON.stringify({ server: savedServer }));
@@ -140,6 +157,25 @@ describe("desktop app", () => {
     expect((await startApp()).page).toBe(SERVER);
   });
 
+  it("ignores damaged settings", async () => {
+    writeFileSync(settingsFile(), "{ damaged");
+    expect((await startApp()).page).toBe('setup {"address":""}');
+  });
+
+  it("suggests the address in use, the built-in one, or none when changing servers", async () => {
+    vi.stubEnv("KYRON_DESKTOP_SERVER", SERVER);
+    await startApp();
+    chooseChangeServer();
+    expect(lastWindow().page).toBe(`setup {"address":"${SERVER}"}`);
+
+    vi.unstubAllEnvs();
+    electron.windows.length = 0;
+    await startApp(SERVER);
+    writeFileSync(settingsFile(), "{ damaged");
+    chooseChangeServer();
+    expect(lastWindow().page).toBe('setup {"address":""}');
+  });
+
   it("shows every window at once, even while the server is silent", async () => {
     const setup = await startApp();
     connect(SERVER);
@@ -153,8 +189,7 @@ describe("desktop app", () => {
 
   it("keeps the page open while the address is being changed", async () => {
     const page = await startApp(SERVER);
-    const item = electron.menu.flatMap((menu) => menu.submenu).find((entry) => entry.click);
-    item?.click?.();
+    chooseChangeServer();
     const dialog = lastWindow();
     expect(dialog.page).toBe(`setup {"address":"${SERVER}"}`);
     expect(dialog.options).toMatchObject({ parent: page, modal: true });
@@ -162,7 +197,9 @@ describe("desktop app", () => {
 
     expect(connect("https://new.example.com")).toBe(true);
     expect(page.destroyed).toBe(true);
+    expect(dialog.destroyed).toBe(true);
     expect(lastWindow().page).toBe("https://new.example.com");
+    expect(lastWindow().destroyed).toBe(false);
   });
 
   it("changes the server only for the setup page and a safe address", async () => {

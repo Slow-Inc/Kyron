@@ -2,7 +2,6 @@ import { parseWebConfig } from "@kyron/config";
 import { PROVIDER_CATALOG } from "@kyron/contracts";
 import { headers } from "next/headers";
 import { WorkspaceShell } from "../components/workspace-shell";
-import { desktopDownloadUrl } from "../lib/desktop-app";
 import type { WorkspaceTab } from "../lib/project-switcher";
 import { loadSeededWorkspace } from "../lib/workspace-client";
 
@@ -34,10 +33,8 @@ export default async function HomePage({ searchParams }: HomePageProps) {
   try {
     const config = parseWebConfig(process.env);
     apiBaseUrl = config.API_BASE_URL;
-    installerUrl = desktopDownloadUrl(
-      config.DESKTOP_DOWNLOAD_URL,
-      (await headers()).get("user-agent"),
-    );
+    const inDesktopApp = (await headers()).get("user-agent")?.includes("KyronDesktop/");
+    if (!inDesktopApp) installerUrl = config.DESKTOP_DOWNLOAD_URL ?? null;
   } catch {
     // Error is already surfaced safely via initialSeed.
   }

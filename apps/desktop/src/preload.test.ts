@@ -4,14 +4,16 @@ const invoke = vi.hoisted(() => vi.fn());
 vi.mock("electron", () => ({ ipcRenderer: { invoke } }));
 
 /** Runs the script on a minimal copy of the setup page and returns its parts. */
-async function openSetupPage(search: string) {
+async function openSetupPage(search: string, missing?: string) {
   const page = new EventTarget();
   const form = new EventTarget();
   const input = { value: "" };
   const error = { textContent: "" };
   const parts: Record<string, unknown> = { form, input, "[role=alert]": error };
   vi.stubGlobal("window", page);
-  vi.stubGlobal("document", { querySelector: (selector: string) => parts[selector] ?? null });
+  vi.stubGlobal("document", {
+    querySelector: (selector: string) => (selector === missing ? null : parts[selector]),
+  });
   vi.stubGlobal("location", { search });
   await import("./preload");
   page.dispatchEvent(new Event("DOMContentLoaded"));
@@ -43,6 +45,20 @@ describe("setup page", () => {
   it("names the address that the server redirects to", async () => {
     const { error } = await openSetupPage("?address=https://a.example&redirect=https://b.example");
     expect(error.textContent).toContain("https://b.example");
+  });
+
+  it("shows no error when the address opens", async () => {
+    const { submit } = await openSetupPage("?address=");
+    invoke.mockResolvedValueOnce(true);
+    expect(await submit("https://a.example")).toBe("");
+  });
+
+  it("does nothing on a page without the form", async () => {
+    for (const missing of ["form", "input", "[role=alert]"]) {
+      vi.resetModules();
+      const { input, error } = await openSetupPage("?address=https://a.example&failed=1", missing);
+      expect([input.value, error.textContent], missing).toEqual(["", ""]);
+    }
   });
 
   it("explains a refused address and a failed save", async () => {

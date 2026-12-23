@@ -88,7 +88,9 @@ export const WebConfigSchema = z.object({
     .transform((value) => (value === "" ? undefined : value))
     .pipe(SecureUrlSchema.optional())
     .catch(() => {
-      console.warn("DESKTOP_DOWNLOAD_URL is ignored: it must be an https:// link");
+      console.warn(
+        "DESKTOP_DOWNLOAD_URL is ignored: it must use https:// (http:// is allowed only for localhost)",
+      );
       return undefined;
     }),
 });

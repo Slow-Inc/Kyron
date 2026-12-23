@@ -39,6 +39,7 @@
     "@snazzah/davey": "0.1.12",
     "@types/node": "^22.15.0",
     "discord.js": "14.28.1",
+    "happy-dom": "^21.0.4",
     "markdownlint-cli2": "^0.18.1",
     "opencode-ai": "1.18.15",
     "typescript": "^5.8.3",

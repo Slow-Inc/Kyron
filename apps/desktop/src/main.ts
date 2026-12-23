@@ -167,7 +167,10 @@ if (app.requestSingleInstanceLock()) {
     const server = parseServerAddress(address);
     if (!server) return false;
     writeFileSync(settingsPath(), JSON.stringify({ server }));
+    const setup = BrowserWindow.fromWebContents(event.sender);
     openServer(server);
+    // The first setup page is gone by now, but a dialog is not the window that was replaced.
+    if (setup && !setup.isDestroyed()) setup.destroy();
     return true;
   });
 

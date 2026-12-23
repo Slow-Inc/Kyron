@@ -42,7 +42,10 @@ describe("@kyron/config", () => {
       expect(config.API_BASE_URL).toBe(API_BASE_URL);
       expect(config.DESKTOP_DOWNLOAD_URL, DESKTOP_DOWNLOAD_URL).toBeUndefined();
     }
-    expect(warn).toHaveBeenCalledTimes(unsafe.length);
+    // The exact text also shows that the rejected value is not logged.
+    const message =
+      "DESKTOP_DOWNLOAD_URL is ignored: it must use https:// (http:// is allowed only for localhost)";
+    expect(warn.mock.calls).toEqual(unsafe.map(() => [message]));
     warn.mockRestore();
   });
 

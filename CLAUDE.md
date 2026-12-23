@@ -8,7 +8,7 @@
 
 Agentic Team Knowledge Assistant — คลังความรู้และความจำการตัดสินใจของทีมพัฒนา ในรูป Discord bot (ถาม-ตอบสถานะงาน, บันทึกประชุมแบบ passive, decision memory, จัดนัด) บวก web dashboard โดยมี OpenCode เป็น AI runtime
 
-**สถานะ: Phase 1 (G1 Core Foundation)** — โครงสร้าง monorepo (`apps/{api,web}`, `packages/{config,contracts,database}`) พร้อม PostgreSQL RLS, ADR 0002 และ CI ครบชุดแล้ว
+**สถานะ: Phase 1 (G1 Core Foundation)** — โครงสร้าง monorepo (`apps/{api,web,desktop}`, `packages/{config,contracts,database}`) พร้อม PostgreSQL RLS, ADR 0002 และ CI ครบชุดแล้ว
 
 แหล่งความจริง 2 ชั้น: `docs/PoC.md` คือขอบเขตต้นฉบับ · `docs/MASTER_PLAN_V1.0.md` คือแผน implement (§15 โครงสร้าง repo, §16 ลำดับงาน)
 

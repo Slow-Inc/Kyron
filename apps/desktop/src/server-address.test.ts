@@ -13,7 +13,10 @@ describe("parseServerAddress", () => {
   it("allows http only for this computer", () => {
     expect(parseServerAddress("http://127.0.0.1:3000/")).toBe("http://127.0.0.1:3000");
     expect(parseServerAddress("http://localhost:3000")).toBe("http://localhost:3000");
+    expect(parseServerAddress("http://[::1]:3000")).toBe("http://[::1]:3000");
     expect(parseServerAddress("localhost:3000")).toBe("http://localhost:3000");
+    expect(parseServerAddress("localhost/projects")).toBe("http://localhost");
+    expect(parseServerAddress("[::1]:3000")).toBe("http://[::1]:3000");
     expect(parseServerAddress("127.0.0.1:3000")).toBe("http://127.0.0.1:3000");
     expect(parseServerAddress("http://kyron.example.com")).toBeNull();
     expect(parseServerAddress("http://localhost.example.com")).toBeNull();
@@ -27,6 +30,9 @@ describe("parseServerAddress", () => {
       "file:///C:/Windows",
       "javascript:alert(1)",
       "https://user:secret@kyron.example.com",
+      "https://user@kyron.example.com",
+      "https://:secret@kyron.example.com",
+      "localhost@kyron.example.com",
       null,
       42,
     ]) {

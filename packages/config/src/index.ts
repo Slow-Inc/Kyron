@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isSecureUrl } from "./secure-url.ts";
 
 const HttpUrlSchema = z
   .string()
@@ -7,26 +8,12 @@ const HttpUrlSchema = z
     message: "must use http:// or https://",
   });
 
-// https anywhere, http only on this computer.
 const SecureUrlSchema = z
   .string()
   .url("must be a valid URL")
-  .refine(
-    (value) => {
-      try {
-        const parsed = new URL(value);
-        if (parsed.protocol === "https:") return true;
-        const host = parsed.hostname.toLowerCase();
-        return (
-          parsed.protocol === "http:" &&
-          (host === "localhost" || host === "127.0.0.1" || host === "[::1]")
-        );
-      } catch {
-        return false;
-      }
-    },
-    { message: "must use https:// (http:// is allowed only for localhost)" },
-  );
+  .refine((value) => URL.canParse(value) && isSecureUrl(new URL(value)), {
+    message: "must use https:// (http:// is allowed only for localhost)",
+  });
 
 const PostgresUrlSchema = z
   .string()

@@ -12,7 +12,7 @@
 **สัญลักษณ์:** ✅ เสร็จแล้ว รอ merge · 🚧 กำลังทำ · 🟢 เริ่มได้เลยตอนนี้ · 🟡 ติด gate (ต้องมีคน,
 credential หรือ layer อื่นก่อน) · 🔴 **UNTRACKED** (ไม่มี GitHub issue — เสี่ยงตกหล่นที่สุด)
 
-**Tier:** Phase 1 (G1 Core Foundation) — มี monorepo (`apps/{api,web}`, `packages/{config,contracts,database}`) พร้อม PostgreSQL RLS, ADR 0002 และ CI ครบชุดแล้ว (อ้างอิง layout ใน `docs/MASTER_PLAN_V1.0.md` §15)
+**Tier:** Phase 1 (G1 Core Foundation) — มี monorepo (`apps/{api,web,desktop}`, `packages/{config,contracts,database}`) พร้อม PostgreSQL RLS, ADR 0002 และ CI ครบชุดแล้ว (อ้างอิง layout ใน `docs/MASTER_PLAN_V1.0.md` §15)
 
 ---
 

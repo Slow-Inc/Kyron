@@ -14,7 +14,13 @@ window.addEventListener("DOMContentLoaded", () => {
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const opened = await ipcRenderer.invoke("connect", input.value);
-    if (!opened) error.textContent = "ที่อยู่นี้ใช้ไม่ได้ ต้องเป็นเว็บที่ขึ้นต้นด้วย https://";
+    try {
+      const opened = await ipcRenderer.invoke("connect", input.value);
+      if (!opened) {
+        error.textContent = "ที่อยู่นี้ใช้ไม่ได้ ต้องขึ้นต้นด้วย https:// ยกเว้นเว็บที่เปิดอยู่ในเครื่องนี้";
+      }
+    } catch {
+      error.textContent = "บันทึกที่อยู่ไม่ได้ ลองอีกครั้ง";
+    }
   });
 });

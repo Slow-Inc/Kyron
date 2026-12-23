@@ -23,8 +23,13 @@ describe("@kyron/config", () => {
   });
 
   it("accepts an https desktop installer link and treats an empty one as not published", () => {
-    const link = "https://example.com/KYRON-Setup.exe";
-    expect(parseWebConfig({ DESKTOP_DOWNLOAD_URL: link }).DESKTOP_DOWNLOAD_URL).toBe(link);
+    for (const link of [
+      "https://example.com/KYRON-Setup.exe",
+      "http://localhost:3000/KYRON-Setup.exe",
+      "http://127.0.0.1:3000/KYRON-Setup.exe",
+      "http://[::1]:3000/KYRON-Setup.exe",
+    ])
+      expect(parseWebConfig({ DESKTOP_DOWNLOAD_URL: link }).DESKTOP_DOWNLOAD_URL).toBe(link);
     expect(parseWebConfig({ DESKTOP_DOWNLOAD_URL: "" }).DESKTOP_DOWNLOAD_URL).toBeUndefined();
     for (const value of ["http://example.com/KYRON-Setup.exe", "javascript:alert(1)", "setup.exe"])
       expect(() => parseWebConfig({ DESKTOP_DOWNLOAD_URL: value }), value).toThrow(ConfigError);

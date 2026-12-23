@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, ipcMain, Menu, session, shell } from "electron";
 import { isExternalLink, parseServerAddress } from "./server-address";
 
@@ -9,6 +10,7 @@ const DEFAULT_SERVER = parseServerAddress(process.env.KYRON_DESKTOP_SERVER);
 let current: BrowserWindow | null = null;
 
 const settingsPath = () => join(app.getPath("userData"), "settings.json");
+const setupPage = () => join(app.getAppPath(), "src", "setup.html");
 
 function savedServer(): string | null {
   try {
@@ -36,7 +38,7 @@ function openSetup(address = "", failed = false): void {
     webPreferences: { preload: join(app.getAppPath(), "dist", "preload.cjs") },
   });
   replaceWindow(window);
-  void window.loadFile(join(app.getAppPath(), "src", "setup.html"), {
+  void window.loadFile(setupPage(), {
     query: { address, ...(failed ? { failed: "1" } : {}) },
   });
 }
@@ -139,7 +141,8 @@ if (app.requestSingleInstanceLock()) {
 
   ipcMain.handle("connect", (event, address: unknown): boolean => {
     // Only the setup page may change the server.
-    if (!event.senderFrame?.url.startsWith("file:")) return false;
+    const sender = event.senderFrame?.url ?? "";
+    if (!sender.startsWith("file:") || fileURLToPath(sender) !== setupPage()) return false;
     const server = parseServerAddress(address);
     if (!server) return false;
     writeFileSync(settingsPath(), JSON.stringify({ server }));

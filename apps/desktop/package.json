@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
+    "@kyron/config": "workspace:*",
     "electron": "45.8.2",
     "electron-builder": "26.18.0"
   },

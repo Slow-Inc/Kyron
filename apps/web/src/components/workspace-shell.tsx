@@ -839,6 +839,8 @@ export function WorkspaceShell({
             </p>
             <a
               href={installerUrl}
+              target="_blank"
+              rel="noreferrer"
               className="inline-flex min-h-11 items-center rounded-lg border border-slate-300 px-4 font-medium text-slate-700 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               ดาวน์โหลดสำหรับ Windows

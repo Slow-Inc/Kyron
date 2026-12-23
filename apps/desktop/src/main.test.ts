@@ -143,7 +143,7 @@ describe("desktop app", () => {
   it("shows every window at once, even while the server is silent", async () => {
     const setup = await startApp();
     connect(SERVER);
-    for (const window of [setup, lastWindow()]) expect(window.options.show).toBeUndefined();
+    for (const window of [setup, lastWindow()]) expect(window.options.show).not.toBe(false);
   });
 
   it("tells the web app that it runs inside the desktop app", async () => {

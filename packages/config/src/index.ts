@@ -11,6 +11,7 @@ const HttpUrlSchema = z
 const SecureUrlSchema = z
   .string()
   .url("must be a valid URL")
+  // Runs even when url() has failed, so it must not throw.
   .refine((value) => URL.canParse(value) && isSecureUrl(new URL(value)), {
     message: "must use https:// (http:// is allowed only for localhost)",
   });

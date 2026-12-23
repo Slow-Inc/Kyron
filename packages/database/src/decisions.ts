@@ -55,6 +55,9 @@ function normalizeStringList(values: readonly string[]): string[] {
 /**
  * Requires every `kyron:` source to exist and be visible to the current user under RLS. Decisions
  * count only once confirmed, so a draft cannot be its own evidence. Other links are not checked.
+ *
+ * The sources are not locked: a document may be revoked right after the approval anyway, and
+ * `FOR SHARE` also needs the UPDATE policy, which hides documents the user may only read.
  */
 async function assertKyronSourcesExist(tx: SqlExecutor, locators: string[]): Promise<void> {
   const internal = locators.filter((locator) => /^kyron:/i.test(locator));

@@ -1,7 +1,7 @@
 import { PGlite } from "@electric-sql/pglite";
 import { parseApiConfig } from "@kyron/config";
 import type { DecisionRecord } from "@kyron/contracts";
-import { applyMigrations } from "@kyron/database";
+import { applyMigrations, uploadDocumentRevision } from "@kyron/database";
 import { describe, expect, it } from "vitest";
 import { buildApp } from "./app.ts";
 
@@ -26,22 +26,26 @@ async function createSeededDb() {
       ('mem-2', 'ws-1', 'proj-alpha', 'user-reviewer', 'maintainer'),
       ('mem-3', 'ws-1', 'proj-alpha', 'user-viewer', 'viewer'),
       ('mem-4', 'ws-1', 'proj-beta', 'user-other', 'owner');
-
-    INSERT INTO documents (id, workspace_id, project_id, title, created_by) VALUES
-      ('doc-1', 'ws-1', 'proj-alpha', 'Sync Architecture', 'user-lead');
-    INSERT INTO document_revisions
-      (id, workspace_id, project_id, document_id, revision_number, filename, mime_type,
-       size_bytes, sha256, source_locator, content, uploaded_by)
-    SELECT 'rev-' || n, 'ws-1', 'proj-alpha', 'doc-1', n, 'sync.md', 'text/markdown', 4, 'sha',
-           'kyron://projects/proj-alpha/documents/doc-1/revisions/' || n, 'Sync', 'user-lead'
-    FROM generate_series(1, 2) AS n;
   `);
-  return db;
+  const first = await uploadDocumentRevision(db, "user-lead", "proj-alpha", {
+    title: "Sync Architecture",
+    filename: "sync.md",
+    mimeType: "text/markdown",
+    content: "Scheduled polling every 5 minutes.",
+  });
+  const second = await uploadDocumentRevision(db, "user-lead", "proj-alpha", {
+    documentId: first.documentId,
+    title: "Sync Architecture",
+    filename: "sync.md",
+    mimeType: "text/markdown",
+    content: "Signed GitHub webhooks.",
+  });
+  return { db, sourceV1: first.sourceLocator, sourceV2: second.sourceLocator };
 }
 
 describe("P4-03 (#44): Decision Memory confirmation, superseding & historical preservation", () => {
   it("blocks confirming drafts without reviewer or source, and preserves full history when superseded", async () => {
-    const db = await createSeededDb();
+    const { db, sourceV1, sourceV2 } = await createSeededDb();
     const config = parseApiConfig({
       KYRON_ENV: "test",
       KYRON_SESSION_SECRET: "test-decisions-secret-0123456789ab",
@@ -90,7 +94,7 @@ describe("P4-03 (#44): Decision Memory confirmation, superseding & historical pr
         url: `/api/v1/projects/proj-alpha/decisions/${draft.id}/confirm`,
         headers: { authorization: `Bearer ${leadToken}` },
         payload: {
-          sourceLocators: ["kyron://projects/proj-alpha/documents/doc-1/revisions/1"],
+          sourceLocators: [sourceV1],
         },
       });
       expect(noReviewerRes.statusCode).toBe(400);
@@ -113,7 +117,7 @@ describe("P4-03 (#44): Decision Memory confirmation, superseding & historical pr
         headers: { authorization: `Bearer ${leadToken}` },
         payload: {
           reviewerId: "user-other",
-          sourceLocators: ["kyron://projects/proj-alpha/documents/doc-1/revisions/1"],
+          sourceLocators: [sourceV1],
         },
       });
       expect(foreignReviewerRes.statusCode).toBe(400);
@@ -128,7 +132,7 @@ describe("P4-03 (#44): Decision Memory confirmation, superseding & historical pr
           decision: "Use signed webhooks",
           rationale: "Lower latency",
           alternatives: ["Polling"],
-          sourceLocators: ["kyron://projects/proj-alpha/documents/doc-1/revisions/2"],
+          sourceLocators: [sourceV2],
           reviewerId: "user-reviewer",
         },
       });
@@ -142,16 +146,14 @@ describe("P4-03 (#44): Decision Memory confirmation, superseding & historical pr
         payload: {
           reviewerId: "user-reviewer",
           effectiveAt: "2026-10-01T09:00:00.000Z",
-          sourceLocators: ["kyron://projects/proj-alpha/documents/doc-1/revisions/1"],
+          sourceLocators: [sourceV1],
         },
       });
       expect(confirmRes.statusCode).toBe(200);
       const { decision: rev1Confirmed } = confirmRes.json() as { decision: DecisionRecord };
       expect(rev1Confirmed.status).toBe("confirmed");
       expect(rev1Confirmed.reviewerId).toBe("user-reviewer");
-      expect(rev1Confirmed.sourceLocators).toEqual([
-        "kyron://projects/proj-alpha/documents/doc-1/revisions/1",
-      ]);
+      expect(rev1Confirmed.sourceLocators).toEqual([sourceV1]);
 
       // Confirming again returns 409.
       const reconfirmRes = await app.inject({
@@ -160,7 +162,7 @@ describe("P4-03 (#44): Decision Memory confirmation, superseding & historical pr
         headers: { authorization: `Bearer ${reviewerToken}` },
         payload: {
           reviewerId: "user-reviewer",
-          sourceLocators: ["kyron://projects/proj-alpha/documents/doc-1/revisions/1"],
+          sourceLocators: [sourceV1],
         },
       });
       expect(reconfirmRes.statusCode).toBe(409);
@@ -175,10 +177,7 @@ describe("P4-03 (#44): Decision Memory confirmation, superseding & historical pr
           decision: "Use signed GitHub App webhooks with polling fallback",
           rationale: "Polling added 5-minute staleness during release windows",
           alternatives: ["Polling every 1 minute", "Webhooks only without fallback"],
-          sourceLocators: [
-            "kyron://projects/proj-alpha/documents/doc-1/revisions/2",
-            "https://github.com/Slow-Inc/atlas-auth/pull/42",
-          ],
+          sourceLocators: [sourceV2, "https://github.com/Slow-Inc/atlas-auth/pull/42"],
           reviewerId: "user-lead",
           effectiveAt: "2026-11-15T10:30:00.000Z",
         },
@@ -204,9 +203,7 @@ describe("P4-03 (#44): Decision Memory confirmation, superseding & historical pr
       expect(previous.reviewerId).toBe("user-reviewer");
       expect(previous.rationale).toBe("Simpler initial setup before webhook signing is ready");
       expect(previous.alternatives).toEqual(["GitHub App webhooks", "Manual refresh"]);
-      expect(previous.sourceLocators).toEqual([
-        "kyron://projects/proj-alpha/documents/doc-1/revisions/1",
-      ]);
+      expect(previous.sourceLocators).toEqual([sourceV1]);
 
       // 8. Viewer can read full decision history, cannot create/confirm/supersede (403).
       const viewerListRes = await app.inject({
@@ -244,7 +241,7 @@ describe("P4-03 (#44): Decision Memory confirmation, superseding & historical pr
           title: "Duplicate draft",
           decision: "Try to bypass supersede",
           rationale: "Should fail with 409",
-          sourceLocators: ["kyron://projects/proj-alpha/documents/doc-1/revisions/2"],
+          sourceLocators: [sourceV2],
         },
       });
       expect(secondDraftRes.statusCode).toBe(201);
@@ -283,7 +280,7 @@ describe("P4-03 (#44): Decision Memory confirmation, superseding & historical pr
           title: "Unauthorized supersede",
           decision: "Should fail",
           rationale: "Viewer cannot supersede",
-          sourceLocators: ["kyron://projects/proj-alpha/documents/doc-1/revisions/2"],
+          sourceLocators: [sourceV2],
           reviewerId: "user-lead",
         },
       });
@@ -297,7 +294,7 @@ describe("P4-03 (#44): Decision Memory confirmation, superseding & historical pr
           title: "Cross-project supersede",
           decision: "Should fail",
           rationale: "Non-member cannot supersede",
-          sourceLocators: ["kyron://projects/proj-alpha/documents/doc-1/revisions/2"],
+          sourceLocators: [sourceV2],
           reviewerId: "user-lead",
         },
       });
@@ -333,7 +330,7 @@ describe("P4-03 (#44): Decision Memory confirmation, superseding & historical pr
           title: "Invalid reviewer supersede",
           decision: "Should fail",
           rationale: "Reviewer is not the signed-in user",
-          sourceLocators: ["kyron://projects/proj-alpha/documents/doc-1/revisions/2"],
+          sourceLocators: [sourceV2],
           reviewerId: "user-other",
         },
       });
@@ -347,7 +344,7 @@ describe("P4-03 (#44): Decision Memory confirmation, superseding & historical pr
           title: "Backdated supersede",
           decision: "Should fail",
           rationale: "Earlier than existing effectiveAt",
-          sourceLocators: ["kyron://projects/proj-alpha/documents/doc-1/revisions/2"],
+          sourceLocators: [sourceV2],
           reviewerId: "user-lead",
           effectiveAt: "2026-09-01T00:00:00+07:00",
         },

@@ -6,6 +6,7 @@ import {
 } from "@kyron/contracts";
 import { AccessDeniedError } from "./access.ts";
 import { type SqlExecutor, withUserContext } from "./migrate.ts";
+import { requireProjectManager, requireProjectWorkspace } from "./project-helpers.ts";
 
 export type GitHubInstallationVerifier = (
   input: BindGitHubRepoRequest,
@@ -31,28 +32,6 @@ function mapBinding(row: GitHubBindingRow): GitHubRepoBinding {
     accessMode: row.access_mode,
     status: row.status,
   });
-}
-
-async function requireProjectWorkspace(tx: SqlExecutor, projectId: string): Promise<string> {
-  const result = await tx.query<{ workspace_id: string }>(
-    `SELECT workspace_id FROM projects WHERE id = $1`,
-    [projectId],
-  );
-  const project = result.rows[0];
-  if (!project) throw new AccessDeniedError("Project not found or not accessible");
-  return project.workspace_id;
-}
-
-async function requireProjectManager(tx: SqlExecutor, projectId: string): Promise<void> {
-  const result = await tx.query<{ is_manager: boolean }>(
-    `SELECT kyron_is_project_manager($1) AS is_manager`,
-    [projectId],
-  );
-  if (!result.rows[0]?.is_manager) {
-    throw new AccessDeniedError(
-      "Only project owners or maintainers can manage GitHub repository bindings",
-    );
-  }
 }
 
 export async function bindGitHubRepository(

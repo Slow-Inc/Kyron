@@ -374,13 +374,18 @@ describe("Security hardening regressions", () => {
           ),
         );
       await expect(insertAs("user-member", "confirmed")).rejects.toThrow(/row-level security/);
+      await expect(insertAs("user-viewer", "draft")).rejects.toThrow(/row-level security/);
       await expect(insertAs("user-member", "draft")).resolves.toBeDefined();
       await expect(insertAs("user-maint", "confirmed")).resolves.toBeDefined();
     });
 
     it("accepts KYRON sources that exist and external links", async () => {
       const { sourceLocator } = await uploadDocument("user-member");
+      // Read access to the other project is enough to cite its documents.
+      const elsewhere = await uploadDocument("user-owner", "proj-2");
       await db.exec(`
+        UPDATE project_memberships SET role = 'viewer'
+        WHERE project_id = 'proj-2' AND user_id = 'user-maint';
         INSERT INTO features (id, workspace_id, project_id, title, status)
         VALUES ('feat-1', 'ws-1', 'proj-1', 'Cache', 'planned');
       `);
@@ -388,6 +393,7 @@ describe("Security hardening regressions", () => {
       const sources = [
         sourceLocator,
         `${sourceLocator}#p=1`,
+        elsewhere.sourceLocator,
         "kyron://projects/proj-1/features/feat-1",
         "https://example.com/not-checked",
       ];

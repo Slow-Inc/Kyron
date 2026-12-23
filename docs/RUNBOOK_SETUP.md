@@ -30,7 +30,7 @@
    bun run smoke
    ```
 
-4. Run the full verification suite (docs lint, Biome lint, TypeScript typecheck across all 7 packages, and full Vitest suite):
+4. Run the full verification suite (docs lint, Biome lint, TypeScript typecheck across all packages, apps and `tests/`, and full Vitest suite):
 
    ```bash
    bun run verify

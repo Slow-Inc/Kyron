@@ -40,6 +40,7 @@ import {
   assignOrUpdateTeamMember,
   bindGitHubRepository,
   bookApprovedSchedulingRequest,
+  buildDocumentStoragePath,
   type CalendarBookingProvider,
   type CardDeliveryTransport,
   ConflictError,
@@ -52,6 +53,7 @@ import {
   createMeetingSession,
   createSchedulingRequest,
   createTask,
+  type DocumentBlobStorage,
   deleteApiPlan,
   deleteFeature,
   deleteTask,
@@ -111,7 +113,7 @@ import {
 } from "@kyron/database";
 import { type OpenCodeSessionTransport, UsageQuotaTracker } from "@kyron/opencode-client";
 import Fastify, { type FastifyInstance } from "fastify";
-import { issueSessionToken, resolveRequestActor } from "./auth.ts";
+import { issueSessionToken, resolveRequestActor, type SupabaseAuthVerifier } from "./auth.ts";
 import { askKyron } from "./kyron-qa.ts";
 import { getSeededWorkspace } from "./seed.ts";
 
@@ -127,6 +129,8 @@ export interface BuildAppOptions {
   schedulingCardTransport?: CardDeliveryTransport;
   assistantTransport?: OpenCodeSessionTransport;
   assistantQuota?: UsageQuotaTracker;
+  documentStorage?: DocumentBlobStorage;
+  supabaseAuthVerifier?: SupabaseAuthVerifier;
   clock?: () => Date;
 }
 
@@ -154,6 +158,12 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
   const assistantTransport = options.assistantTransport;
   const assistantQuota =
     options.assistantQuota ?? new UsageQuotaTracker({ maxRuns: 30, windowMs: 60_000 });
+  const documentStorage = options.documentStorage;
+  const supabaseAuthVerifier = options.supabaseAuthVerifier;
+  const revisionStoragePath = (
+    projectId: string,
+    rev: { documentId: string; revisionNumber: number; filename: string },
+  ) => buildDocumentStoragePath(projectId, rev.documentId, rev.revisionNumber, rev.filename);
 
   // Preserve raw bytes on webhook route so HMAC-SHA256 is verified against exact wire payload.
   app.addContentTypeParser(
@@ -221,9 +231,40 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     return { token, user };
   });
 
+  app.post("/api/v1/auth/supabase/session", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    if (!supabaseAuthVerifier) {
+      return reply.code(503).send({ error: "Supabase Auth is not configured" });
+    }
+    const authHeader = request.headers.authorization;
+    const body = request.body as { accessToken?: unknown } | null;
+    const rawToken =
+      typeof authHeader === "string" && authHeader.startsWith("Bearer ")
+        ? authHeader.slice("Bearer ".length).trim()
+        : typeof body?.accessToken === "string"
+          ? body.accessToken.trim()
+          : "";
+    if (!rawToken) {
+      return reply.code(400).send({ error: "Supabase access token is required" });
+    }
+
+    const supaUser = await supabaseAuthVerifier.verifyAccessToken(rawToken);
+    if (!supaUser) {
+      return reply.code(401).send({ error: "Invalid or expired Supabase access token" });
+    }
+
+    const user = await findUserByEmail(db, supaUser.email);
+    if (!user) {
+      return reply.code(403).send({ error: "No provisioned KYRON account for this email" });
+    }
+
+    const token = issueSessionToken(user.id, sessionSecret);
+    return { token, user };
+  });
+
   app.post("/api/v1/identities/link", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (actor?.channel !== "web") {
       return reply.code(401).send({ error: "Web session required" });
     }
@@ -245,7 +286,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.delete("/api/v1/identities/:provider/:externalId", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (actor?.channel !== "web") {
       return reply.code(401).send({ error: "Web session required" });
     }
@@ -262,7 +303,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.get("/api/v1/projects", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
 
     const projects = await listAccessibleProjects(db, actor.userId);
@@ -271,7 +312,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.get("/api/v1/projects/:projectId", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
 
     const params = request.params as { projectId?: string };
@@ -285,7 +326,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.put("/api/v1/projects/:projectId/integrations", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
 
     const params = request.params as { projectId?: string };
@@ -313,7 +354,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.post("/api/v1/projects/:projectId/members/:targetUserId/revoke", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
 
     const params = request.params as { projectId?: string; targetUserId?: string };
@@ -340,7 +381,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.get("/api/v1/projects/:projectId/features", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId } = request.params as { projectId?: string };
     if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
@@ -355,7 +396,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.post("/api/v1/projects/:projectId/features", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId } = request.params as { projectId?: string };
     if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
@@ -373,7 +414,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.patch("/api/v1/projects/:projectId/features/:featureId", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId, featureId } = request.params as { projectId?: string; featureId?: string };
     if (!projectId || !featureId)
@@ -393,7 +434,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.delete("/api/v1/projects/:projectId/features/:featureId", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId, featureId } = request.params as { projectId?: string; featureId?: string };
     if (!projectId || !featureId)
@@ -410,7 +451,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.get("/api/v1/projects/:projectId/tasks", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId } = request.params as { projectId?: string };
     if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
@@ -425,7 +466,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.post("/api/v1/projects/:projectId/tasks", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId } = request.params as { projectId?: string };
     if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
@@ -443,7 +484,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.patch("/api/v1/projects/:projectId/tasks/:taskId", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId, taskId } = request.params as { projectId?: string; taskId?: string };
     if (!projectId || !taskId) return reply.code(400).send({ error: "Missing route parameters" });
@@ -462,7 +503,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.delete("/api/v1/projects/:projectId/tasks/:taskId", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId, taskId } = request.params as { projectId?: string; taskId?: string };
     if (!projectId || !taskId) return reply.code(400).send({ error: "Missing route parameters" });
@@ -478,7 +519,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.get("/api/v1/projects/:projectId/api-plans", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId } = request.params as { projectId?: string };
     if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
@@ -493,7 +534,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.get("/api/v1/projects/:projectId/api-plans/:planId", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId, planId } = request.params as { projectId?: string; planId?: string };
     if (!projectId || !planId) return reply.code(400).send({ error: "Missing route parameters" });
@@ -509,7 +550,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.post("/api/v1/projects/:projectId/api-plans", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId } = request.params as { projectId?: string };
     if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
@@ -528,7 +569,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.patch("/api/v1/projects/:projectId/api-plans/:planId", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId, planId } = request.params as { projectId?: string; planId?: string };
     if (!projectId || !planId) return reply.code(400).send({ error: "Missing route parameters" });
@@ -547,7 +588,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.delete("/api/v1/projects/:projectId/api-plans/:planId", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId, planId } = request.params as { projectId?: string; planId?: string };
     if (!projectId || !planId) return reply.code(400).send({ error: "Missing route parameters" });
@@ -563,7 +604,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.get("/api/v1/projects/:projectId/audit", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId } = request.params as { projectId?: string };
     if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
@@ -578,7 +619,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.get("/api/v1/projects/:projectId/github/repositories", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId } = request.params as { projectId?: string };
     if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
@@ -593,7 +634,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.post("/api/v1/projects/:projectId/github/repositories", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId } = request.params as { projectId?: string };
     if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
@@ -618,7 +659,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     "/api/v1/projects/:projectId/github/repositories/:bindingId/revoke",
     async (request, reply) => {
       if (!db) return reply.code(503).send({ error: "Database not configured" });
-      const actor = await resolveRequestActor(request, db, sessionSecret);
+      const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
       if (!actor) return reply.code(401).send({ error: "Authentication required" });
       const { projectId, bindingId } = request.params as {
         projectId?: string;
@@ -642,7 +683,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     "/api/v1/projects/:projectId/github/repositories/:repositoryId/access",
     async (request, reply) => {
       if (!db) return reply.code(503).send({ error: "Database not configured" });
-      const actor = await resolveRequestActor(request, db, sessionSecret);
+      const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
       if (!actor) return reply.code(401).send({ error: "Authentication required" });
       const { projectId, repositoryId } = request.params as {
         projectId?: string;
@@ -674,7 +715,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       if (!githubSyncSource) {
         return reply.code(503).send({ error: "GitHub sync source not configured" });
       }
-      const actor = await resolveRequestActor(request, db, sessionSecret);
+      const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
       if (!actor) return reply.code(401).send({ error: "Authentication required" });
       const { projectId, repositoryId } = request.params as {
         projectId?: string;
@@ -702,7 +743,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.get("/api/v1/projects/:projectId/github/activity", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId } = request.params as { projectId?: string };
     if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
@@ -859,7 +900,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.post("/api/v1/projects/:projectId/api-plans/:planId/evidence", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId, planId } = request.params as { projectId?: string; planId?: string };
     if (!projectId || !planId) return reply.code(400).send({ error: "Missing route parameters" });
@@ -882,7 +923,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.get("/api/v1/projects/:projectId/api-plans/:planId/readiness", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId, planId } = request.params as { projectId?: string; planId?: string };
     if (!projectId || !planId) return reply.code(400).send({ error: "Missing route parameters" });
@@ -897,7 +938,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.get("/api/v1/projects/:projectId/progress", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId } = request.params as { projectId?: string };
     if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
@@ -924,7 +965,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     if (!assistantTransport) {
       return reply.code(503).send({ error: "KYRON assistant transport not configured" });
     }
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId } = request.params as { projectId?: string };
     if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
@@ -989,7 +1030,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.get("/api/v1/projects/:projectId/documents/search", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId } = request.params as { projectId?: string };
     if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
@@ -1025,7 +1066,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.post("/api/v1/projects/:projectId/documents/revisions", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId } = request.params as { projectId?: string };
     if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
@@ -1033,6 +1074,24 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     if (!parsed.success) return reply.code(400).send({ error: "Invalid document upload payload" });
     try {
       const revision = await uploadDocumentRevision(db, actor.userId, projectId, parsed.data);
+      if (documentStorage) {
+        const storagePath = buildDocumentStoragePath(
+          projectId,
+          revision.documentId,
+          revision.revisionNumber,
+          revision.filename,
+        );
+        try {
+          await documentStorage.uploadObject({
+            path: storagePath,
+            content: Buffer.from(parsed.data.content, "utf8"),
+            mimeType: revision.mimeType,
+          });
+        } catch (storageError) {
+          await revokeDocumentRevision(db, actor.userId, projectId, revision.id).catch(() => {});
+          throw storageError;
+        }
+      }
       return reply.code(201).send({ revision });
     } catch (error) {
       if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
@@ -1044,7 +1103,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.get("/api/v1/projects/:projectId/documents/revisions", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId } = request.params as { projectId?: string };
     if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
@@ -1068,7 +1127,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.get("/api/v1/projects/:projectId/documents/revisions/:revisionId", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId, revisionId } = request.params as {
       projectId?: string;
@@ -1086,11 +1145,14 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     }
   });
 
-  app.post(
-    "/api/v1/projects/:projectId/documents/revisions/:revisionId/revoke",
+  app.get(
+    "/api/v1/projects/:projectId/documents/revisions/:revisionId/signed-url",
     async (request, reply) => {
       if (!db) return reply.code(503).send({ error: "Database not configured" });
-      const actor = await resolveRequestActor(request, db, sessionSecret);
+      if (!documentStorage) {
+        return reply.code(503).send({ error: "Document object storage not configured" });
+      }
+      const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
       if (!actor) return reply.code(401).send({ error: "Authentication required" });
       const { projectId, revisionId } = request.params as {
         projectId?: string;
@@ -1100,8 +1162,64 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
         return reply.code(400).send({ error: "Missing route parameters" });
       }
       try {
+        // Enforce PostgreSQL RLS & active status BEFORE issuing any signed URL.
+        const revision = await getDocumentRevision(db, actor.userId, projectId, revisionId);
+        const path = buildDocumentStoragePath(
+          projectId,
+          revision.documentId,
+          revision.revisionNumber,
+          revision.filename,
+        );
+        const signed = await documentStorage.createSignedUrl({ path, expiresInSeconds: 300 });
+        return {
+          signedUrl: signed.signedUrl,
+          expiresAt: signed.expiresAt,
+          bucket: documentStorage.bucket,
+          path,
+          sourceLocator: revision.sourceLocator,
+        };
+      } catch (error) {
+        if (error instanceof AccessDeniedError) {
+          return reply.code(403).send({ error: error.message });
+        }
+        throw error;
+      }
+    },
+  );
+
+  app.post(
+    "/api/v1/projects/:projectId/documents/revisions/:revisionId/revoke",
+    async (request, reply) => {
+      if (!db) return reply.code(503).send({ error: "Database not configured" });
+      const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
+      if (!actor) return reply.code(401).send({ error: "Authentication required" });
+      const { projectId, revisionId } = request.params as {
+        projectId?: string;
+        revisionId?: string;
+      };
+      if (!projectId || !revisionId) {
+        return reply.code(400).send({ error: "Missing route parameters" });
+      }
+      try {
+        let storagePath: string | null = null;
+        if (documentStorage) {
+          try {
+            const rev = await getDocumentRevision(db, actor.userId, projectId, revisionId);
+            storagePath = buildDocumentStoragePath(
+              projectId,
+              rev.documentId,
+              rev.revisionNumber,
+              rev.filename,
+            );
+          } catch {
+            // Let revokeDocumentRevision enforce exact editor/404/403 semantics.
+          }
+        }
         const revoked = await revokeDocumentRevision(db, actor.userId, projectId, revisionId);
         if (!revoked) return reply.code(404).send({ error: "Revision not found" });
+        if (documentStorage && storagePath) {
+          await documentStorage.deleteObject({ path: storagePath }).catch(() => {});
+        }
         return { revoked: true };
       } catch (error) {
         if (error instanceof AccessDeniedError)
@@ -1113,7 +1231,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.get("/api/v1/projects/:projectId/decisions", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId } = request.params as { projectId?: string };
     if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
@@ -1138,7 +1256,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.post("/api/v1/projects/:projectId/decisions", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId } = request.params as { projectId?: string };
     if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
@@ -1156,7 +1274,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.post("/api/v1/projects/:projectId/decisions/:decisionId/confirm", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId, decisionId } = request.params as {
       projectId?: string;
@@ -1192,7 +1310,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     "/api/v1/projects/:projectId/decisions/:decisionId/supersede",
     async (request, reply) => {
       if (!db) return reply.code(503).send({ error: "Database not configured" });
-      const actor = await resolveRequestActor(request, db, sessionSecret);
+      const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
       if (!actor) return reply.code(401).send({ error: "Authentication required" });
       const { projectId, decisionId } = request.params as {
         projectId?: string;
@@ -1230,7 +1348,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     if (!calendarEncryptionSecret) {
       return reply.code(503).send({ error: "Calendar encryption secret not configured" });
     }
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const parsed = ConnectGoogleCalendarRequestSchema.safeParse(request.body);
     if (!parsed.success) {
@@ -1253,7 +1371,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.get("/api/v1/calendar/google/status", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const connection = await getCalendarConnectionStatus(db, actor.userId, "google_calendar");
     return { connection };
@@ -1264,7 +1382,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     if (!calendarEncryptionSecret) {
       return reply.code(503).send({ error: "Calendar encryption secret not configured" });
     }
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     try {
       const active = await assertActiveCalendarCredentials(
@@ -1286,7 +1404,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.post("/api/v1/calendar/google/revoke", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const revoked = await revokeCalendarConnection(db, actor.userId, "google_calendar");
     if (!revoked) return reply.code(404).send({ error: "No active Google Calendar connection" });
@@ -1301,7 +1419,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     if (!freeBusyProvider) {
       return reply.code(503).send({ error: "Free/busy provider not configured" });
     }
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId } = request.params as { projectId?: string };
     if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
@@ -1324,7 +1442,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.post("/api/v1/projects/:projectId/scheduling/requests", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId } = request.params as { projectId?: string };
     if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
@@ -1344,7 +1462,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.get("/api/v1/projects/:projectId/scheduling/requests", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId } = request.params as { projectId?: string };
     if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
@@ -1361,7 +1479,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     "/api/v1/projects/:projectId/scheduling/requests/:requestId/respond",
     async (request, reply) => {
       if (!db) return reply.code(503).send({ error: "Database not configured" });
-      const actor = await resolveRequestActor(request, db, sessionSecret);
+      const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
       if (!actor) return reply.code(401).send({ error: "Authentication required" });
       const { projectId, requestId } = request.params as {
         projectId?: string;
@@ -1405,7 +1523,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       if (!freeBusyProvider || !calendarBookingProvider) {
         return reply.code(503).send({ error: "Calendar booking providers not configured" });
       }
-      const actor = await resolveRequestActor(request, db, sessionSecret);
+      const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
       if (!actor) return reply.code(401).send({ error: "Authentication required" });
       const { projectId, requestId } = request.params as {
         projectId?: string;
@@ -1443,7 +1561,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.get("/api/v1/inbox/scheduling", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const query = request.query as { projectId?: unknown };
     if (query.projectId !== undefined && typeof query.projectId !== "string") {
@@ -1462,7 +1580,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       if (!schedulingCardTransport) {
         return reply.code(503).send({ error: "Scheduling card transport not configured" });
       }
-      const actor = await resolveRequestActor(request, db, sessionSecret);
+      const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
       if (!actor) return reply.code(401).send({ error: "Authentication required" });
       const { projectId, requestId } = request.params as {
         projectId?: string;
@@ -1502,7 +1620,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.get("/api/v1/my-work", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const query = request.query as { projectId?: unknown };
     if (query.projectId !== undefined && typeof query.projectId !== "string") {
@@ -1521,7 +1639,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.get("/api/v1/projects/:projectId/team/admin", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId } = request.params as { projectId?: string };
     if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
@@ -1536,7 +1654,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.post("/api/v1/projects/:projectId/team/members", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId } = request.params as { projectId?: string };
     if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
@@ -1558,7 +1676,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     "/api/v1/projects/:projectId/team/members/:targetUserId/revoke",
     async (request, reply) => {
       if (!db) return reply.code(503).send({ error: "Database not configured" });
-      const actor = await resolveRequestActor(request, db, sessionSecret);
+      const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
       if (!actor) return reply.code(401).send({ error: "Authentication required" });
       const { projectId, targetUserId } = request.params as {
         projectId?: string;
@@ -1583,7 +1701,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.post("/api/v1/projects/:projectId/meetings", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId } = request.params as { projectId?: string };
     if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
@@ -1601,7 +1719,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.get("/api/v1/projects/:projectId/meetings", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId } = request.params as { projectId?: string };
     if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
@@ -1616,7 +1734,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.post("/api/v1/projects/:projectId/meetings/:meetingId/consent", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId, meetingId } = request.params as { projectId?: string; meetingId?: string };
     if (!projectId || !meetingId)
@@ -1644,7 +1762,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     "/api/v1/projects/:projectId/meetings/:meetingId/tracks/finalize",
     async (request, reply) => {
       if (!db) return reply.code(503).send({ error: "Database not configured" });
-      const actor = await resolveRequestActor(request, db, sessionSecret);
+      const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
       if (!actor) return reply.code(401).send({ error: "Authentication required" });
       const { projectId, meetingId } = request.params as { projectId?: string; meetingId?: string };
       if (!projectId || !meetingId)
@@ -1672,7 +1790,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.post("/api/v1/projects/:projectId/meetings/:meetingId/transcript", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId, meetingId } = request.params as { projectId?: string; meetingId?: string };
     if (!projectId || !meetingId)
@@ -1709,7 +1827,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     "/api/v1/projects/:projectId/meetings/:meetingId/transcript",
     async (request, reply) => {
       if (!db) return reply.code(503).send({ error: "Database not configured" });
-      const actor = await resolveRequestActor(request, db, sessionSecret);
+      const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
       if (!actor) return reply.code(401).send({ error: "Authentication required" });
       const { projectId, meetingId } = request.params as { projectId?: string; meetingId?: string };
       if (!projectId || !meetingId)
@@ -1737,7 +1855,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.post("/api/v1/projects/:projectId/meetings/:meetingId/minutes", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId, meetingId } = request.params as { projectId?: string; meetingId?: string };
     if (!projectId || !meetingId)
@@ -1765,7 +1883,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     "/api/v1/projects/:projectId/meetings/minutes/:minutesId/review",
     async (request, reply) => {
       if (!db) return reply.code(503).send({ error: "Database not configured" });
-      const actor = await resolveRequestActor(request, db, sessionSecret);
+      const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
       if (!actor) return reply.code(401).send({ error: "Authentication required" });
       const { projectId, minutesId } = request.params as {
         projectId?: string;
@@ -1777,6 +1895,29 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       const parsed = ReviewMeetingMinutesRequestSchema.safeParse(request.body);
       if (!parsed.success) return reply.code(400).send({ error: "Invalid review payload" });
       try {
+        // Pre-resolve the exact storage path before retract/expire revokes the active document revision.
+        let preRevokeStoragePath: string | null = null;
+        if (
+          documentStorage &&
+          (parsed.data.action === "retract" || parsed.data.action === "expire")
+        ) {
+          try {
+            const history = await listProjectMeetingHistory(db, actor.userId, projectId);
+            const targetMinutes = history.flatMap((h) => h.minutes).find((m) => m.id === minutesId);
+            if (targetMinutes?.publishedDocumentRevisionId) {
+              const rev = await getDocumentRevision(
+                db,
+                actor.userId,
+                projectId,
+                targetMinutes.publishedDocumentRevisionId,
+              );
+              preRevokeStoragePath = revisionStoragePath(projectId, rev);
+            }
+          } catch {
+            // Let reviewMeetingMinutes enforce exact status/auth errors.
+          }
+        }
+
         const minutes = await reviewMeetingMinutes(
           db,
           actor.userId,
@@ -1784,6 +1925,35 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
           minutesId,
           parsed.data,
         );
+        if (documentStorage && minutes.publishedDocumentRevisionId) {
+          if (parsed.data.action === "publish") {
+            const rev = await getDocumentRevision(
+              db,
+              actor.userId,
+              projectId,
+              minutes.publishedDocumentRevisionId,
+            );
+            const storagePath = revisionStoragePath(projectId, rev);
+            try {
+              await documentStorage.uploadObject({
+                path: storagePath,
+                content: Buffer.from(rev.content, "utf8"),
+                mimeType: rev.mimeType,
+              });
+            } catch (storageError) {
+              await reviewMeetingMinutes(db, actor.userId, projectId, minutesId, {
+                action: "retract",
+                reviewerId: actor.userId,
+              }).catch(() => {});
+              throw storageError;
+            }
+          } else if (
+            (parsed.data.action === "retract" || parsed.data.action === "expire") &&
+            preRevokeStoragePath
+          ) {
+            await documentStorage.deleteObject({ path: preRevokeStoragePath }).catch(() => {});
+          }
+        }
         return { minutes };
       } catch (error) {
         if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
@@ -1798,7 +1968,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.post("/api/v1/projects/:projectId/meetings/suggest", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    const actor = await resolveRequestActor(request, db, sessionSecret);
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId } = request.params as { projectId?: string };
     if (!projectId) return reply.code(400).send({ error: "Missing projectId" });

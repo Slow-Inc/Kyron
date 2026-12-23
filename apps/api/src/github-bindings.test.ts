@@ -117,6 +117,9 @@ describe("P2-01 (#32): Read-only GitHub installation and repository binding", ()
         },
       });
       expect(memberBind.statusCode).toBe(403);
+      expect(memberBind.json()).toMatchObject({
+        error: "Owner or maintainer role required for this project",
+      });
 
       const memberRevoke = await app.inject({
         method: "POST",

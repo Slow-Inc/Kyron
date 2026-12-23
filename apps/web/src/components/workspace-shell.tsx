@@ -11,6 +11,7 @@ import type {
   SeededWorkspace,
 } from "@kyron/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { draftApproval, isProjectManager } from "../lib/decision-approval";
 import { buildConfirmDecisionPayload, buildEvidenceTraceChains } from "../lib/evidence-graph";
 import {
   applyRefreshRevoked,
@@ -684,7 +685,7 @@ export function WorkspaceShell({
   }, [syncUrl, tab, switcher.selectedProjectId]);
 
   const activeProject = switcher.activeProject;
-  const isManager = activeProject?.role === "owner" || activeProject?.role === "maintainer";
+  const isManager = isProjectManager(activeProject?.role);
 
   return (
     <div className="mx-auto flex min-h-screen max-w-6xl flex-col overflow-x-hidden md:flex-row">
@@ -1388,6 +1389,13 @@ export function WorkspaceShell({
                                       >
                                         ⚠ {node.label}
                                       </span>
+                                    ) : node.kind === "reference" ? (
+                                      <span
+                                        key={node.locator}
+                                        className="rounded-md bg-slate-200 px-2 py-0.5 font-mono text-[11px] text-slate-800 dark:bg-slate-800 dark:text-slate-200"
+                                      >
+                                        {node.label}
+                                      </span>
                                     ) : (
                                       <button
                                         key={node.locator}
@@ -1402,7 +1410,14 @@ export function WorkspaceShell({
                                 )}
                               </div>
 
-                              {decision.status === "draft" && (
+                              {draftApproval(decision.status, activeProject?.role) ===
+                                "waiting" && (
+                                <p className="mt-3 text-[11px] text-slate-600 dark:text-slate-400">
+                                  รอ owner หรือ maintainer ของโปรเจกต์ยืนยัน
+                                </p>
+                              )}
+                              {draftApproval(decision.status, activeProject?.role) ===
+                                "confirm" && (
                                 <div className="mt-3 flex flex-wrap items-center gap-2">
                                   {decision.sourceLocators.length === 0 && (
                                     <button

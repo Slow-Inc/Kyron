@@ -30,7 +30,7 @@ async function createSeededDb() {
 
     INSERT INTO project_memberships (id, workspace_id, project_id, user_id, role) VALUES
       ('mem-1', 'ws-1', 'proj-alpha', 'user-lead', 'owner'),
-      ('mem-2', 'ws-1', 'proj-alpha', 'user-reviewer', 'member'),
+      ('mem-2', 'ws-1', 'proj-alpha', 'user-reviewer', 'maintainer'),
       ('mem-3', 'ws-1', 'proj-beta', 'user-other', 'owner');
   `);
 
@@ -82,13 +82,19 @@ async function createSeededDb() {
   });
 
   // Confirmed decision in proj-beta (hidden from proj-alpha members)
+  const betaDoc = await uploadDocumentRevision(db, "user-other", "proj-beta", {
+    title: "Beacon Compliance",
+    filename: "beacon.md",
+    mimeType: "text/markdown",
+    content: "Beacon compliance mandate.",
+  });
   const betaDraft = await createDecisionDraft(db, "user-other", "proj-beta", {
     decisionKey: "beta-secret-policy",
     title: "Beacon encryption key rotation",
     decision: "Rotate HSM keys weekly",
     rationale: "Beacon compliance mandate",
     alternatives: [],
-    sourceLocators: ["kyron://projects/proj-beta/documents/doc-b/revisions/1"],
+    sourceLocators: [betaDoc.sourceLocator],
   });
   await confirmDecisionDraft(db, "user-other", "proj-beta", betaDraft.id, {
     reviewerId: "user-other",

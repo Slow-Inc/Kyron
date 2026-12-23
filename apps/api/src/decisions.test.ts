@@ -97,7 +97,7 @@ describe("P4-03 (#44): Decision Memory confirmation, superseding & historical pr
       });
       expect(noSourceRes.statusCode).toBe(400);
 
-      // 4. Reviewer outside the project cannot confirm (400).
+      // 4. Cannot confirm in the name of someone other than the signed-in user (400).
       const foreignReviewerRes = await app.inject({
         method: "POST",
         url: `/api/v1/projects/proj-alpha/decisions/${draft.id}/confirm`,
@@ -322,7 +322,7 @@ describe("P4-03 (#44): Decision Memory confirmation, superseding & historical pr
         payload: {
           title: "Invalid reviewer supersede",
           decision: "Should fail",
-          rationale: "Non-member reviewer",
+          rationale: "Reviewer is not the signed-in user",
           sourceLocators: ["kyron://projects/proj-alpha/documents/doc-1/revisions/2"],
           reviewerId: "user-other",
         },

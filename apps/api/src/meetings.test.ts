@@ -488,7 +488,7 @@ describe("Phase 5 (G5 #47-#53): Meeting consent, private tracks, bilingual trans
       expect(draftMin.proposals[1]?.draftDecisionId).toBeNull();
 
       // --- P5-05 (#51): Publish -> searchable under project RLS; Retract -> disappears immediately ---
-      // Non-member reviewer is rejected (400).
+      // Reviewer other than the signed-in user is rejected (400).
       const badReviewerRes = await app.inject({
         method: "POST",
         url: `/api/v1/projects/proj-alpha/meetings/minutes/${draftMin.id}/review`,

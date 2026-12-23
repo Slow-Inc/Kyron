@@ -89,6 +89,17 @@ describe("Security hardening regressions", () => {
     });
     const draftId = (draftRes.json() as { decision: { id: string } }).decision.id;
 
+    const forgeSupersede = () =>
+      post("user-member", `/decisions/${draftId}/supersede`, {
+        title: "MFA",
+        decision: "Drop MFA",
+        rationale: "Forged",
+        sourceLocators,
+        reviewerId: "user-owner",
+      });
+
+    // A forged reviewer is refused as such, whether the decision is a draft or confirmed.
+    expect((await forgeSupersede()).statusCode).toBe(400);
     const forgedConfirm = await post("user-member", `/decisions/${draftId}/confirm`, {
       reviewerId: "user-owner",
     });
@@ -101,23 +112,12 @@ describe("Security hardening regressions", () => {
     expect(confirmed.json()).toMatchObject({
       decision: { status: "confirmed", reviewerId: "user-owner" },
     });
-    // A forged reviewer is refused as such, whatever state the decision is in.
     const forgedReconfirm = await post("user-member", `/decisions/${draftId}/confirm`, {
       reviewerId: "user-owner",
     });
     expect(forgedReconfirm.statusCode).toBe(400);
 
-    const supersede = {
-      title: "MFA",
-      decision: "Drop MFA",
-      rationale: "Forged",
-      sourceLocators,
-    };
-    const forgedSupersede = await post("user-member", `/decisions/${draftId}/supersede`, {
-      ...supersede,
-      reviewerId: "user-owner",
-    });
-    expect(forgedSupersede.statusCode).toBe(400);
+    expect((await forgeSupersede()).statusCode).toBe(400);
 
     const list = await get("user-viewer", "/decisions");
     expect(list.json()).toMatchObject({ decisions: [{ id: draftId, status: "confirmed" }] });
@@ -225,6 +225,8 @@ describe("Security hardening regressions", () => {
     const tooMany = await upload("a\n\n".repeat(5_001));
     expect(tooMany.statusCode).toBe(400);
     expect((await get("user-member", "/documents/revisions")).json()).toEqual({ revisions: [] });
+    const leftovers = await db.query("SELECT id FROM documents");
+    expect(leftovers.rows).toEqual([]);
 
     expect((await upload("a\n\n".repeat(5_000))).statusCode).toBe(201);
 

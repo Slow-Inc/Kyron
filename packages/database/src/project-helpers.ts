@@ -43,7 +43,7 @@ export async function assertActiveProjectMember(
 
 /**
  * Serializes one kind of change within a project until the transaction ends. Take it before
- * reading anything the change depends on.
+ * reading the state the change is based on, such as the owner count or the latest revision.
  * An advisory lock is used because `SELECT ... FOR UPDATE` also needs the table's UPDATE policy,
  * which silently hides rows from members who may read but not update them.
  */

@@ -18,7 +18,7 @@
 2. **emoji แตกที่ขอบ passage (`packages/database/src/document-search.ts`)**
    - **สาเหตุ:** `chunkDocumentContent` ตัดข้อความตาม UTF-16 code unit จึงตัดกลาง surrogate pair ได้ และแต่ละครึ่งถูกบันทึกเป็น `�`
    - **การแก้:** ถ้าขอบตัดอยู่กลางคู่ ให้เลื่อนทั้งคู่ไป passage ถัดไป
-   - **การยืนยัน:** test ตรวจ snippet `😀tail` พร้อม `charStart` และ `charEnd` และการสุ่มข้อความ 20,000 ชุดด้วย script ชั่วคราวไม่พบ surrogate เดี่ยว ตำแหน่งที่ผิด หรือข้อความที่หาย
+   - **การยืนยัน:** test ตรวจ snippet `😀tail` พร้อม `charStart` และ `charEnd` ส่วน `packages/database/src/document-search.test.ts` ตรวจทุกขอบของข้อความที่ถูกตัดหลายครั้งว่าไม่มี surrogate เดี่ยว ตำแหน่งที่ผิด หรือข้อความที่หาย
 
 ## ทำไมถึงหลุดมาได้
 

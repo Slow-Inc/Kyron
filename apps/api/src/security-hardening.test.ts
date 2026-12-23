@@ -71,6 +71,7 @@ describe("Security hardening regressions", () => {
   function watchLocks(table: string) {
     const statements: { isWrite: boolean; locks: string }[] = [];
     const query = db.query.bind(db);
+    const writesTable = new RegExp(`\\b(INSERT INTO|UPDATE|DELETE FROM)\\s+${table}\\b`, "i");
     vi.spyOn(db, "query").mockImplementation(async (sql, ...rest) => {
       if (sql.includes(table)) {
         const held = await query<{ key: string }>(
@@ -78,7 +79,7 @@ describe("Security hardening regressions", () => {
            WHERE locktype = 'advisory' AND granted`,
         );
         statements.push({
-          isWrite: !/^\s*SELECT/i.test(sql),
+          isWrite: writesTable.test(sql),
           locks: held.rows.map((row) => row.key).join(),
         });
       }

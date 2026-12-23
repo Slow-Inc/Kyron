@@ -810,7 +810,7 @@ export async function reviewMeetingMinutes(
          RETURNING id, meeting_id, project_id, revision_number, summary, proposals,
                    linked_document_locators, linked_segment_ids, linked_decision_ids, status,
                    reviewer_id, published_document_revision_id, expires_at, created_at`,
-        [minutesId, projectId, input.reviewerId, docRev.id],
+        [minutesId, projectId, actorUserId, docRev.id],
       );
       const row = updated.rows[0];
       if (!row) throw new ConflictError("Meeting minutes were concurrently published or modified");
@@ -852,7 +852,7 @@ export async function reviewMeetingMinutes(
        RETURNING id, meeting_id, project_id, revision_number, summary, proposals,
                  linked_document_locators, linked_segment_ids, linked_decision_ids, status,
                  reviewer_id, published_document_revision_id, expires_at, created_at`,
-      [minutesId, projectId, nextStatus, input.reviewerId],
+      [minutesId, projectId, nextStatus, actorUserId],
     );
     const row = updated.rows[0];
     if (!row) throw new AccessDeniedError("Unable to update meeting minutes status");

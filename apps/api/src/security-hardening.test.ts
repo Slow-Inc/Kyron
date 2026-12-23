@@ -69,6 +69,15 @@ describe("Security hardening regressions", () => {
     expect((await get("user-viewer", "/features")).statusCode).toBe(403);
   });
 
+  it("lets owners leave or be revoked while another owner remains", async () => {
+    await db.exec(`
+      UPDATE project_memberships SET role = 'owner' WHERE user_id IN ('user-maint', 'user-member');
+    `);
+    expect((await post("user-owner", "/members/user-maint/revoke")).statusCode).toBe(200);
+    expect((await post("user-owner", "/members/user-owner/revoke")).statusCode).toBe(200);
+    expect((await post("user-member", "/members/user-member/revoke")).statusCode).toBe(400);
+  });
+
   it("only lets the signed-in reviewer confirm or supersede a decision in their own name", async () => {
     const sourceLocators = ["https://example.com/evidence"];
     const draftRes = await post("user-owner", "/decisions", {
@@ -160,6 +169,41 @@ describe("Security hardening regressions", () => {
     expect((await post("user-viewer", "/decisions", draft)).statusCode).toBe(403);
   });
 
+  it("holds a project-wide lock while numbering decision revisions", async () => {
+    // PGlite runs one query at a time, so a race cannot be staged here. Instead the database
+    // itself refuses any new revision written without the lock.
+    await db.exec(`
+      CREATE FUNCTION require_revision_lock() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted) THEN
+          RAISE EXCEPTION 'revision written without lock';
+        END IF;
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER require_revision_lock BEFORE INSERT ON decisions
+        FOR EACH ROW EXECUTE FUNCTION require_revision_lock();
+    `);
+    const content = {
+      title: "Cache",
+      decision: "Use Redis",
+      rationale: "Shared state",
+      sourceLocators: ["https://example.com/evidence"],
+    };
+    const draft = await post("user-member", "/decisions", { ...content, decisionKey: "cache" });
+    expect(draft.statusCode).toBe(201);
+    const { id } = (draft.json() as { decision: { id: string } }).decision;
+
+    const reviewerId = "user-member";
+    const confirmed = await post("user-member", `/decisions/${id}/confirm`, { reviewerId });
+    expect(confirmed.statusCode).toBe(200);
+    const superseded = await post("user-member", `/decisions/${id}/supersede`, {
+      ...content,
+      reviewerId,
+    });
+    expect(superseded.statusCode).toBe(201);
+    expect(superseded.json()).toMatchObject({ current: { revisionNumber: 2 } });
+  });
+
   it("rejects documents that split into too many passages without storing anything", async () => {
     const upload = (content: string) =>
       post("user-member", "/documents/revisions", {
@@ -173,6 +217,8 @@ describe("Security hardening regressions", () => {
     expect(tooMany.statusCode).toBe(400);
     expect((await get("user-member", "/documents/revisions")).json()).toEqual({ revisions: [] });
 
+    expect((await upload("a\n\n".repeat(5_000))).statusCode).toBe(201);
+
     // A large but reasonable document is indexed completely, including text split mid-emoji.
     const paragraphs = Array.from({ length: 1_200 }, (_, i) => `ย่อหน้า "marker${i}end" {x},\\n`);
     const accepted = await upload([...paragraphs, `${"b".repeat(479)}😀tail`].join("\n\n"));
@@ -180,6 +226,10 @@ describe("Security hardening regressions", () => {
     const last = await get("user-viewer", "/documents/search?q=marker1199end");
     expect(last.json()).toMatchObject({
       hits: [{ passageIndex: 1_199, snippet: 'ย่อหน้า "marker1199end" {x},\\n' }],
+    });
+    const afterEmoji = await get("user-viewer", "/documents/search?q=tail");
+    expect(afterEmoji.json()).toMatchObject({
+      hits: [{ passageIndex: 1_201, snippet: expect.stringMatching(/tail$/) }],
     });
   }, 30_000);
 });

@@ -150,22 +150,37 @@ describe("Phase 5 (G5 #47-#53): Meeting consent, private tracks, bilingual trans
       });
       expect(nonParticipantGrant.statusCode).toBe(403);
 
-      // Host + Dev grant consent in round 1 -> capturing.
-      await app.inject({
+      // Host + Dev grant consent concurrently in round 1 -> FOR UPDATE guarantees unanimous capturing.
+      const [hostGrant1, devGrant1] = await Promise.all([
+        app.inject({
+          method: "POST",
+          url: `/api/v1/projects/proj-alpha/meetings/${mtg.id}/consent`,
+          headers: { authorization: `Bearer ${hostToken}` },
+          payload: { eventType: "grant" },
+        }),
+        app.inject({
+          method: "POST",
+          url: `/api/v1/projects/proj-alpha/meetings/${mtg.id}/consent`,
+          headers: { authorization: `Bearer ${devToken}` },
+          payload: { eventType: "grant" },
+        }),
+      ]);
+      expect(hostGrant1.statusCode).toBe(200);
+      expect(devGrant1.statusCode).toBe(200);
+      const grantStates = [
+        (hostGrant1.json() as { meeting: MeetingSession }).meeting.captureState,
+        (devGrant1.json() as { meeting: MeetingSession }).meeting.captureState,
+      ];
+      expect(grantStates).toContain("capturing");
+
+      // member_joined without targetUserId is rejected (400).
+      const missingTargetJoin = await app.inject({
         method: "POST",
         url: `/api/v1/projects/proj-alpha/meetings/${mtg.id}/consent`,
         headers: { authorization: `Bearer ${hostToken}` },
-        payload: { eventType: "grant" },
+        payload: { eventType: "member_joined" },
       });
-      const devGrant1 = await app.inject({
-        method: "POST",
-        url: `/api/v1/projects/proj-alpha/meetings/${mtg.id}/consent`,
-        headers: { authorization: `Bearer ${devToken}` },
-        payload: { eventType: "grant" },
-      });
-      expect((devGrant1.json() as { meeting: MeetingSession }).meeting.captureState).toBe(
-        "capturing",
-      );
+      expect(missingTargetJoin.statusCode).toBe(400);
 
       // New member joins -> IMMEDIATELY blocks capture and advances to round 2 pending revalidation!
       const joinEvent = await app.inject({
@@ -483,12 +498,29 @@ describe("Phase 5 (G5 #47-#53): Meeting consent, private tracks, bilingual trans
       });
       expect(historyRes.statusCode).toBe(200);
       const { history } = historyRes.json() as {
-        history: Array<{ sourceLabel: string; meeting: MeetingSession }>;
+        history: Array<{
+          sourceLabel: string;
+          meeting: MeetingSession;
+          transcriptSegments: TranscriptSegment[];
+        }>;
       };
       expect(history.some((h) => h.sourceLabel === "manual_import")).toBe(true);
       expect(history.some((h) => h.sourceLabel === "live_capture")).toBe(true);
+      const liveEntry = history.find((h) => h.meeting.id === mtg.id);
+      expect(liveEntry?.transcriptSegments).toHaveLength(2);
+      expect(
+        liveEntry?.transcriptSegments.find((s) => s.segmentKey === "seg-1")?.revisionNumber,
+      ).toBe(2);
 
       // --- P5-06b (#53): Silent unless explicitly mentioned; separates suggestions from confirmed facts ---
+      // Outsider gets 403 even when botMentioned is false.
+      const outsiderSuggest = await app.inject({
+        method: "POST",
+        url: "/api/v1/projects/proj-alpha/meetings/suggest",
+        headers: { authorization: `Bearer ${otherToken}` },
+        payload: { message: "Outsider probe", botMentioned: false },
+      });
+      expect(outsiderSuggest.statusCode).toBe(403);
       const silentRes = await app.inject({
         method: "POST",
         url: "/api/v1/projects/proj-alpha/meetings/suggest",

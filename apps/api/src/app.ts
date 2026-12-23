@@ -1726,6 +1726,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
         return { segment };
       } catch (error) {
         if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+        if (error instanceof ConflictError) return reply.code(409).send({ error: error.message });
         if (error instanceof AccessDeniedError)
           return reply.code(403).send({ error: error.message });
         throw error;
@@ -1753,6 +1754,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       return reply.code(201).send({ minutes });
     } catch (error) {
       if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+      if (error instanceof ConflictError) return reply.code(409).send({ error: error.message });
       if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
       throw error;
     }

@@ -250,13 +250,18 @@ export async function recordMeetingConsentEvent(
               retention_days, stop_control, source_kind, expected_participant_ids,
               consent_round, capture_state, block_reason, created_at
        FROM meetings
-       WHERE id = $1 AND project_id = $2`,
+       WHERE id = $1 AND project_id = $2
+       FOR UPDATE`,
       [meetingId, projectId],
     );
     const mtg = mtgRes.rows[0];
     if (!mtg) throw new AccessDeniedError("Meeting not found or not accessible");
     if (mtg.capture_state === "finalized" || mtg.capture_state === "aborted") {
       throw new ConflictError(`Meeting is already ${mtg.capture_state}`);
+    }
+
+    if (input.eventType === "member_joined" && !input.targetUserId) {
+      throw new ValidationError("targetUserId is required for member_joined consent events");
     }
 
     const eventActor =
@@ -850,9 +855,15 @@ export async function listProjectMeetingHistory(
         tx.query<SegmentRow>(
           `SELECT id, meeting_id, segment_key, revision_number, language, speaker_user_id,
                   speaker_uncertain, start_offset_ms, end_offset_ms, text, created_at
-           FROM meeting_transcript_segments
-           WHERE meeting_id = $1
-           ORDER BY start_offset_ms ASC, revision_number ASC`,
+           FROM (
+             SELECT DISTINCT ON (segment_key)
+                    id, meeting_id, segment_key, revision_number, language, speaker_user_id,
+                    speaker_uncertain, start_offset_ms, end_offset_ms, text, created_at
+             FROM meeting_transcript_segments
+             WHERE meeting_id = $1
+             ORDER BY segment_key, revision_number DESC
+           ) latest
+           ORDER BY start_offset_ms ASC, segment_key ASC`,
           [row.id],
         ),
         tx.query<MinutesRow>(
@@ -898,6 +909,15 @@ export async function handleMeetingSuggestionRequest(
       suggestions: Array<{ kind: "suggestion"; label: string; idea: string }>;
     }
 > {
+  await withUserContext(db, actorUserId, async (tx) => {
+    const projectRes = await tx.query<{ id: string }>(`SELECT id FROM projects WHERE id = $1`, [
+      projectId,
+    ]);
+    if (projectRes.rows.length === 0) {
+      throw new AccessDeniedError("Project not found or not accessible");
+    }
+  });
+
   if (!input.botMentioned) {
     return { silent: true };
   }

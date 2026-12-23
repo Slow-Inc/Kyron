@@ -43,30 +43,5 @@ export function createPostgresPoolExecutor(pool: PgPoolLike): SqlExecutor {
         },
       };
     },
-    async transaction<T>(fn: (tx: SqlExecutor) => Promise<T>): Promise<T> {
-      const client = await pool.connect();
-      try {
-        await client.query("BEGIN");
-        const txExecutor: SqlExecutor = {
-          async query<R = Record<string, unknown>>(sql: string, params?: unknown[]) {
-            return client.query<R>(sql, params);
-          },
-          async exec(sql: string) {
-            await client.query(sql);
-          },
-          async transaction<R>(nested: (inner: SqlExecutor) => Promise<R>): Promise<R> {
-            return nested(txExecutor);
-          },
-        };
-        const result = await fn(txExecutor);
-        await client.query("COMMIT");
-        return result;
-      } catch (error) {
-        await client.query("ROLLBACK").catch(() => {});
-        throw error;
-      } finally {
-        client.release();
-      }
-    },
   };
 }

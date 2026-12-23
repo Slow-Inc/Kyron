@@ -369,7 +369,8 @@ export async function finalizePrivateMeetingTracks(
               retention_days, stop_control, source_kind, expected_participant_ids,
               consent_round, capture_state, block_reason, created_at
        FROM meetings
-       WHERE id = $1 AND project_id = $2`,
+       WHERE id = $1 AND project_id = $2
+       FOR UPDATE`,
       [meetingId, projectId],
     );
     const mtg = mtgRes.rows[0];
@@ -418,14 +419,16 @@ export async function finalizePrivateMeetingTracks(
     const updated = await tx.query<MeetingRow>(
       `UPDATE meetings
        SET capture_state = 'finalized', updated_at = now()
-       WHERE id = $1 AND project_id = $2
+       WHERE id = $1 AND project_id = $2 AND capture_state = 'capturing' AND consent_round = $3
        RETURNING id, workspace_id, project_id, host_user_id, title, purpose, audience,
                  retention_days, stop_control, source_kind, expected_participant_ids,
                  consent_round, capture_state, block_reason, created_at`,
-      [meetingId, projectId],
+      [meetingId, projectId, mtg.consent_round],
     );
     const updatedRow = updated.rows[0];
-    if (!updatedRow) throw new AccessDeniedError("Unable to finalize meeting");
+    if (!updatedRow) {
+      throw new ConflictError("Meeting consent state changed concurrently before finalization");
+    }
     return { meeting: mapMeeting(updatedRow, consented), tracks: savedTracks };
   });
 }
@@ -448,7 +451,8 @@ export async function ingestBilingualTranscriptSegments(
     }>(
       `SELECT workspace_id, capture_state, source_kind, expected_participant_ids
        FROM meetings
-       WHERE id = $1 AND project_id = $2`,
+       WHERE id = $1 AND project_id = $2
+       FOR UPDATE`,
       [meetingId, projectId],
     );
     const mtg = mtgRes.rows[0];
@@ -560,33 +564,41 @@ export async function correctTranscriptSegment(
     }
 
     const nextRev = prev.revision_number + 1;
-    const inserted = await tx.query<SegmentRow>(
-      `INSERT INTO meeting_transcript_segments
-         (id, workspace_id, project_id, meeting_id, segment_key, revision_number, language,
-          speaker_user_id, speaker_uncertain, start_offset_ms, end_offset_ms, text, idempotency_key, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-       RETURNING id, meeting_id, segment_key, revision_number, language, speaker_user_id,
-                 speaker_uncertain, start_offset_ms, end_offset_ms, text, created_at`,
-      [
-        `mseg-${randomUUID()}`,
-        prev.workspace_id,
-        projectId,
-        meetingId,
-        prev.segment_key,
-        nextRev,
-        input.language ?? prev.language,
-        input.speakerUserId !== undefined ? input.speakerUserId : prev.speaker_user_id,
-        input.speakerUncertain !== undefined ? input.speakerUncertain : prev.speaker_uncertain,
-        prev.start_offset_ms,
-        prev.end_offset_ms,
-        input.text,
-        `corr:${meetingId}:${prev.segment_key}:r${nextRev}:${randomUUID()}`,
-        actorUserId,
-      ],
-    );
-    const row = inserted.rows[0];
-    if (!row) throw new AccessDeniedError("Unable to store transcript correction");
-    return mapSegment(row);
+    try {
+      const inserted = await tx.query<SegmentRow>(
+        `INSERT INTO meeting_transcript_segments
+           (id, workspace_id, project_id, meeting_id, segment_key, revision_number, language,
+            speaker_user_id, speaker_uncertain, start_offset_ms, end_offset_ms, text, idempotency_key, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+         RETURNING id, meeting_id, segment_key, revision_number, language, speaker_user_id,
+                   speaker_uncertain, start_offset_ms, end_offset_ms, text, created_at`,
+        [
+          `mseg-${randomUUID()}`,
+          prev.workspace_id,
+          projectId,
+          meetingId,
+          prev.segment_key,
+          nextRev,
+          input.language ?? prev.language,
+          input.speakerUserId !== undefined ? input.speakerUserId : prev.speaker_user_id,
+          input.speakerUncertain !== undefined ? input.speakerUncertain : prev.speaker_uncertain,
+          prev.start_offset_ms,
+          prev.end_offset_ms,
+          input.text,
+          `corr:${meetingId}:${prev.segment_key}:r${nextRev}:${randomUUID()}`,
+          actorUserId,
+        ],
+      );
+      const row = inserted.rows[0];
+      if (!row) throw new AccessDeniedError("Unable to store transcript correction");
+      return mapSegment(row);
+    } catch (error: unknown) {
+      const pgCode = (error as { code?: string } | null)?.code;
+      if (pgCode === "23505") {
+        throw new ConflictError("Concurrent transcript correction revision conflict");
+      }
+      throw error;
+    }
   });
 }
 

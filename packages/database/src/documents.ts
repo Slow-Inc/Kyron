@@ -177,7 +177,6 @@ export async function uploadDocumentRevision(
   input: UploadDocumentRevisionRequest,
   embedder?: EmbeddingProvider,
 ): Promise<DocumentRevision> {
-  validateSafeDocumentUpload(input);
   try {
     return await withUserContext(db, userId, (tx) =>
       uploadDocumentRevisionInTx(tx, userId, projectId, input, embedder),

@@ -6,7 +6,12 @@ import type {
   MeetingSession,
   TranscriptSegment,
 } from "@kyron/contracts";
-import { applyMigrations, uploadDocumentRevision } from "@kyron/database";
+import {
+  applyMigrations,
+  confirmDecisionDraft,
+  createDecisionDraft,
+  uploadDocumentRevision,
+} from "@kyron/database";
 import { describe, expect, it } from "vitest";
 import { buildApp } from "./app.ts";
 
@@ -252,6 +257,29 @@ describe("Phase 5 (G5 #47-#53): Meeting consent, private tracks, bilingual trans
       expect((reconnectRes.json() as { meeting: MeetingSession }).meeting.consentRound).toBe(4);
 
       // All 3 participants grant consent for round 4 -> capturing restored.
+      for (const tok of [hostToken, devToken, lateToken]) {
+        await app.inject({
+          method: "POST",
+          url: `/api/v1/projects/proj-alpha/meetings/${mtg.id}/consent`,
+          headers: { authorization: `Bearer ${tok}` },
+          payload: { eventType: "grant" },
+        });
+      }
+
+      // Participant refuse blocks capture & increments to round 5.
+      const refuseRes = await app.inject({
+        method: "POST",
+        url: `/api/v1/projects/proj-alpha/meetings/${mtg.id}/consent`,
+        headers: { authorization: `Bearer ${lateToken}` },
+        payload: { eventType: "refuse", reason: "Not ready to record yet" },
+      });
+      expect(refuseRes.statusCode).toBe(200);
+      expect((refuseRes.json() as { meeting: MeetingSession }).meeting.captureState).toBe(
+        "blocked_revalidation",
+      );
+      expect((refuseRes.json() as { meeting: MeetingSession }).meeting.consentRound).toBe(5);
+
+      // All 3 participants grant consent for round 5 -> capturing restored.
       for (const tok of [hostToken, devToken, lateToken]) {
         await app.inject({
           method: "POST",
@@ -530,6 +558,42 @@ describe("Phase 5 (G5 #47-#53): Meeting consent, private tracks, bilingual trans
       expect(rejectDraft.statusCode).toBe(200);
       expect((rejectDraft.json() as { minutes: MeetingMinutes }).minutes.status).toBe("rejected");
 
+      // Publish -> expire removes published minutes from search immediately.
+      const expDraftRes = await app.inject({
+        method: "POST",
+        url: `/api/v1/projects/proj-alpha/meetings/${mtg.id}/minutes`,
+        headers: { authorization: `Bearer ${hostToken}` },
+        payload: {
+          summary: "สรุปสำหรับทดสอบ expire UNIQUE_EXPIRE_PHRASE_BETA",
+          linkedDocumentLocators: [refDoc.sourceLocator],
+          linkedSegmentIds: [segs1[0]?.id ?? ""],
+          proposals: [],
+        },
+      });
+      const expMin = (expDraftRes.json() as { minutes: MeetingMinutes }).minutes;
+      await app.inject({
+        method: "POST",
+        url: `/api/v1/projects/proj-alpha/meetings/minutes/${expMin.id}/review`,
+        headers: { authorization: `Bearer ${hostToken}` },
+        payload: { action: "publish", reviewerId: "user-dev" },
+      });
+      const expireRes = await app.inject({
+        method: "POST",
+        url: `/api/v1/projects/proj-alpha/meetings/minutes/${expMin.id}/review`,
+        headers: { authorization: `Bearer ${hostToken}` },
+        payload: { action: "expire", reviewerId: "user-dev" },
+      });
+      expect(expireRes.statusCode).toBe(200);
+      expect((expireRes.json() as { minutes: MeetingMinutes }).minutes.status).toBe("expired");
+      const searchAfterExpire = (
+        await app.inject({
+          method: "GET",
+          url: "/api/v1/projects/proj-alpha/documents/search?q=UNIQUE_EXPIRE_PHRASE_BETA",
+          headers: { authorization: `Bearer ${devToken}` },
+        })
+      ).json() as DocumentSearchResponse;
+      expect(searchAfterExpire.hits).toHaveLength(0);
+
       // --- P5-06a (#52): Manual import carries visible manual_import label in meeting history ---
       await app.inject({
         method: "POST",
@@ -584,6 +648,20 @@ describe("Phase 5 (G5 #47-#53): Meeting consent, private tracks, bilingual trans
       expect(silentRes.statusCode).toBe(200);
       expect(silentRes.json()).toEqual({ silent: true });
 
+      // Seed a confirmed decision so confirmedFacts separation is verified against suggestions.
+      const confirmedDraft = await createDecisionDraft(db, "user-host", "proj-alpha", {
+        decisionKey: "webhook-signing",
+        title: "Use HMAC-SHA256 webhooks",
+        decision: "Require HMAC-SHA256 signatures on all webhooks",
+        rationale: "Prevents forged webhook payloads",
+        alternatives: ["Shared static token"],
+        sourceLocators: [refDoc.sourceLocator],
+      });
+      await confirmDecisionDraft(db, "user-host", "proj-alpha", confirmedDraft.id, {
+        reviewerId: "user-dev",
+        effectiveAt: "2026-10-01T00:00:00.000Z",
+      });
+
       const mentionRes = await app.inject({
         method: "POST",
         url: "/api/v1/projects/proj-alpha/meetings/suggest",
@@ -594,9 +672,12 @@ describe("Phase 5 (G5 #47-#53): Meeting consent, private tracks, bilingual trans
       const mentionBody = mentionRes.json() as {
         silent: boolean;
         suggestions: Array<{ kind: string; label: string }>;
-        confirmedFacts: unknown[];
+        confirmedFacts: Array<{ kind: string; citationId: string }>;
       };
       expect(mentionBody.silent).toBe(false);
+      expect(mentionBody.confirmedFacts.length).toBeGreaterThanOrEqual(1);
+      expect(mentionBody.confirmedFacts[0]?.kind).toBe("confirmed_fact");
+      expect(mentionBody.confirmedFacts[0]?.citationId).toContain("decision:webhook-signing:r1");
       expect(mentionBody.suggestions[0]?.kind).toBe("suggestion");
       expect(mentionBody.suggestions[0]?.label).toContain("unconfirmed");
     } finally {

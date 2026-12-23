@@ -160,6 +160,10 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     options.assistantQuota ?? new UsageQuotaTracker({ maxRuns: 30, windowMs: 60_000 });
   const documentStorage = options.documentStorage;
   const supabaseAuthVerifier = options.supabaseAuthVerifier;
+  const revisionStoragePath = (
+    projectId: string,
+    rev: { documentId: string; revisionNumber: number; filename: string },
+  ) => buildDocumentStoragePath(projectId, rev.documentId, rev.revisionNumber, rev.filename);
 
   // Preserve raw bytes on webhook route so HMAC-SHA256 is verified against exact wire payload.
   app.addContentTypeParser(
@@ -1891,6 +1895,29 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       const parsed = ReviewMeetingMinutesRequestSchema.safeParse(request.body);
       if (!parsed.success) return reply.code(400).send({ error: "Invalid review payload" });
       try {
+        // Pre-resolve the exact storage path before retract/expire revokes the active document revision.
+        let preRevokeStoragePath: string | null = null;
+        if (
+          documentStorage &&
+          (parsed.data.action === "retract" || parsed.data.action === "expire")
+        ) {
+          try {
+            const history = await listProjectMeetingHistory(db, actor.userId, projectId);
+            const targetMinutes = history.flatMap((h) => h.minutes).find((m) => m.id === minutesId);
+            if (targetMinutes?.publishedDocumentRevisionId) {
+              const rev = await getDocumentRevision(
+                db,
+                actor.userId,
+                projectId,
+                targetMinutes.publishedDocumentRevisionId,
+              );
+              preRevokeStoragePath = revisionStoragePath(projectId, rev);
+            }
+          } catch {
+            // Let reviewMeetingMinutes enforce exact status/auth errors.
+          }
+        }
+
         const minutes = await reviewMeetingMinutes(
           db,
           actor.userId,
@@ -1906,25 +1933,25 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
               projectId,
               minutes.publishedDocumentRevisionId,
             );
-            const storagePath = buildDocumentStoragePath(
-              projectId,
-              rev.documentId,
-              rev.revisionNumber,
-              rev.filename,
-            );
-            await documentStorage.uploadObject({
-              path: storagePath,
-              content: Buffer.from(rev.content, "utf8"),
-              mimeType: rev.mimeType,
-            });
-          } else if (parsed.data.action === "retract" || parsed.data.action === "expire") {
-            const storagePath = buildDocumentStoragePath(
-              projectId,
-              minutes.publishedDocumentRevisionId,
-              minutes.revisionNumber,
-              `minutes-${minutes.meetingId}-r${minutes.revisionNumber}.md`,
-            );
-            await documentStorage.deleteObject({ path: storagePath }).catch(() => {});
+            const storagePath = revisionStoragePath(projectId, rev);
+            try {
+              await documentStorage.uploadObject({
+                path: storagePath,
+                content: Buffer.from(rev.content, "utf8"),
+                mimeType: rev.mimeType,
+              });
+            } catch (storageError) {
+              await reviewMeetingMinutes(db, actor.userId, projectId, minutesId, {
+                action: "retract",
+                reviewerId: actor.userId,
+              }).catch(() => {});
+              throw storageError;
+            }
+          } else if (
+            (parsed.data.action === "retract" || parsed.data.action === "expire") &&
+            preRevokeStoragePath
+          ) {
+            await documentStorage.deleteObject({ path: preRevokeStoragePath }).catch(() => {});
           }
         }
         return { minutes };

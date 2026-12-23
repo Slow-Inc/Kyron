@@ -13,6 +13,7 @@ describe("Supabase PostgreSQL pool & idempotent migrations", () => {
       rejectUnauthorized: false,
     });
     expect(requiresRemoteSsl("postgresql://kyron:kyron@127.0.0.1:5432/kyron")).toBe(false);
+    expect(requiresRemoteSsl("postgresql://kyron:kyron@[::1]:5432/kyron")).toBe(false);
     expect(resolveSslConfig("postgresql://kyron:kyron@localhost:5432/kyron")).toBeUndefined();
     expect(
       requiresRemoteSsl("postgresql://user:pw@db.example.com:5432/postgres?sslmode=disable"),

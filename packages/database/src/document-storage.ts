@@ -80,10 +80,30 @@ export function createSupabaseDocumentStorage(
         }),
         signal: AbortSignal.timeout(STORAGE_TIMEOUT_MS),
       });
-      if (res.ok || res.status === 409) return;
+      if (res.ok) return;
       const detail = await res.text().catch(() => "");
-      if (res.status === 400 && /already exists/i.test(detail)) return;
-      throw new Error(`Failed to ensure Supabase private bucket '${bucket}' (${res.status})`);
+      const alreadyExists =
+        res.status === 409 || (res.status === 400 && /already exists/i.test(detail));
+      if (!alreadyExists) {
+        throw new Error(`Failed to ensure Supabase private bucket '${bucket}' (${res.status})`);
+      }
+      // Verify the pre-existing bucket is strictly private (fail closed if public).
+      const checkRes = await fetchFn(`${baseUrl}/storage/v1/bucket/${encodeURIComponent(bucket)}`, {
+        method: "GET",
+        headers: authHeaders(),
+        signal: AbortSignal.timeout(STORAGE_TIMEOUT_MS),
+      });
+      if (!checkRes.ok) {
+        throw new Error(
+          `Failed to verify privacy of existing Supabase bucket '${bucket}' (${checkRes.status})`,
+        );
+      }
+      const meta = (await checkRes.json()) as { public?: unknown };
+      if (meta.public !== false) {
+        throw new Error(
+          `Refusing to use public Supabase Storage bucket '${bucket}' for private documents`,
+        );
+      }
     },
 
     async uploadObject(params: {

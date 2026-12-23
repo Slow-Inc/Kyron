@@ -16,7 +16,7 @@ export function requiresRemoteSsl(connectionString: string): boolean {
     const sslMode = parsed.searchParams.get("sslmode")?.toLowerCase();
     if (sslMode === "disable") return false;
     if (sslMode === "require" || sslMode === "verify-full" || sslMode === "verify-ca") return true;
-    return host !== "localhost" && host !== "127.0.0.1" && host !== "::1";
+    return host !== "localhost" && host !== "127.0.0.1" && host !== "::1" && host !== "[::1]";
   } catch {
     return false;
   }

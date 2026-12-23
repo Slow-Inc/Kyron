@@ -16,8 +16,13 @@ describe("Supabase private document storage adapter", () => {
       const headers = (init?.headers ?? {}) as Record<string, string>;
       calls.push({ url, method, headers });
 
-      if (url.endsWith("/storage/v1/bucket")) {
+      if (url.endsWith("/storage/v1/bucket") && method === "POST") {
         return new Response(JSON.stringify({ message: "Already exists" }), { status: 409 });
+      }
+      if (url.endsWith("/storage/v1/bucket/kyron-documents") && method === "GET") {
+        return new Response(JSON.stringify({ id: "kyron-documents", public: false }), {
+          status: 200,
+        });
       }
       if (url.includes("/storage/v1/object/sign/")) {
         return new Response(
@@ -49,8 +54,8 @@ describe("Supabase private document storage adapter", () => {
       bucket: "kyron-documents",
       path: "proj-alpha/doc-1/r1/spec.md",
     });
-    expect(calls[1]?.headers["x-upsert"]).toBe("false");
-    expect(calls[1]?.headers.authorization).toBe("Bearer test-secret-key");
+    expect(calls[2]?.headers["x-upsert"]).toBe("false");
+    expect(calls[2]?.headers.authorization).toBe("Bearer test-secret-key");
 
     const signed = await storage.createSignedUrl({
       path: "proj-alpha/doc-1/r1/spec.md",
@@ -61,7 +66,25 @@ describe("Supabase private document storage adapter", () => {
     );
 
     await storage.deleteObject({ path: "proj-alpha/doc-1/r1/spec.md" });
-    expect(calls[3]?.method).toBe("DELETE");
+    expect(calls[4]?.method).toBe("DELETE");
+  });
+
+  it("refuses a pre-existing public bucket on 409 (fail-closed)", async () => {
+    const publicBucketStorage = createSupabaseDocumentStorage({
+      supabaseUrl: "https://example.supabase.co",
+      serviceRoleKey: "test-secret-key",
+      bucket: "kyron-documents",
+      fetchImpl: async (input, init) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (init?.method === "POST" && url.endsWith("/storage/v1/bucket")) {
+          return new Response(JSON.stringify({ message: "Already exists" }), { status: 409 });
+        }
+        return new Response(JSON.stringify({ id: "kyron-documents", public: true }), {
+          status: 200,
+        });
+      },
+    });
+    await expect(publicBucketStorage.ensurePrivateBucket?.()).rejects.toThrow(/public/i);
   });
 
   it("throws on non-OK storage responses and missing signedURL", async () => {

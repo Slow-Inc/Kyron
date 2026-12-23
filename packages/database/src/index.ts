@@ -66,6 +66,10 @@ export {
   validateSafeDocumentUpload,
 } from "./documents.ts";
 export {
+  type EmbeddingGateConfig,
+  resolveEmbeddingProvider,
+} from "./embedding-gate.ts";
+export {
   assertApprovedGitHubRepoAccess,
   bindGitHubRepository,
   type GitHubInstallationVerifier,
@@ -87,6 +91,17 @@ export {
   verifyGitHubWebhookSignature,
 } from "./github-webhooks.ts";
 export {
+  correctTranscriptSegment,
+  createMeetingSession,
+  draftMeetingMinutes,
+  finalizePrivateMeetingTracks,
+  handleMeetingSuggestionRequest,
+  ingestBilingualTranscriptSegments,
+  listProjectMeetingHistory,
+  recordMeetingConsentEvent,
+  reviewMeetingMinutes,
+} from "./meetings.ts";
+export {
   applyMigrations,
   rollbackMigrations,
   type SqlExecutor,
@@ -94,11 +109,20 @@ export {
 } from "./migrate.ts";
 export { getMyWorkProjection } from "./my-work.ts";
 export {
+  createPostgresPoolExecutor,
+  type PgPoolClientLike,
+  type PgPoolLike,
+} from "./pg-adapter.ts";
+export {
   calculateFeatureProgress,
   getProjectProgressProjection,
   type ProgressFeatureInput,
   type ProgressTaskInput,
 } from "./progress.ts";
+export {
+  ProviderAdapterRegistry,
+  type ProviderRuntimeAdapter,
+} from "./provider-adapters.ts";
 export {
   type ApiPlanReadinessReport,
   computeEnvironmentReadiness,

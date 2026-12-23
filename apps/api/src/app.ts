@@ -4,21 +4,28 @@ import {
   BindGitHubRepoRequestSchema,
   ConfirmDecisionRequestSchema,
   ConnectGoogleCalendarRequestSchema,
+  CorrectTranscriptSegmentRequestSchema,
   CreateApiPlanRequestSchema,
   CreateDecisionDraftRequestSchema,
   CreateFeatureRequestSchema,
+  CreateMeetingSessionRequestSchema,
   CreateSchedulingRequestSchema,
   CreateTaskRequestSchema,
   DeliverSchedulingCardsRequestSchema,
+  DraftMeetingMinutesRequestSchema,
+  FinalizeMeetingTracksRequestSchema,
   FindMutualAvailabilityRequestSchema,
   GitHubActivityKindSchema,
   HealthResponseSchema,
+  IngestTranscriptSegmentSchema,
   LinkIdentityRequestSchema,
   PROVIDER_CATALOG,
   ProgressScopeSchema,
   ProviderIdSchema,
+  RecordMeetingConsentRequestSchema,
   RecordReadinessEvidenceRequestSchema,
   RespondSchedulingCardRequestSchema,
+  ReviewMeetingMinutesRequestSchema,
   SupersedeDecisionRequestSchema,
   UpdateApiPlanRequestSchema,
   UpdateFeatureRequestSchema,
@@ -38,17 +45,21 @@ import {
   ConflictError,
   confirmDecisionDraft,
   connectGoogleCalendar,
+  correctTranscriptSegment,
   createApiPlan,
   createDecisionDraft,
   createFeature,
+  createMeetingSession,
   createSchedulingRequest,
   createTask,
   deleteApiPlan,
   deleteFeature,
   deleteTask,
   deliverPendingSchedulingCards,
+  draftMeetingMinutes,
   enqueueSchedulingDeliveries,
   type FreeBusyProvider,
+  finalizePrivateMeetingTracks,
   findMutualAvailability,
   findUserByEmail,
   type GitHubInstallationVerifier,
@@ -59,6 +70,8 @@ import {
   getMyWorkProjection,
   getProjectApiPlan,
   getProjectProgressProjection,
+  handleMeetingSuggestionRequest,
+  ingestBilingualTranscriptSegments,
   linkUserIdentity,
   listAccessibleProjects,
   listApprovedGitHubRepositories,
@@ -68,13 +81,16 @@ import {
   listProjectAuditEvents,
   listProjectDecisions,
   listProjectFeatures,
+  listProjectMeetingHistory,
   listProjectTasks,
   listSchedulingRequests,
   listTeamAndIntegrationHealth,
   listUserSchedulingInbox,
   reconcileGitHubWebhook,
+  recordMeetingConsentEvent,
   recordReadinessEvidence,
   respondToSchedulingCard,
+  reviewMeetingMinutes,
   revokeCalendarConnection,
   revokeDocumentRevision,
   revokeGitHubRepository,
@@ -1563,6 +1579,238 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       }
     },
   );
+
+  app.post("/api/v1/projects/:projectId/meetings", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+    const parsed = CreateMeetingSessionRequestSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid meeting session payload" });
+    try {
+      const meeting = await createMeetingSession(db, actor.userId, projectId, parsed.data);
+      return reply.code(201).send({ meeting });
+    } catch (error) {
+      if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.get("/api/v1/projects/:projectId/meetings", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+    try {
+      const history = await listProjectMeetingHistory(db, actor.userId, projectId);
+      return { history };
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.post("/api/v1/projects/:projectId/meetings/:meetingId/consent", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId, meetingId } = request.params as { projectId?: string; meetingId?: string };
+    if (!projectId || !meetingId)
+      return reply.code(400).send({ error: "Missing route parameters" });
+    const parsed = RecordMeetingConsentRequestSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid consent event payload" });
+    try {
+      const meeting = await recordMeetingConsentEvent(
+        db,
+        actor.userId,
+        projectId,
+        meetingId,
+        parsed.data,
+      );
+      return { meeting };
+    } catch (error) {
+      if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+      if (error instanceof ConflictError) return reply.code(409).send({ error: error.message });
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.post(
+    "/api/v1/projects/:projectId/meetings/:meetingId/tracks/finalize",
+    async (request, reply) => {
+      if (!db) return reply.code(503).send({ error: "Database not configured" });
+      const actor = await resolveRequestActor(request, db, sessionSecret);
+      if (!actor) return reply.code(401).send({ error: "Authentication required" });
+      const { projectId, meetingId } = request.params as { projectId?: string; meetingId?: string };
+      if (!projectId || !meetingId)
+        return reply.code(400).send({ error: "Missing route parameters" });
+      const parsed = FinalizeMeetingTracksRequestSchema.safeParse(request.body);
+      if (!parsed.success) return reply.code(400).send({ error: "Invalid tracks payload" });
+      try {
+        const result = await finalizePrivateMeetingTracks(
+          db,
+          actor.userId,
+          projectId,
+          meetingId,
+          parsed.data,
+        );
+        return result;
+      } catch (error) {
+        if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+        if (error instanceof ConflictError) return reply.code(409).send({ error: error.message });
+        if (error instanceof AccessDeniedError)
+          return reply.code(403).send({ error: error.message });
+        throw error;
+      }
+    },
+  );
+
+  app.post("/api/v1/projects/:projectId/meetings/:meetingId/transcript", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId, meetingId } = request.params as { projectId?: string; meetingId?: string };
+    if (!projectId || !meetingId)
+      return reply.code(400).send({ error: "Missing route parameters" });
+    const body = request.body as { segments?: unknown } | null;
+    const rawSegments = Array.isArray(body?.segments) ? body.segments : [];
+    const parsedSegments = [];
+    for (const seg of rawSegments) {
+      const parsed = IngestTranscriptSegmentSchema.safeParse(seg);
+      if (!parsed.success) return reply.code(400).send({ error: "Invalid transcript segment" });
+      parsedSegments.push(parsed.data);
+    }
+    if (parsedSegments.length === 0) {
+      return reply.code(400).send({ error: "At least one transcript segment is required" });
+    }
+    try {
+      const segments = await ingestBilingualTranscriptSegments(
+        db,
+        actor.userId,
+        projectId,
+        meetingId,
+        parsedSegments,
+      );
+      return reply.code(201).send({ segments });
+    } catch (error) {
+      if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.patch(
+    "/api/v1/projects/:projectId/meetings/:meetingId/transcript",
+    async (request, reply) => {
+      if (!db) return reply.code(503).send({ error: "Database not configured" });
+      const actor = await resolveRequestActor(request, db, sessionSecret);
+      if (!actor) return reply.code(401).send({ error: "Authentication required" });
+      const { projectId, meetingId } = request.params as { projectId?: string; meetingId?: string };
+      if (!projectId || !meetingId)
+        return reply.code(400).send({ error: "Missing route parameters" });
+      const parsed = CorrectTranscriptSegmentRequestSchema.safeParse(request.body);
+      if (!parsed.success) return reply.code(400).send({ error: "Invalid correction payload" });
+      try {
+        const segment = await correctTranscriptSegment(
+          db,
+          actor.userId,
+          projectId,
+          meetingId,
+          parsed.data,
+        );
+        return { segment };
+      } catch (error) {
+        if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+        if (error instanceof AccessDeniedError)
+          return reply.code(403).send({ error: error.message });
+        throw error;
+      }
+    },
+  );
+
+  app.post("/api/v1/projects/:projectId/meetings/:meetingId/minutes", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId, meetingId } = request.params as { projectId?: string; meetingId?: string };
+    if (!projectId || !meetingId)
+      return reply.code(400).send({ error: "Missing route parameters" });
+    const parsed = DraftMeetingMinutesRequestSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid draft minutes payload" });
+    try {
+      const minutes = await draftMeetingMinutes(
+        db,
+        actor.userId,
+        projectId,
+        meetingId,
+        parsed.data,
+      );
+      return reply.code(201).send({ minutes });
+    } catch (error) {
+      if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.post(
+    "/api/v1/projects/:projectId/meetings/minutes/:minutesId/review",
+    async (request, reply) => {
+      if (!db) return reply.code(503).send({ error: "Database not configured" });
+      const actor = await resolveRequestActor(request, db, sessionSecret);
+      if (!actor) return reply.code(401).send({ error: "Authentication required" });
+      const { projectId, minutesId } = request.params as {
+        projectId?: string;
+        minutesId?: string;
+      };
+      if (!projectId || !minutesId) {
+        return reply.code(400).send({ error: "Missing route parameters" });
+      }
+      const parsed = ReviewMeetingMinutesRequestSchema.safeParse(request.body);
+      if (!parsed.success) return reply.code(400).send({ error: "Invalid review payload" });
+      try {
+        const minutes = await reviewMeetingMinutes(
+          db,
+          actor.userId,
+          projectId,
+          minutesId,
+          parsed.data,
+        );
+        return { minutes };
+      } catch (error) {
+        if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+        if (error instanceof ConflictError) return reply.code(409).send({ error: error.message });
+        if (error instanceof AccessDeniedError) {
+          return reply.code(403).send({ error: error.message });
+        }
+        throw error;
+      }
+    },
+  );
+
+  app.post("/api/v1/projects/:projectId/meetings/suggest", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId?: string };
+    if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
+    const body = request.body as { message?: unknown; botMentioned?: unknown } | null;
+    const message = typeof body?.message === "string" ? body.message : "";
+    const botMentioned = body?.botMentioned === true;
+    try {
+      return await handleMeetingSuggestionRequest(db, actor.userId, projectId, {
+        message,
+        botMentioned,
+      });
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
 
   return app;
 }

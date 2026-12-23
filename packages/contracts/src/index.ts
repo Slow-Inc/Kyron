@@ -681,6 +681,162 @@ export const TeamAdminOverviewSchema = z.object({
   integrationHealth: z.array(IntegrationHealthItemSchema),
 });
 
+export const MeetingSourceKindSchema = z.enum(["live_capture", "manual_import"]);
+export const MeetingCaptureStateSchema = z.enum([
+  "awaiting_consent",
+  "capturing",
+  "blocked_revalidation",
+  "finalized",
+  "aborted",
+]);
+export const MeetingConsentEventTypeSchema = z.enum([
+  "grant",
+  "refuse",
+  "withdraw",
+  "member_joined",
+  "reconnected",
+]);
+export const TranscriptLanguageSchema = z.enum(["th", "en", "mixed"]);
+export const MeetingMinutesStatusSchema = z.enum([
+  "draft",
+  "published",
+  "rejected",
+  "retracted",
+  "expired",
+]);
+
+export const CreateMeetingSessionRequestSchema = z.object({
+  title: z.string().trim().min(1),
+  purpose: z.string().trim().min(1),
+  audience: z.string().trim().min(1),
+  retentionDays: z.number().int().min(1).max(365),
+  stopControl: z.string().trim().min(1),
+  sourceKind: MeetingSourceKindSchema.default("live_capture"),
+  expectedParticipantIds: z.array(z.string().trim().min(1)).min(1),
+});
+
+export const RecordMeetingConsentRequestSchema = z.object({
+  eventType: MeetingConsentEventTypeSchema,
+  reason: z.string().trim().optional(),
+  targetUserId: z.string().trim().min(1).optional(),
+});
+
+export const MeetingTrackInputSchema = z.object({
+  speakerUserId: z.string().trim().min(1),
+  startOffsetMs: z.number().int().min(0),
+  endOffsetMs: z.number().int().min(1),
+  gapBeforeMs: z.number().int().min(0).default(0),
+});
+
+export const FinalizeMeetingTracksRequestSchema = z.object({
+  tracks: z.array(MeetingTrackInputSchema).min(1),
+});
+
+export const IngestTranscriptSegmentSchema = z.object({
+  segmentKey: z.string().trim().min(1),
+  language: TranscriptLanguageSchema,
+  speakerUserId: z.string().trim().min(1).nullable().optional(),
+  speakerUncertain: z.boolean().default(false),
+  startOffsetMs: z.number().int().min(0),
+  endOffsetMs: z.number().int().min(1),
+  text: z.string().trim().min(1),
+  idempotencyKey: z.string().trim().min(1),
+});
+
+export const CorrectTranscriptSegmentRequestSchema = z.object({
+  segmentKey: z.string().trim().min(1),
+  language: TranscriptLanguageSchema.optional(),
+  speakerUserId: z.string().trim().min(1).nullable().optional(),
+  speakerUncertain: z.boolean().optional(),
+  text: z.string().trim().min(1),
+});
+
+export const MinutesProposalSchema = z.object({
+  decisionKey: z.string().trim().min(1),
+  title: z.string().trim().min(1),
+  proposal: z.string().trim().min(1),
+  rationale: z.string().trim().min(1),
+  sourceLocators: z.array(z.string().trim().min(1)).default([]),
+});
+
+export const DraftMeetingMinutesRequestSchema = z.object({
+  summary: z.string().trim().min(1),
+  proposals: z.array(MinutesProposalSchema).default([]),
+  linkedDocumentLocators: z.array(z.string().trim().min(1)).default([]),
+  linkedSegmentIds: z.array(z.string().trim().min(1)).default([]),
+  expiresAt: z.string().datetime().optional(),
+});
+
+export const ReviewMeetingMinutesRequestSchema = z.object({
+  action: z.enum(["publish", "reject", "retract", "expire"]),
+  reviewerId: z.string().trim().min(1),
+});
+
+export const MeetingSessionSchema = z.object({
+  id: z.string().min(1),
+  projectId: z.string().min(1),
+  hostUserId: z.string().min(1),
+  title: z.string().min(1),
+  purpose: z.string().min(1),
+  audience: z.string().min(1),
+  retentionDays: z.number().int().min(1),
+  stopControl: z.string().min(1),
+  sourceKind: MeetingSourceKindSchema,
+  expectedParticipantIds: z.array(z.string().min(1)),
+  consentRound: z.number().int().min(1),
+  captureState: MeetingCaptureStateSchema,
+  blockReason: z.string().nullable(),
+  consentedUserIds: z.array(z.string()),
+  createdAt: z.string().min(1),
+});
+
+export const MeetingTrackSchema = z.object({
+  id: z.string().min(1),
+  meetingId: z.string().min(1),
+  speakerUserId: z.string().min(1),
+  consentRound: z.number().int().min(1),
+  startOffsetMs: z.number().int().min(0),
+  endOffsetMs: z.number().int().min(1),
+  gapBeforeMs: z.number().int().min(0),
+  status: z.enum(["finalized", "discarded"]),
+});
+
+export const TranscriptSegmentSchema = z.object({
+  id: z.string().min(1),
+  meetingId: z.string().min(1),
+  segmentKey: z.string().min(1),
+  revisionNumber: z.number().int().min(1),
+  language: TranscriptLanguageSchema,
+  speakerUserId: z.string().nullable(),
+  speakerUncertain: z.boolean(),
+  startOffsetMs: z.number().int().min(0),
+  endOffsetMs: z.number().int().min(1),
+  text: z.string().min(1),
+  createdAt: z.string().min(1),
+});
+
+export const MeetingMinutesSchema = z.object({
+  id: z.string().min(1),
+  meetingId: z.string().min(1),
+  projectId: z.string().min(1),
+  revisionNumber: z.number().int().min(1),
+  summary: z.string().min(1),
+  proposals: z.array(
+    MinutesProposalSchema.extend({
+      status: z.enum(["draft_decision_created", "uncited_proposal"]),
+      draftDecisionId: z.string().nullable(),
+    }),
+  ),
+  linkedDocumentLocators: z.array(z.string()),
+  linkedSegmentIds: z.array(z.string()),
+  linkedDecisionIds: z.array(z.string()),
+  status: MeetingMinutesStatusSchema,
+  reviewerId: z.string().nullable(),
+  publishedDocumentRevisionId: z.string().nullable(),
+  expiresAt: z.string().nullable(),
+  createdAt: z.string().min(1),
+});
+
 export const SeededProjectSchema = z.object({
   id: z.string().min(1),
   slug: z.string().min(1),
@@ -791,6 +947,22 @@ export type AssignTeamMemberRequest = z.infer<typeof AssignTeamMemberRequestSche
 export type IntegrationHealthStatus = z.infer<typeof IntegrationHealthStatusSchema>;
 export type IntegrationHealthItem = z.infer<typeof IntegrationHealthItemSchema>;
 export type TeamAdminOverview = z.infer<typeof TeamAdminOverviewSchema>;
+export type MeetingSourceKind = z.infer<typeof MeetingSourceKindSchema>;
+export type MeetingCaptureState = z.infer<typeof MeetingCaptureStateSchema>;
+export type MeetingConsentEventType = z.infer<typeof MeetingConsentEventTypeSchema>;
+export type TranscriptLanguage = z.infer<typeof TranscriptLanguageSchema>;
+export type MeetingMinutesStatus = z.infer<typeof MeetingMinutesStatusSchema>;
+export type CreateMeetingSessionRequest = z.infer<typeof CreateMeetingSessionRequestSchema>;
+export type RecordMeetingConsentRequest = z.infer<typeof RecordMeetingConsentRequestSchema>;
+export type FinalizeMeetingTracksRequest = z.infer<typeof FinalizeMeetingTracksRequestSchema>;
+export type IngestTranscriptSegment = z.infer<typeof IngestTranscriptSegmentSchema>;
+export type CorrectTranscriptSegmentRequest = z.infer<typeof CorrectTranscriptSegmentRequestSchema>;
+export type DraftMeetingMinutesRequest = z.infer<typeof DraftMeetingMinutesRequestSchema>;
+export type ReviewMeetingMinutesRequest = z.infer<typeof ReviewMeetingMinutesRequestSchema>;
+export type MeetingSession = z.infer<typeof MeetingSessionSchema>;
+export type MeetingTrack = z.infer<typeof MeetingTrackSchema>;
+export type TranscriptSegment = z.infer<typeof TranscriptSegmentSchema>;
+export type MeetingMinutes = z.infer<typeof MeetingMinutesSchema>;
 export type SeededProject = z.infer<typeof SeededProjectSchema>;
 export type SeededWorkspace = z.infer<typeof SeededWorkspaceSchema>;
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;

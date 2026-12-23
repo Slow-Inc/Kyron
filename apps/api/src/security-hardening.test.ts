@@ -423,6 +423,15 @@ describe("Security hardening regressions", () => {
         WHERE project_id = 'proj-2' AND user_id = 'user-maint';
       `);
       const elsewhere = await uploadDocument("user-owner", "proj-2");
+      await db.exec(`
+        INSERT INTO features (id, workspace_id, project_id, title, status)
+        VALUES ('feat-2', 'ws-1', 'proj-2', 'Cache', 'planned');
+      `);
+      const confirmedElsewhere = await draftDecision(undefined, "proj-2");
+      const confirmElsewhere = `/decisions/${confirmedElsewhere}/confirm`;
+      const reviewer = { reviewerId: "user-owner" };
+      const confirmed = await post("user-owner", confirmElsewhere, reviewer, "proj-2");
+      expect(confirmed.statusCode).toBe(200);
       const id = await draftDecision([revoked.sourceLocator]);
 
       // The sources saved with the draft are checked too, not only the ones sent when confirming.
@@ -436,6 +445,8 @@ describe("Security hardening regressions", () => {
         `${revoked.sourceLocator}#p=0`,
         `kyron://projects/proj-1/decisions/${id}`,
         elsewhere.sourceLocator,
+        "kyron://projects/proj-2/features/feat-2",
+        `kyron://projects/proj-2/decisions/${confirmedElsewhere}`,
       ];
       for (const locator of refused) {
         const response = await confirm("user-maint", id, [active.sourceLocator, locator]);

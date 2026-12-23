@@ -75,6 +75,9 @@ export function createFixtureLexicalEmbedder(version = "fixture-lexical-v1"): Em
 export const FIXTURE_LEXICAL_EMBEDDER: EmbeddingProvider = createFixtureLexicalEmbedder();
 
 export function chunkDocumentContent(content: string, maxChunkChars = 480): TextPassageChunk[] {
+  if (maxChunkChars < 2) {
+    throw new RangeError("maxChunkChars must be at least 2 so that an emoji fits in one chunk");
+  }
   const chunks: TextPassageChunk[] = [];
   const regex = /[^\r\n]+(?:\r?\n(?![ \t]*\r?\n)[^\r\n]+)*/g;
   let match: RegExpExecArray | null = regex.exec(content);
@@ -87,7 +90,11 @@ export function chunkDocumentContent(content: string, maxChunkChars = 480): Text
       const leadingWs = rawBlock.indexOf(trimmed);
       let cursor = 0;
       while (cursor < trimmed.length) {
-        const sliceEnd = Math.min(trimmed.length, cursor + maxChunkChars);
+        let sliceEnd = Math.min(trimmed.length, cursor + maxChunkChars);
+        // Leave a surrogate pair (such as an emoji) that straddles the limit for the next chunk.
+        if ((trimmed.codePointAt(sliceEnd - 1) ?? 0) > 0xffff) {
+          sliceEnd -= 1;
+        }
         const piece = trimmed.slice(cursor, sliceEnd).trim();
         if (piece.length > 0) {
           const pieceOffset = trimmed.indexOf(piece, cursor);

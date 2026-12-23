@@ -41,6 +41,22 @@ export async function assertActiveProjectMember(
   }
 }
 
+/**
+ * Serializes one kind of change within a project until the transaction ends. Take it before
+ * reading the state the change is based on, such as the owner count or the latest revision.
+ * An advisory lock is used because `SELECT ... FOR UPDATE` also needs the table's UPDATE policy,
+ * which silently hides rows from members who may read but not update them.
+ */
+export async function lockProject(
+  tx: SqlExecutor,
+  scope: "decisions" | "team",
+  projectId: string,
+): Promise<void> {
+  await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
+    `kyron:${scope}:${projectId}`,
+  ]);
+}
+
 /** Approvals are recorded only in the name of the person making the request. */
 export function assertReviewerIsActor(actorUserId: string, reviewerId: string): void {
   if (reviewerId.trim() !== actorUserId) {

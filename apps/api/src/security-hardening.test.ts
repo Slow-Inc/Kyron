@@ -405,7 +405,12 @@ describe("Security hardening regressions", () => {
       expect(confirmed.json()).toMatchObject({ decision: { sourceLocators: sources } });
 
       const previous = `kyron://projects/proj-1/decisions/${id}`;
-      expect((await supersede("user-maint", id, [previous])).statusCode).toBe(201);
+      const superseded = await supersede("user-maint", id, [previous]);
+      expect(superseded.statusCode).toBe(201);
+
+      // The previous decision is now superseded, and still counts as a source.
+      const { current } = superseded.json() as { current: { id: string } };
+      expect((await supersede("user-maint", current.id, [previous])).statusCode).toBe(201);
     });
 
     it("refuses KYRON sources that are missing, revoked, unconfirmed or out of reach", async () => {

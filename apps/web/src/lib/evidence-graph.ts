@@ -2,7 +2,7 @@ import type { DecisionRecord, DocumentRevision, GitHubActivityItem } from "@kyro
 
 export interface EvidenceNode {
   locator: string;
-  kind: "document" | "github" | "external";
+  kind: "document" | "github" | "external" | "reference";
   label: string;
   href: string | null;
   revisionId?: string;
@@ -25,6 +25,7 @@ export function resolveEvidenceNode(
   locator: string,
   documents: readonly DocumentRevision[],
   githubItems: readonly GitHubActivityItem[],
+  projectId: string,
 ): EvidenceNode {
   const baseLocator = locator.split("#")[0] ?? locator;
   const matchedDoc = documents.find((doc) => doc.sourceLocator === baseLocator);
@@ -55,6 +56,11 @@ export function resolveEvidenceNode(
       label: locator,
       href: locator,
     };
+  }
+
+  // `documents` holds this project's active documents, so only those can be reported as missing.
+  if (!locator.startsWith(`kyron://projects/${projectId}/documents/`)) {
+    return { locator, kind: "reference", label: locator, href: null };
   }
 
   return {
@@ -92,7 +98,7 @@ export function buildEvidenceTraceChains(
       steps: ordered.map((decision) => ({
         decision,
         evidenceNodes: decision.sourceLocators.map((loc) =>
-          resolveEvidenceNode(loc, documents, githubItems),
+          resolveEvidenceNode(loc, documents, githubItems, decision.projectId),
         ),
       })),
     });

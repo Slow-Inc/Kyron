@@ -129,6 +129,7 @@ describe("P4-05 (#46): buildEvidenceTraceChains", () => {
       "kyron://projects/proj-alpha/documents/doc-99/revisions/1",
       [],
       [],
+      "proj-alpha",
     );
     expect(missing).toEqual({
       locator: "kyron://projects/proj-alpha/documents/doc-99/revisions/1",
@@ -148,6 +149,21 @@ describe("P4-05 (#46): buildEvidenceTraceChains", () => {
       reviewerId: "user-dev",
       sourceLocators: ["kyron://projects/proj-alpha/documents/doc-1/revisions/2"],
     });
+  });
+
+  it("does not call features, decisions or other projects' documents revoked", () => {
+    for (const locator of [
+      "kyron://projects/proj-alpha/features/feat-1",
+      "kyron://projects/proj-alpha/decisions/dec-1",
+      "kyron://projects/proj-beta/documents/doc-1/revisions/1",
+    ]) {
+      expect(resolveEvidenceNode(locator, [], [], "proj-alpha")).toEqual({
+        locator,
+        kind: "reference",
+        label: locator,
+        href: null,
+      });
+    }
   });
 
   it("prefers confirmed revision for chain status and title even when a higher-numbered draft exists", () => {

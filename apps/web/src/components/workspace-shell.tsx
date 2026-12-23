@@ -1389,6 +1389,13 @@ export function WorkspaceShell({
                                       >
                                         ⚠ {node.label}
                                       </span>
+                                    ) : node.kind === "reference" ? (
+                                      <span
+                                        key={node.locator}
+                                        className="rounded-md bg-slate-200 px-2 py-0.5 font-mono text-[11px] text-slate-800 dark:bg-slate-800 dark:text-slate-200"
+                                      >
+                                        {node.label}
+                                      </span>
                                     ) : (
                                       <button
                                         key={node.locator}

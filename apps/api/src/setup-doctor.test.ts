@@ -39,6 +39,14 @@ describe("P8-05 (#67): Clean setup doctor & actionable recovery steps", () => {
         expect(missing.recovery.length).toBeGreaterThan(10);
       }
 
+      const oldBun = checkPrerequisites({
+        cwd: cleanDir,
+        nodeVersion: "22.15.0",
+        bunVersion: "1.0.30",
+      });
+      expect(oldBun.ok).toBe(false);
+      expect(oldBun.missingRequired.map((c: { name: string }) => c.name)).toEqual(["bun"]);
+
       // Spawn the real CLI entry point in the missing-prerequisites dir -> non-zero exit + recovery output.
       const failRun = spawnSync(process.execPath, [DOCTOR_SCRIPT], {
         cwd: emptyDir,

@@ -86,6 +86,22 @@ describe("Phase 5 (G5 #47-#53): Meeting consent, private tracks, bilingual trans
       });
       expect(viewerCreateRes.statusCode).toBe(403);
 
+      // Viewer cannot be added to expectedParticipantIds at creation (400).
+      const viewerParticipantCreate = await app.inject({
+        method: "POST",
+        url: "/api/v1/projects/proj-alpha/meetings",
+        headers: { authorization: `Bearer ${hostToken}` },
+        payload: {
+          title: "Meeting with Viewer Participant",
+          purpose: "Should reject viewer role from consent participants",
+          audience: "Atlas Auth",
+          retentionDays: 30,
+          stopControl: "Stop button",
+          expectedParticipantIds: ["user-host", "user-viewer"],
+        },
+      });
+      expect(viewerParticipantCreate.statusCode).toBe(400);
+
       const refDoc = await uploadDocumentRevision(db, "user-host", "proj-alpha", {
         title: "Webhook RFC",
         filename: "webhook-rfc.md",
@@ -186,6 +202,15 @@ describe("Phase 5 (G5 #47-#53): Meeting consent, private tracks, bilingual trans
         payload: { eventType: "member_joined" },
       });
       expect(missingTargetJoin.statusCode).toBe(400);
+
+      // member_joined with a viewer targetUserId is rejected (400).
+      const viewerTargetJoin = await app.inject({
+        method: "POST",
+        url: `/api/v1/projects/proj-alpha/meetings/${mtg.id}/consent`,
+        headers: { authorization: `Bearer ${hostToken}` },
+        payload: { eventType: "member_joined", targetUserId: "user-viewer" },
+      });
+      expect(viewerTargetJoin.statusCode).toBe(400);
 
       // New member joins -> IMMEDIATELY blocks capture and advances to round 2 pending revalidation!
       const joinEvent = await app.inject({

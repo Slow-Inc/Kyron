@@ -10,7 +10,6 @@ export interface SqlExecutor {
    * BEGIN -> SET LOCAL ROLE -> set_config -> run -> COMMIT/ROLLBACK lifecycle.
    */
   connect?(): Promise<SqlConnection>;
-  transaction?<T>(fn: (tx: SqlExecutor) => Promise<T>): Promise<T>;
 }
 
 export interface SqlConnection extends SqlExecutor {
@@ -83,13 +82,6 @@ async function runTransaction<T>(
   userId: string | null,
   run: (tx: SqlExecutor) => Promise<T>,
 ): Promise<T> {
-  if (target.transaction) {
-    return target.transaction(async (tx) => {
-      await tx.exec("SET LOCAL ROLE kyron_app");
-      await tx.query("SELECT set_config('app.current_user_id', $1, true)", [userId ?? ""]);
-      return run(tx);
-    });
-  }
   let begun = false;
   try {
     await target.exec("BEGIN");

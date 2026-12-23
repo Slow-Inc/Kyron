@@ -195,13 +195,19 @@ export async function createMeetingSession(
     if (!project) throw new AccessDeniedError("Project not found or not accessible");
 
     for (const pid of participants) {
-      const memRes = await tx.query<{ user_id: string }>(
-        `SELECT user_id FROM project_memberships
+      const memRes = await tx.query<{ user_id: string; role: string }>(
+        `SELECT user_id, role FROM project_memberships
          WHERE project_id = $1 AND user_id = $2 AND revoked_at IS NULL`,
         [projectId, pid],
       );
-      if (memRes.rows.length === 0) {
+      const mem = memRes.rows[0];
+      if (!mem) {
         throw new ValidationError(`Participant is not an active member of this project: ${pid}`);
+      }
+      if (mem.role === "viewer") {
+        throw new ValidationError(
+          `Viewer role cannot be an active meeting consent participant: ${pid}`,
+        );
       }
     }
 
@@ -269,7 +275,22 @@ export async function recordMeetingConsentEvent(
 
     if (input.eventType === "member_joined") {
       await requireProjectEditor(tx, projectId);
-      await assertActiveProjectMember(tx, projectId, eventActor, "Participant");
+      const targetMem = await tx.query<{ role: string }>(
+        `SELECT role FROM project_memberships
+         WHERE project_id = $1 AND user_id = $2 AND revoked_at IS NULL`,
+        [projectId, eventActor],
+      );
+      const targetRow = targetMem.rows[0];
+      if (!targetRow) {
+        throw new ValidationError(
+          `Participant is not an active member of this project: ${eventActor}`,
+        );
+      }
+      if (targetRow.role === "viewer") {
+        throw new ValidationError(
+          `Viewer role cannot be added as a meeting consent participant: ${eventActor}`,
+        );
+      }
     } else if (!mtg.expected_participant_ids.includes(actorUserId)) {
       throw new AccessDeniedError("Only expected meeting participants can record consent events");
     }

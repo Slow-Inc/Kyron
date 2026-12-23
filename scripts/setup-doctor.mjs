@@ -35,11 +35,15 @@ export function checkPrerequisites(options = {}) {
     recovery: "Install Node.js 20 LTS or newer from https://nodejs.org/ and reopen your shell.",
   });
 
+  const bunMatch = bunCheck.version ? String(bunCheck.version).match(/^(\d+)\.(\d+)/) : null;
+  const bunMajor = bunMatch ? Number.parseInt(bunMatch[1], 10) : 0;
+  const bunMinor = bunMatch ? Number.parseInt(bunMatch[2], 10) : 0;
+  const bunVersionOk = bunCheck.ok && (bunMajor > 1 || (bunMajor === 1 && bunMinor >= 1));
   checks.push({
     name: "bun",
-    ok: bunCheck.ok,
+    ok: bunVersionOk,
     detail: bunCheck.ok ? `Bun v${bunCheck.version}` : "Bun not found on PATH",
-    recovery: "Install Bun (https://bun.sh/docs/installation) and ensure `bun` is on PATH.",
+    recovery: "Install Bun 1.1+ (https://bun.sh/docs/installation) and ensure `bun` is on PATH.",
   });
 
   const hasNodeModules = existsSync(resolve(cwd, "node_modules"));

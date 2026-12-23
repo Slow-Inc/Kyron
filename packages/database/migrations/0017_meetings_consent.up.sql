@@ -85,10 +85,10 @@ CREATE POLICY meeting_consent_events_member_select ON meeting_consent_events
 CREATE POLICY meeting_consent_events_participant_insert ON meeting_consent_events
   FOR INSERT TO kyron_app
   WITH CHECK (
-    kyron_is_project_member(project_id)
+    kyron_is_project_editor(project_id)
     AND (
       (event_type <> 'member_joined' AND actor_user_id = current_setting('app.current_user_id', true))
-      OR (event_type = 'member_joined' AND kyron_is_project_editor(project_id))
+      OR event_type = 'member_joined'
     )
     AND EXISTS (
       SELECT 1 FROM meetings m

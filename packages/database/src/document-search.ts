@@ -87,7 +87,11 @@ export function chunkDocumentContent(content: string, maxChunkChars = 480): Text
       const leadingWs = rawBlock.indexOf(trimmed);
       let cursor = 0;
       while (cursor < trimmed.length) {
-        const sliceEnd = Math.min(trimmed.length, cursor + maxChunkChars);
+        let sliceEnd = Math.min(trimmed.length, cursor + maxChunkChars);
+        // Leave a surrogate pair (such as an emoji) that straddles the limit for the next chunk.
+        if (sliceEnd - 1 > cursor && (trimmed.codePointAt(sliceEnd - 1) ?? 0) > 0xffff) {
+          sliceEnd -= 1;
+        }
         const piece = trimmed.slice(cursor, sliceEnd).trim();
         if (piece.length > 0) {
           const pieceOffset = trimmed.indexOf(piece, cursor);

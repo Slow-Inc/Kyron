@@ -10,6 +10,7 @@ import { AccessDeniedError, ConflictError, ValidationError } from "./access.ts";
 import { type SqlExecutor, withUserContext } from "./migrate.ts";
 import {
   assertReviewerIsActor,
+  lockProject,
   requireProjectEditor,
   requireProjectWorkspace,
 } from "./project-helpers.ts";
@@ -71,17 +72,6 @@ function mapDecision(row: DecisionRow): DecisionRecord {
   });
 }
 
-/**
- * Serializes revision numbering within a project until the transaction ends.
- * An advisory lock is used because `SELECT ... FOR UPDATE` on projects also needs the
- * manager-only UPDATE policy, which hides the row from members who may edit decisions.
- */
-async function lockDecisionRevisions(tx: SqlExecutor, projectId: string): Promise<void> {
-  await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
-    `kyron:decisions:${projectId}`,
-  ]);
-}
-
 export async function createDecisionDraftInTx(
   tx: SqlExecutor,
   userId: string,
@@ -93,7 +83,7 @@ export async function createDecisionDraftInTx(
 
   await requireProjectEditor(tx, projectId);
   const workspaceId = await requireProjectWorkspace(tx, projectId);
-  await lockDecisionRevisions(tx, projectId);
+  await lockProject(tx, "decisions", projectId);
 
   const maxRevRes = await tx.query<{ max_rev: number | null }>(
     `SELECT max(revision_number) AS max_rev
@@ -274,7 +264,7 @@ export async function supersedeDecision(
         throw new ConflictError("Only confirmed decisions can be superseded");
       }
 
-      await lockDecisionRevisions(tx, projectId);
+      await lockProject(tx, "decisions", projectId);
 
       const maxRevRes = await tx.query<{ max_rev: number | null }>(
         `SELECT max(revision_number) AS max_rev

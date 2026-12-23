@@ -27,6 +27,11 @@ describe("Security hardening regressions", () => {
         ('mem-2', 'ws-1', 'proj-1', 'user-maint', 'maintainer'),
         ('mem-3', 'ws-1', 'proj-1', 'user-member', 'member'),
         ('mem-4', 'ws-1', 'proj-1', 'user-viewer', 'viewer');
+      INSERT INTO projects (id, workspace_id, slug, name) VALUES ('proj-2', 'ws-1', 'two', 'Two');
+      INSERT INTO project_memberships (id, workspace_id, project_id, user_id, role) VALUES
+        ('mem-5', 'ws-1', 'proj-2', 'user-owner', 'owner'),
+        ('mem-6', 'ws-1', 'proj-2', 'user-maint', 'maintainer'),
+        ('mem-7', 'ws-1', 'proj-2', 'user-member', 'member');
     `);
     const config = parseApiConfig({ KYRON_ENV: "test", KYRON_SESSION_SECRET: SECRET });
     app = buildApp(config, { db });
@@ -37,10 +42,15 @@ describe("Security hardening regressions", () => {
     await db.close();
   });
 
-  function post(userId: string, path: string, payload: Record<string, unknown> = {}) {
+  function post(
+    userId: string,
+    path: string,
+    payload: Record<string, unknown> = {},
+    projectId = "proj-1",
+  ) {
     return app.inject({
       method: "POST",
-      url: `/api/v1/projects/proj-1${path}`,
+      url: `/api/v1/projects/${projectId}${path}`,
       headers: { authorization: `Bearer ${issueSessionToken(userId, SECRET)}` },
       payload,
     });
@@ -53,6 +63,30 @@ describe("Security hardening regressions", () => {
       headers: { authorization: `Bearer ${issueSessionToken(userId, SECRET)}` },
     });
   }
+
+  /**
+   * PGlite runs one query at a time, so a race cannot be staged here. Instead, record which
+   * advisory locks are held at every statement that touches `table`.
+   */
+  function watchLocks(table: string) {
+    const statements: { isWrite: boolean; locks: string }[] = [];
+    const query = db.query.bind(db);
+    vi.spyOn(db, "query").mockImplementation(async (sql, ...rest) => {
+      if (sql.includes(table)) {
+        const held = await query<{ key: string }>(
+          `SELECT concat_ws(':', classid, objid) AS key FROM pg_locks
+           WHERE locktype = 'advisory' AND granted`,
+        );
+        statements.push({
+          isWrite: !/^\s*SELECT/i.test(sql),
+          locks: held.rows.map((row) => row.key).join(),
+        });
+      }
+      return query(sql, ...rest);
+    });
+    return statements;
+  }
+  const ONE_LOCK = /^\d+:\d+$/;
 
   it("protects owners on the legacy member revoke route", async () => {
     const byMaintainer = await post("user-maint", "/members/user-owner/revoke");
@@ -76,6 +110,32 @@ describe("Security hardening regressions", () => {
     expect((await post("user-owner", "/members/user-maint/revoke")).statusCode).toBe(200);
     expect((await post("user-owner", "/members/user-owner/revoke")).statusCode).toBe(200);
     expect((await post("user-member", "/members/user-member/revoke")).statusCode).toBe(400);
+  });
+
+  it.each([
+    { change: "revoking", path: "/members/user-maint/revoke", payload: {} },
+    {
+      change: "demoting",
+      path: "/team/members",
+      payload: { userId: "user-maint", role: "maintainer" },
+    },
+  ])("holds one lock per project for every check when $change an owner", async (request) => {
+    // Without it, two owners removing each other at once both count two owners and leave none.
+    await db.exec(`UPDATE project_memberships SET role = 'owner' WHERE user_id = 'user-maint'`);
+    const statements = watchLocks("project_memberships");
+    const locksUsedIn = async (projectId: string) => {
+      statements.length = 0;
+      const response = await post("user-owner", request.path, request.payload, projectId);
+      expect(response.statusCode).toBeLessThan(300);
+      expect(statements.some(({ isWrite }) => isWrite)).toBe(true);
+      return [...new Set(statements.map(({ locks }) => locks))];
+    };
+
+    const first = await locksUsedIn("proj-1");
+    expect(first).toEqual([expect.stringMatching(ONE_LOCK)]);
+    const second = await locksUsedIn("proj-2");
+    expect(second).toEqual([expect.stringMatching(ONE_LOCK)]);
+    expect(second).not.toEqual(first);
   });
 
   it("only lets the signed-in reviewer confirm or supersede a decision in their own name", async () => {
@@ -174,43 +234,39 @@ describe("Security hardening regressions", () => {
     expect((await post("user-viewer", "/decisions", draft)).statusCode).toBe(403);
   });
 
-  it("holds a project-wide lock while numbering decision revisions", async () => {
-    // PGlite runs one query at a time, so a race cannot be staged here. Instead, check that this
-    // project's lock is already held whenever the latest revision number is read.
-    const lockHeldWhenNumbering: boolean[] = [];
-    const query = db.query.bind(db);
-    vi.spyOn(db, "query").mockImplementation(async (sql, ...rest) => {
-      if (sql.includes("max(revision_number)")) {
-        const locks = await query(
-          `SELECT 1 FROM pg_locks
-           WHERE locktype = 'advisory' AND granted
-             AND (classid::bigint << 32) | objid::bigint
-                 = hashtextextended('kyron:decisions:proj-1', 0)`,
-        );
-        lockHeldWhenNumbering.push(locks.rows.length === 1);
-      }
-      return query(sql, ...rest);
-    });
+  it("holds one lock per project while numbering decision revisions", async () => {
     const content = {
       title: "Cache",
       decision: "Use Redis",
       rationale: "Shared state",
       sourceLocators: ["https://example.com/evidence"],
     };
-    const draft = await post("user-member", "/decisions", { ...content, decisionKey: "cache" });
-    expect(draft.statusCode).toBe(201);
-    const { id } = (draft.json() as { decision: { id: string } }).decision;
-
     const reviewerId = "user-member";
-    const confirmed = await post("user-member", `/decisions/${id}/confirm`, { reviewerId });
+    const statements = watchLocks("decisions");
+    /** Sends a request that adds a revision; returns the locks held at the last read before it. */
+    const locksWhenNumbering = async (projectId: string, path: string, payload: object) => {
+      statements.length = 0;
+      const response = await post(reviewerId, path, { ...content, ...payload }, projectId);
+      expect(response.statusCode).toBe(201);
+      const lastRead = statements[statements.findIndex(({ isWrite }) => isWrite) - 1];
+      return { locks: lastRead?.locks, body: response.json() };
+    };
+
+    const draft = await locksWhenNumbering("proj-1", "/decisions", { decisionKey: "cache" });
+    expect(draft.locks).toMatch(ONE_LOCK);
+    const { id } = (draft.body as { decision: { id: string } }).decision;
+    const confirmed = await post(reviewerId, `/decisions/${id}/confirm`, { reviewerId });
     expect(confirmed.statusCode).toBe(200);
-    const superseded = await post("user-member", `/decisions/${id}/supersede`, {
-      ...content,
+
+    const superseded = await locksWhenNumbering("proj-1", `/decisions/${id}/supersede`, {
       reviewerId,
     });
-    expect(superseded.statusCode).toBe(201);
-    expect(superseded.json()).toMatchObject({ current: { revisionNumber: 2 } });
-    expect(lockHeldWhenNumbering).toEqual([true, true]);
+    expect(superseded.body).toMatchObject({ current: { revisionNumber: 2 } });
+    expect(superseded.locks).toBe(draft.locks);
+
+    const elsewhere = await locksWhenNumbering("proj-2", "/decisions", { decisionKey: "cache" });
+    expect(elsewhere.locks).toMatch(ONE_LOCK);
+    expect(elsewhere.locks).not.toBe(draft.locks);
   });
 
   it("rejects documents that split into too many passages without storing anything", async () => {
@@ -230,9 +286,11 @@ describe("Security hardening regressions", () => {
 
     expect((await upload("a\n\n".repeat(5_000))).statusCode).toBe(201);
 
-    // A large but reasonable document is indexed completely, including text split mid-emoji.
+    // A large but reasonable document is indexed completely, and an emoji on the
+    // 480-character passage limit moves whole into the next passage.
     const paragraphs = Array.from({ length: 1_200 }, (_, i) => `ย่อหน้า "marker${i}end" {x},\\n`);
-    const accepted = await upload([...paragraphs, `${"b".repeat(479)}😀tail`].join("\n\n"));
+    const content = [...paragraphs, `${"b".repeat(479)}😀tail`].join("\n\n");
+    const accepted = await upload(content);
     expect(accepted.statusCode).toBe(201);
     const last = await get("user-viewer", "/documents/search?q=marker1199end");
     expect(last.json()).toMatchObject({
@@ -240,7 +298,14 @@ describe("Security hardening regressions", () => {
     });
     const afterEmoji = await get("user-viewer", "/documents/search?q=tail");
     expect(afterEmoji.json()).toMatchObject({
-      hits: [{ passageIndex: 1_201, snippet: expect.stringMatching(/tail$/) }],
+      hits: [
+        {
+          passageIndex: 1_201,
+          snippet: "😀tail",
+          charStart: content.indexOf("😀"),
+          charEnd: content.length,
+        },
+      ],
     });
   }, 30_000);
 });

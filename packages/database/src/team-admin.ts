@@ -12,6 +12,7 @@ import {
 } from "@kyron/contracts";
 import { AccessDeniedError, ValidationError } from "./access.ts";
 import { type SqlExecutor, withUserContext } from "./migrate.ts";
+import { lockProject } from "./project-helpers.ts";
 
 interface MemberRow {
   user_id: string;
@@ -169,6 +170,8 @@ export async function assignOrUpdateTeamMember(
 ): Promise<TeamMemberSummary> {
   try {
     return await withUserContext(db, actorUserId, async (tx) => {
+      // Owners changing each other at once must not both count themselves as the spare owner.
+      await lockProject(tx, "team", projectId);
       const { workspaceId, role: actorRole } = await assertProjectManager(
         tx,
         projectId,
@@ -247,6 +250,8 @@ export async function revokeTeamMember(
 ): Promise<boolean> {
   try {
     return await withUserContext(db, actorUserId, async (tx) => {
+      // Same lock as assignOrUpdateTeamMember, so revoking and demoting also wait for each other.
+      await lockProject(tx, "team", projectId);
       const { role: actorRole } = await assertProjectManager(tx, projectId, actorUserId);
 
       const targetRes = await tx.query<{ role: string }>(

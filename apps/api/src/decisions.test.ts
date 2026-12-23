@@ -295,7 +295,8 @@ describe("P4-03 (#44): Decision Memory confirmation, superseding & historical pr
       expect(crossSupersedeRes.statusCode).toBe(403);
 
       // 8d. Repeated query parameters are rejected cleanly with 400 (never 500),
-      // includeDrafts=false omits draft revisions, and supersede rejects non-member reviewer or backdated effectiveAt (400).
+      // includeDrafts=false omits draft revisions, and supersede rejects a reviewer
+      // who is not the signed-in user or a backdated effectiveAt (400).
       const repeatedKeyRes = await app.inject({
         method: "GET",
         url: "/api/v1/projects/proj-alpha/decisions?decisionKey=a&decisionKey=b",

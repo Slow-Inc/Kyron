@@ -66,6 +66,21 @@ async function assertProjectManager(
   return { workspaceId: project.workspace_id, role };
 }
 
+/**
+ * Makes team changes in a project wait for each other, so that two owners changing each other at
+ * once cannot both count a spare owner. Checks the actor before locking, so that only managers can
+ * hold the lock, and again after, because their role may have changed while waiting.
+ */
+async function lockTeamAsManager(
+  tx: SqlExecutor,
+  projectId: string,
+  actorUserId: string,
+): ReturnType<typeof assertProjectManager> {
+  await assertProjectManager(tx, projectId, actorUserId);
+  await lockProject(tx, "team", projectId);
+  return assertProjectManager(tx, projectId, actorUserId);
+}
+
 export async function listTeamAndIntegrationHealth(
   db: SqlExecutor,
   actorUserId: string,
@@ -170,13 +185,7 @@ export async function assignOrUpdateTeamMember(
 ): Promise<TeamMemberSummary> {
   try {
     return await withUserContext(db, actorUserId, async (tx) => {
-      // Owners changing each other at once must not both count themselves as the spare owner.
-      await lockProject(tx, "team", projectId);
-      const { workspaceId, role: actorRole } = await assertProjectManager(
-        tx,
-        projectId,
-        actorUserId,
-      );
+      const { workspaceId, role: actorRole } = await lockTeamAsManager(tx, projectId, actorUserId);
 
       if (input.role === "owner" && actorRole !== "owner") {
         throw new AccessDeniedError("Only project owners can assign the owner role");
@@ -250,9 +259,7 @@ export async function revokeTeamMember(
 ): Promise<boolean> {
   try {
     return await withUserContext(db, actorUserId, async (tx) => {
-      // Same lock as assignOrUpdateTeamMember, so revoking and demoting also wait for each other.
-      await lockProject(tx, "team", projectId);
-      const { role: actorRole } = await assertProjectManager(tx, projectId, actorUserId);
+      const { role: actorRole } = await lockTeamAsManager(tx, projectId, actorUserId);
 
       const targetRes = await tx.query<{ role: string }>(
         `SELECT role FROM project_memberships

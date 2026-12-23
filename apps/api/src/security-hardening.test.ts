@@ -113,30 +113,64 @@ describe("Security hardening regressions", () => {
     expect((await post("user-member", "/members/user-member/revoke")).statusCode).toBe(400);
   });
 
-  it.each([
-    { change: "revoking", path: "/members/user-maint/revoke", payload: {} },
-    {
-      change: "demoting",
-      path: "/team/members",
-      payload: { userId: "user-maint", role: "maintainer" },
-    },
-  ])("holds one lock per project for every check when $change an owner", async (request) => {
+  it("uses one lock per project for both revoking and demoting owners", async () => {
     // Without it, two owners removing each other at once both count two owners and leave none.
-    await db.exec(`UPDATE project_memberships SET role = 'owner' WHERE user_id = 'user-maint'`);
+    await db.exec(`
+      UPDATE project_memberships SET role = 'owner' WHERE user_id IN ('user-maint', 'user-member');
+    `);
     const statements = watchLocks("project_memberships");
-    const locksUsedIn = async (projectId: string) => {
+    const lockUsedBy = async (path: string, payload: Record<string, unknown>, project: string) => {
       statements.length = 0;
-      const response = await post("user-owner", request.path, request.payload, projectId);
+      const response = await post("user-owner", path, payload, project);
       expect(response.statusCode).toBeLessThan(300);
       expect(statements.some(({ isWrite }) => isWrite)).toBe(true);
-      return [...new Set(statements.map(({ locks }) => locks))];
+      // Only the first check, which keeps outsiders away from the lock, runs without it.
+      const [beforeLock, ...afterLock] = statements.map(({ locks }) => locks);
+      expect(beforeLock).toBe("");
+      const locks = [...new Set(afterLock)];
+      expect(locks).toEqual([expect.stringMatching(ONE_LOCK)]);
+      return locks[0];
     };
+    const demotion = { userId: "user-member", role: "member" };
 
-    const first = await locksUsedIn("proj-1");
-    expect(first).toEqual([expect.stringMatching(ONE_LOCK)]);
-    const second = await locksUsedIn("proj-2");
-    expect(second).toEqual([expect.stringMatching(ONE_LOCK)]);
-    expect(second).not.toEqual(first);
+    const revoking = await lockUsedBy("/members/user-maint/revoke", {}, "proj-1");
+    expect(await lockUsedBy("/team/members", demotion, "proj-1")).toBe(revoking);
+    expect(await lockUsedBy("/members/user-maint/revoke", {}, "proj-2")).not.toBe(revoking);
+  });
+
+  it.each([
+    { path: "/members/user-owner/revoke", payload: {} },
+    { path: "/team/members", payload: { userId: "user-owner", role: "member" } },
+  ])("never lets someone who cannot manage the team hold its lock: $path", async (request) => {
+    const statements = watchLocks("project_memberships");
+    expect((await post("user-viewer", request.path, request.payload)).statusCode).toBe(403);
+    expect(statements.map(({ locks }) => locks)).toEqual([""]);
+  });
+
+  it.each([
+    { path: "/members/user-owner/revoke", payload: {} },
+    { path: "/team/members", payload: { userId: "user-owner", role: "member" } },
+  ])("refuses an owner who was demoted while waiting for the lock: $path", async (request) => {
+    await db.exec(`
+      UPDATE project_memberships SET role = 'owner' WHERE user_id IN ('user-maint', 'user-member');
+    `);
+    const query = db.query.bind(db);
+    let demoted = false;
+    vi.spyOn(db, "query").mockImplementation(async (sql, ...rest) => {
+      const result = await query(sql, ...rest);
+      if (sql.includes("pg_advisory")) {
+        // Stands in for the other owner's request, which held the lock first and has committed.
+        await db.exec(`
+          SET LOCAL ROLE postgres;
+          UPDATE project_memberships SET role = 'maintainer' WHERE user_id = 'user-maint';
+          SET LOCAL ROLE kyron_app;
+        `);
+        demoted = true;
+      }
+      return result;
+    });
+    expect((await post("user-maint", request.path, request.payload)).statusCode).toBe(403);
+    expect(demoted).toBe(true);
   });
 
   it("only lets the signed-in reviewer confirm or supersede a decision in their own name", async () => {

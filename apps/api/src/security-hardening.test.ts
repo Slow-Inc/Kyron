@@ -1,6 +1,6 @@
 import { PGlite } from "@electric-sql/pglite";
 import { parseApiConfig } from "@kyron/config";
-import { applyMigrations } from "@kyron/database";
+import { applyMigrations, withUserContext } from "@kyron/database";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "./app.ts";
 import { issueSessionToken } from "./auth.ts";
@@ -185,7 +185,7 @@ describe("Security hardening regressions", () => {
     const draftId = (draftRes.json() as { decision: { id: string } }).decision.id;
 
     const forgeSupersede = () =>
-      post("user-member", `/decisions/${draftId}/supersede`, {
+      post("user-maint", `/decisions/${draftId}/supersede`, {
         title: "MFA",
         decision: "Drop MFA",
         rationale: "Forged",
@@ -195,7 +195,7 @@ describe("Security hardening regressions", () => {
 
     // A forged reviewer is refused as such, whether the decision is a draft or confirmed.
     expect((await forgeSupersede()).statusCode).toBe(400);
-    const forgedConfirm = await post("user-member", `/decisions/${draftId}/confirm`, {
+    const forgedConfirm = await post("user-maint", `/decisions/${draftId}/confirm`, {
       reviewerId: "user-owner",
     });
     expect(forgedConfirm.statusCode).toBe(400);
@@ -207,7 +207,7 @@ describe("Security hardening regressions", () => {
     expect(confirmed.json()).toMatchObject({
       decision: { status: "confirmed", reviewerId: "user-owner" },
     });
-    const forgedReconfirm = await post("user-member", `/decisions/${draftId}/confirm`, {
+    const forgedReconfirm = await post("user-maint", `/decisions/${draftId}/confirm`, {
       reviewerId: "user-owner",
     });
     expect(forgedReconfirm.statusCode).toBe(400);
@@ -276,7 +276,7 @@ describe("Security hardening regressions", () => {
       rationale: "Shared state",
       sourceLocators: ["https://example.com/evidence"],
     };
-    const reviewerId = "user-member";
+    const reviewerId = "user-maint";
     const statements = watchLocks("decisions");
     /** Sends a request that adds a revision; returns the locks held at the last read before it. */
     const locksWhenNumbering = async (projectId: string, path: string, payload: object) => {
@@ -302,6 +302,133 @@ describe("Security hardening regressions", () => {
     const elsewhere = await locksWhenNumbering("proj-2", "/decisions", { decisionKey: "cache" });
     expect(elsewhere.locks).toMatch(ONE_LOCK);
     expect(elsewhere.locks).not.toBe(draft.locks);
+  });
+
+  describe("approving decisions", () => {
+    const content = {
+      title: "Cache",
+      decision: "Use Redis",
+      rationale: "Shared state",
+      sourceLocators: ["https://example.com/evidence"],
+    };
+
+    async function draftDecision(sourceLocators = content.sourceLocators, projectId = "proj-1") {
+      const response = await post(
+        "user-owner",
+        "/decisions",
+        { ...content, sourceLocators, decisionKey: "cache" },
+        projectId,
+      );
+      expect(response.statusCode).toBe(201);
+      return (response.json() as { decision: { id: string } }).decision.id;
+    }
+
+    async function uploadDocument(userId: string, projectId = "proj-1") {
+      const response = await post(
+        userId,
+        "/documents/revisions",
+        { title: "Spec", filename: "spec.md", mimeType: "text/markdown", content: "Use Redis." },
+        projectId,
+      );
+      expect(response.statusCode).toBe(201);
+      return (response.json() as { revision: { id: string; sourceLocator: string } }).revision;
+    }
+
+    const confirm = (userId: string, id: string, sourceLocators?: string[]) =>
+      post(userId, `/decisions/${id}/confirm`, { reviewerId: userId, sourceLocators });
+    const supersede = (userId: string, id: string, sourceLocators = content.sourceLocators) =>
+      post(userId, `/decisions/${id}/supersede`, {
+        ...content,
+        sourceLocators,
+        reviewerId: userId,
+      });
+
+    it("lets owners and maintainers confirm and supersede, but not members", async () => {
+      const id = await draftDecision();
+      expect((await confirm("user-member", id)).statusCode).toBe(403);
+      expect((await confirm("user-maint", id)).statusCode).toBe(200);
+      expect((await supersede("user-member", id)).statusCode).toBe(403);
+      expect((await supersede("user-owner", id)).statusCode).toBe(201);
+    });
+
+    it("keeps members from approving decisions even with direct database access", async () => {
+      const id = await draftDecision();
+      const updated = await withUserContext(db, "user-member", (tx) =>
+        tx.query(
+          `UPDATE decisions SET status = 'confirmed', reviewer_id = 'user-member'
+           WHERE id = $1 RETURNING id`,
+          [id],
+        ),
+      );
+      expect(updated.rows).toEqual([]);
+
+      const insertAs = (userId: string, status: string) =>
+        withUserContext(db, userId, (tx) =>
+          tx.query(
+            `INSERT INTO decisions
+               (id, workspace_id, project_id, decision_key, revision_number, title, decision,
+                rationale, source_locators, status, reviewer_id, effective_at, created_by)
+             VALUES ($1, 'ws-1', 'proj-1', $1, 1, 'T', 'D', 'R', '{https://example.com}',
+                     $2, $3, now(), $3)`,
+            [`${userId}-${status}`, status, userId],
+          ),
+        );
+      await expect(insertAs("user-member", "confirmed")).rejects.toThrow(/row-level security/);
+      await expect(insertAs("user-member", "draft")).resolves.toBeDefined();
+      await expect(insertAs("user-maint", "confirmed")).resolves.toBeDefined();
+    });
+
+    it("accepts KYRON sources that exist and external links", async () => {
+      const { sourceLocator } = await uploadDocument("user-member");
+      await db.exec(`
+        INSERT INTO features (id, workspace_id, project_id, title, status)
+        VALUES ('feat-1', 'ws-1', 'proj-1', 'Cache', 'planned');
+      `);
+      const id = await draftDecision([]);
+      const sources = [
+        sourceLocator,
+        `${sourceLocator}#p=1`,
+        "kyron://projects/proj-1/features/feat-1",
+        "https://example.com/not-checked",
+      ];
+      const confirmed = await confirm("user-maint", id, sources);
+      expect(confirmed.json()).toMatchObject({ decision: { sourceLocators: sources } });
+
+      const previous = `kyron://projects/proj-1/decisions/${id}`;
+      expect((await supersede("user-maint", id, [previous])).statusCode).toBe(201);
+    });
+
+    it("refuses KYRON sources that are missing, revoked, unconfirmed or out of reach", async () => {
+      const active = await uploadDocument("user-member");
+      const revoked = await uploadDocument("user-member");
+      const revoke = `/documents/revisions/${revoked.id}/revoke`;
+      expect((await post("user-owner", revoke)).statusCode).toBe(200);
+      await db.exec(`
+        UPDATE project_memberships SET revoked_at = now()
+        WHERE project_id = 'proj-2' AND user_id = 'user-maint';
+      `);
+      const elsewhere = await uploadDocument("user-owner", "proj-2");
+      const id = await draftDecision([revoked.sourceLocator]);
+
+      // The sources saved with the draft are checked too, not only the ones sent when confirming.
+      expect((await confirm("user-maint", id)).statusCode).toBe(400);
+      const refused = [
+        "kyron://projects/proj-1/documents/missing/revisions/1",
+        "KYRON://projects/proj-1/documents/missing/revisions/1",
+        "kyron:whatever",
+        `kyron://projects/proj-1/decisions/${id}`,
+        elsewhere.sourceLocator,
+      ];
+      for (const locator of refused) {
+        const response = await confirm("user-maint", id, [active.sourceLocator, locator]);
+        expect([locator, response.statusCode]).toEqual([locator, 400]);
+        expect(response.json()).toMatchObject({ error: expect.stringContaining(locator) });
+      }
+
+      expect((await confirm("user-maint", id, [active.sourceLocator])).statusCode).toBe(200);
+      const superseded = await supersede("user-maint", id, [revoked.sourceLocator]);
+      expect(superseded.statusCode).toBe(400);
+    });
   });
 
   it("rejects documents that split into too many passages without storing anything", async () => {

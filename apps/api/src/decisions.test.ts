@@ -23,9 +23,18 @@ async function createSeededDb() {
 
     INSERT INTO project_memberships (id, workspace_id, project_id, user_id, role) VALUES
       ('mem-1', 'ws-1', 'proj-alpha', 'user-lead', 'owner'),
-      ('mem-2', 'ws-1', 'proj-alpha', 'user-reviewer', 'member'),
+      ('mem-2', 'ws-1', 'proj-alpha', 'user-reviewer', 'maintainer'),
       ('mem-3', 'ws-1', 'proj-alpha', 'user-viewer', 'viewer'),
       ('mem-4', 'ws-1', 'proj-beta', 'user-other', 'owner');
+
+    INSERT INTO documents (id, workspace_id, project_id, title, created_by) VALUES
+      ('doc-1', 'ws-1', 'proj-alpha', 'Sync Architecture', 'user-lead');
+    INSERT INTO document_revisions
+      (id, workspace_id, project_id, document_id, revision_number, filename, mime_type,
+       size_bytes, sha256, source_locator, content, uploaded_by)
+    SELECT 'rev-' || n, 'ws-1', 'proj-alpha', 'doc-1', n, 'sync.md', 'text/markdown', 4, 'sha',
+           'kyron://projects/proj-alpha/documents/doc-1/revisions/' || n, 'Sync', 'user-lead'
+    FROM generate_series(1, 2) AS n;
   `);
   return db;
 }

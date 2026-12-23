@@ -113,8 +113,8 @@ describe("P8-03 (#65): Disposable sandbox backup/restore drill & idempotent queu
       alternatives: ["Manual verification only"],
       sourceLocators: [doc.sourceLocator],
     });
-    await confirmDecisionDraft(db1, "user-dev", "proj-alpha", draft.id, {
-      reviewerId: "user-dev",
+    await confirmDecisionDraft(db1, "user-lead", "proj-alpha", draft.id, {
+      reviewerId: "user-lead",
       effectiveAt: "2026-12-20T00:00:00.000Z",
     });
 

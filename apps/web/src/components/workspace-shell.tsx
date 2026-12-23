@@ -1402,7 +1402,12 @@ export function WorkspaceShell({
                                 )}
                               </div>
 
-                              {decision.status === "draft" && (
+                              {decision.status === "draft" && !isManager && (
+                                <p className="mt-3 text-[11px] text-slate-600 dark:text-slate-400">
+                                  รอ owner หรือ maintainer ของโปรเจกต์ยืนยัน
+                                </p>
+                              )}
+                              {decision.status === "draft" && isManager && (
                                 <div className="mt-3 flex flex-wrap items-center gap-2">
                                   {decision.sourceLocators.length === 0 && (
                                     <button

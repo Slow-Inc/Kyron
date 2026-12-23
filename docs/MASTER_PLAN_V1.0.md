@@ -449,6 +449,8 @@ Discord response UX: short answer first, status + owner + evidence, uncertainty 
 | Manage membership/integrations | No | No | Scoped lead | Yes |
 | Set retention/security policy | No | No | Proposed/delegated | Yes |
 
+Current rule for "Approve decisions" (developer decision, 2026-12-23): project owners and maintainers may confirm or supersede decisions, in their own name. Members may only draft them. Assigning other reviewers is not built yet. A KYRON source must exist and be accessible to the person confirming; external links are not checked.
+
 Role inheritance is not a substitute for resource ACL; deny by default. Separate role, project membership, repo/document grants, and allowed response audience. Prevent privilege escalation through OAuth account linking; use verified stable provider subjects, explicit linking and reauthentication. Revocation invalidates sessions, jobs and cached responses before next access. Audit privileged operations and permission changes.
 
 ### 13.2 Threat and mitigation register

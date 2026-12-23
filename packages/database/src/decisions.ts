@@ -12,6 +12,7 @@ import {
   assertReviewerIsActor,
   lockProject,
   requireProjectEditor,
+  requireProjectManager,
   requireProjectWorkspace,
 } from "./project-helpers.ts";
 
@@ -49,6 +50,33 @@ function normalizeStringList(values: readonly string[]): string[] {
     out.push(trimmed);
   }
   return out;
+}
+
+/**
+ * Requires every `kyron:` source to exist and be visible to the current user under RLS. Decisions
+ * count only once confirmed, so a draft cannot be its own evidence. Other links are not checked.
+ */
+async function assertKyronSourcesExist(tx: SqlExecutor, locators: string[]): Promise<void> {
+  const internal = locators.filter((locator) => /^kyron:/i.test(locator));
+  if (internal.length === 0) return;
+  // A passage locator is its document revision's locator plus "#p=<index>".
+  const missing = await tx.query<{ locator: string }>(
+    `SELECT locator
+     FROM unnest($1::text[]) AS cited(locator)
+     WHERE split_part(locator, '#', 1) NOT IN (
+       SELECT source_locator FROM document_revisions WHERE status = 'active'
+       UNION ALL
+       SELECT 'kyron://projects/' || project_id || '/features/' || id FROM features
+       UNION ALL
+       SELECT 'kyron://projects/' || project_id || '/decisions/' || id FROM decisions
+       WHERE status <> 'draft'
+     )`,
+    [internal],
+  );
+  if (missing.rows.length > 0) {
+    const list = missing.rows.map((row) => row.locator).join(", ");
+    throw new ValidationError(`Source not found or not accessible: ${list}`);
+  }
 }
 
 function mapDecision(row: DecisionRow): DecisionRecord {
@@ -168,7 +196,7 @@ export async function confirmDecisionDraft(
       );
       const existing = existingRes.rows[0];
       if (!existing) throw new AccessDeniedError("Decision not found or not accessible");
-      await requireProjectEditor(tx, projectId);
+      await requireProjectManager(tx, projectId);
       assertReviewerIsActor(userId, input.reviewerId);
       if (existing.status !== "draft") {
         throw new ConflictError("Only draft decisions can be confirmed");
@@ -192,6 +220,7 @@ export async function confirmDecisionDraft(
       if (mergedSources.length === 0) {
         throw new ValidationError("Decision cannot be confirmed without at least one source");
       }
+      await assertKyronSourcesExist(tx, mergedSources);
 
       const effectiveAt = input.effectiveAt
         ? new Date(input.effectiveAt).toISOString()
@@ -258,11 +287,12 @@ export async function supersedeDecision(
       );
       const existing = existingRes.rows[0];
       if (!existing) throw new AccessDeniedError("Decision not found or not accessible");
-      await requireProjectEditor(tx, projectId);
+      await requireProjectManager(tx, projectId);
       assertReviewerIsActor(userId, input.reviewerId);
       if (existing.status !== "confirmed") {
         throw new ConflictError("Only confirmed decisions can be superseded");
       }
+      await assertKyronSourcesExist(tx, sourceLocators);
 
       await lockProject(tx, "decisions", projectId);
 

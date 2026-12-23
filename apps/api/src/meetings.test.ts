@@ -682,8 +682,8 @@ describe("Phase 5 (G5 #47-#53): Meeting consent, private tracks, bilingual trans
         alternatives: ["Shared static token"],
         sourceLocators: [refDoc.sourceLocator],
       });
-      await confirmDecisionDraft(db, "user-dev", "proj-alpha", confirmedDraft.id, {
-        reviewerId: "user-dev",
+      await confirmDecisionDraft(db, "user-host", "proj-alpha", confirmedDraft.id, {
+        reviewerId: "user-host",
         effectiveAt: "2026-10-01T00:00:00.000Z",
       });
 

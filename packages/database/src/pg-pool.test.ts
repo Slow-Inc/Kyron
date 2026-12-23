@@ -24,14 +24,14 @@ describe("Supabase PostgreSQL pool & idempotent migrations", () => {
     const db = new PGlite();
     try {
       const firstRun = await applyMigrations(db);
-      expect(firstRun.length).toBe(19);
+      expect(firstRun.length).toBe(20);
       const secondRun = await applyMigrations(db);
       expect(secondRun).toEqual([]);
 
       // Simulate a pre-PR database that already has tables from 0001-0018 but no tracking table.
       await db.exec("DROP TABLE kyron_schema_migrations");
       const upgradeRun = await applyMigrations(db);
-      expect(upgradeRun).toEqual(["0019_supabase_role_grant"]);
+      expect(upgradeRun).toEqual(["0019_supabase_role_grant", "0020_decision_approval"]);
       expect(await applyMigrations(db)).toEqual([]);
     } finally {
       await db.close();

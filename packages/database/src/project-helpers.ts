@@ -21,6 +21,16 @@ export async function requireProjectEditor(tx: SqlExecutor, projectId: string): 
   }
 }
 
+export async function requireProjectManager(tx: SqlExecutor, projectId: string): Promise<void> {
+  const result = await tx.query<{ is_manager: boolean }>(
+    `SELECT kyron_is_project_manager($1) AS is_manager`,
+    [projectId],
+  );
+  if (!result.rows[0]?.is_manager) {
+    throw new AccessDeniedError("Owner or maintainer role required for this project");
+  }
+}
+
 export async function assertActiveProjectMember(
   tx: SqlExecutor,
   projectId: string,

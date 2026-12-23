@@ -53,13 +53,15 @@ describe("checkout and docs lint settings", () => {
       "LICENSE",
     ];
     for (const file of textFiles) write(file, text);
+    write("from-windows.txt", text.replaceAll("\n", "\r\n"));
     write("logo.png", png);
     git("add", ".");
     git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "-m", "x");
     git("-c", "core.autocrlf=true", "worktree", "add", "--quiet", "--detach", "../checkout");
 
     const checkedOut = (path: string) => readFileSync(join(dir, "checkout", path));
-    for (const file of textFiles) expect(checkedOut(file).toString(), file).toBe(text);
+    for (const file of [...textFiles, "from-windows.txt"])
+      expect(checkedOut(file).toString(), file).toBe(text);
     expect(checkedOut("logo.png").equals(png)).toBe(true);
   });
 

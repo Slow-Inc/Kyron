@@ -19,6 +19,11 @@ const KyronEnvSchema = z.enum(["development", "test", "production"]);
 export const ApiConfigSchema = z.object({
   KYRON_ENV: KyronEnvSchema.default("production"),
   KYRON_SESSION_SECRET: z.string().trim().min(32, "must be at least 32 characters"),
+  KYRON_CALENDAR_ENCRYPTION_SECRET: z
+    .string()
+    .optional()
+    .transform((value) => (value === "" ? undefined : value))
+    .pipe(z.string().trim().min(32, "must be at least 32 characters").optional()),
   API_HOST: z.string().trim().min(1, "must not be empty").default("127.0.0.1"),
   API_PORT: z.coerce
     .number()

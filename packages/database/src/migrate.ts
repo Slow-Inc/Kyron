@@ -28,6 +28,11 @@ const MIGRATIONS = [
   "0009_documents",
   "0010_decisions",
   "0011_document_passages",
+  "0012_calendar_connections",
+  "0013_scheduling_requests",
+  "0014_scheduling_deliveries",
+  "0015_task_weights",
+  "0016_team_admin_rls",
 ] as const;
 
 function migrationPath(name: string, direction: "up" | "down"): string {

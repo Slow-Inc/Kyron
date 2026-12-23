@@ -120,7 +120,16 @@ export async function executeProjectSwitch(options: {
 }
 
 export type WorkspaceTab =
-  "overview" | "api" | "github" | "knowledge" | "kyron" | "integrations" | "onboarding";
+  | "overview"
+  | "my-work"
+  | "api"
+  | "github"
+  | "knowledge"
+  | "scheduling"
+  | "kyron"
+  | "team"
+  | "integrations"
+  | "onboarding";
 
 export function buildProjectTabHref(tab: WorkspaceTab, projectId: string | null): string {
   const params = new URLSearchParams();

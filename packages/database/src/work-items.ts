@@ -36,6 +36,7 @@ interface TaskRow {
   title: string;
   owner_id: string | null;
   status: string;
+  weight: number;
   version: number;
 }
 
@@ -60,6 +61,7 @@ function mapTask(row: TaskRow): Task {
     title: row.title,
     ownerId: row.owner_id,
     status: row.status,
+    weight: row.weight,
     version: row.version,
   });
 }
@@ -234,7 +236,7 @@ export async function listProjectTasks(
   return withUserContext(db, userId, async (tx) => {
     await requireProjectWorkspace(tx, projectId);
     const result = await tx.query<TaskRow>(
-      `SELECT id, project_id, feature_id, parent_task_id, title, owner_id, status, version
+      `SELECT id, project_id, feature_id, parent_task_id, title, owner_id, status, weight, version
        FROM tasks
        WHERE project_id = $1
        ORDER BY created_at, id`,
@@ -257,9 +259,9 @@ export async function createTask(
       await assertActiveProjectOwner(tx, projectId, input.ownerId);
       const id = `task-${randomUUID()}`;
       const result = await tx.query<TaskRow>(
-        `INSERT INTO tasks (id, workspace_id, project_id, feature_id, parent_task_id, title, owner_id, status)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-         RETURNING id, project_id, feature_id, parent_task_id, title, owner_id, status, version`,
+        `INSERT INTO tasks (id, workspace_id, project_id, feature_id, parent_task_id, title, owner_id, status, weight)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         RETURNING id, project_id, feature_id, parent_task_id, title, owner_id, status, weight, version`,
         [
           id,
           workspaceId,
@@ -269,6 +271,7 @@ export async function createTask(
           input.title,
           input.ownerId ?? null,
           input.status,
+          input.weight ?? 1,
         ],
       );
       const row = result.rows[0];
@@ -292,7 +295,7 @@ export async function updateTask(
       const workspaceId = await requireProjectWorkspace(tx, projectId);
       await requireProjectEditor(tx, projectId);
       const existing = await tx.query<TaskRow>(
-        `SELECT id, project_id, feature_id, parent_task_id, title, owner_id, status, version
+        `SELECT id, project_id, feature_id, parent_task_id, title, owner_id, status, weight, version
          FROM tasks
          WHERE id = $1 AND project_id = $2`,
         [taskId, projectId],
@@ -311,14 +314,16 @@ export async function updateTask(
          SET title = $1,
              owner_id = $2,
              status = $3,
+             weight = $4,
              version = version + 1,
              updated_at = now()
-         WHERE id = $4 AND project_id = $5 AND version = $6
-         RETURNING id, project_id, feature_id, parent_task_id, title, owner_id, status, version`,
+         WHERE id = $5 AND project_id = $6 AND version = $7
+         RETURNING id, project_id, feature_id, parent_task_id, title, owner_id, status, weight, version`,
         [
           input.title ?? current.title,
           nextOwnerId,
           input.status ?? current.status,
+          input.weight ?? current.weight,
           taskId,
           projectId,
           input.version,

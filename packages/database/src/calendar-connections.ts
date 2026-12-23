@@ -1,0 +1,203 @@
+import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
+import {
+  ALLOWED_GOOGLE_CALENDAR_SCOPES,
+  type CalendarConnectionSummary,
+  CalendarConnectionSummarySchema,
+  type ConnectGoogleCalendarRequest,
+} from "@kyron/contracts";
+import { AccessDeniedError, ValidationError } from "./access.ts";
+import { type SqlExecutor, withUserContext } from "./migrate.ts";
+
+const FREEBUSY_SCOPE = "https://www.googleapis.com/auth/calendar.freebusy";
+const ALLOWED_SCOPE_SET = new Set<string>(ALLOWED_GOOGLE_CALENDAR_SCOPES);
+
+export interface StoredCalendarTokens {
+  accessToken: string;
+  refreshToken?: string;
+  expiresAt?: string;
+}
+
+interface CalendarConnectionRow {
+  id: string;
+  user_id: string;
+  provider: string;
+  account_email: string;
+  scopes: string[];
+  encrypted_tokens: string;
+  status: string;
+  connected_at: Date | string;
+  revoked_at: Date | string | null;
+}
+
+function deriveAesKey(secret: string): Buffer {
+  if (!secret || secret.length < 32) {
+    throw new ValidationError("Calendar encryption secret must be at least 32 characters");
+  }
+  return createHash("sha256").update(secret, "utf8").digest();
+}
+
+export function encryptCalendarTokens(tokens: StoredCalendarTokens, secret: string): string {
+  const key = deriveAesKey(secret);
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  const plaintext = JSON.stringify(tokens);
+  const encrypted = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString("base64")}:${tag.toString("base64")}:${encrypted.toString("base64")}`;
+}
+
+export function decryptCalendarTokens(payload: string, secret: string): StoredCalendarTokens {
+  const parts = payload.split(":");
+  if (parts.length !== 3) {
+    throw new AccessDeniedError("Stored calendar credentials are missing or corrupted");
+  }
+  const [ivB64, tagB64, cipherB64] = parts;
+  if (!ivB64 || !tagB64 || !cipherB64) {
+    throw new AccessDeniedError("Stored calendar credentials are missing or corrupted");
+  }
+  try {
+    const key = deriveAesKey(secret);
+    const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(ivB64, "base64"));
+    decipher.setAuthTag(Buffer.from(tagB64, "base64"));
+    const decrypted = Buffer.concat([
+      decipher.update(Buffer.from(cipherB64, "base64")),
+      decipher.final(),
+    ]).toString("utf8");
+    return JSON.parse(decrypted) as StoredCalendarTokens;
+  } catch {
+    throw new AccessDeniedError("Stored calendar credentials are missing or corrupted");
+  }
+}
+
+function mapSummary(row: CalendarConnectionRow): CalendarConnectionSummary {
+  return CalendarConnectionSummarySchema.parse({
+    id: row.id,
+    userId: row.user_id,
+    provider: row.provider,
+    accountEmail: row.account_email,
+    scopes: Array.isArray(row.scopes) ? row.scopes : [],
+    status: row.status,
+    connectedAt:
+      row.connected_at instanceof Date ? row.connected_at.toISOString() : String(row.connected_at),
+    revokedAt:
+      row.revoked_at === null
+        ? null
+        : row.revoked_at instanceof Date
+          ? row.revoked_at.toISOString()
+          : String(row.revoked_at),
+  });
+}
+
+export function validateMinimalGoogleCalendarScopes(scopes: readonly string[]): string[] {
+  const normalized = Array.from(new Set(scopes.map((s) => s.trim()).filter(Boolean)));
+  if (normalized.length === 0) {
+    throw new ValidationError("At least one minimal Google Calendar scope is required");
+  }
+  for (const scope of normalized) {
+    if (!ALLOWED_SCOPE_SET.has(scope)) {
+      throw new ValidationError(
+        `Scope not permitted (minimal free/busy & events scopes only): ${scope}`,
+      );
+    }
+  }
+  if (!normalized.includes(FREEBUSY_SCOPE)) {
+    throw new ValidationError(`Required minimal scope missing: ${FREEBUSY_SCOPE}`);
+  }
+  return normalized;
+}
+
+export async function connectGoogleCalendar(
+  db: SqlExecutor,
+  userId: string,
+  input: ConnectGoogleCalendarRequest,
+  encryptionSecret: string,
+): Promise<CalendarConnectionSummary> {
+  const scopes = validateMinimalGoogleCalendarScopes(input.scopes);
+  const encryptedTokens = encryptCalendarTokens(
+    {
+      accessToken: input.accessToken,
+      refreshToken: input.refreshToken,
+      expiresAt: input.expiresAt,
+    },
+    encryptionSecret,
+  );
+
+  return withUserContext(db, userId, async (tx) => {
+    const id = `cal-${randomUUID()}`;
+    const result = await tx.query<CalendarConnectionRow>(
+      `INSERT INTO calendar_connections
+         (id, user_id, provider, account_email, scopes, encrypted_tokens, status, connected_at, revoked_at)
+       VALUES ($1, $2, 'google_calendar', $3, $4, $5, 'connected', now(), NULL)
+       ON CONFLICT (user_id, provider) DO UPDATE
+       SET account_email = EXCLUDED.account_email,
+           scopes = EXCLUDED.scopes,
+           encrypted_tokens = EXCLUDED.encrypted_tokens,
+           status = 'connected',
+           connected_at = now(),
+           revoked_at = NULL
+       RETURNING id, user_id, provider, account_email, scopes, encrypted_tokens, status, connected_at, revoked_at`,
+      [id, userId, input.accountEmail.trim().toLowerCase(), scopes, encryptedTokens],
+    );
+    const row = result.rows[0];
+    if (!row) throw new AccessDeniedError("Unable to store Google Calendar connection");
+    return mapSummary(row);
+  });
+}
+
+export async function getCalendarConnectionStatus(
+  db: SqlExecutor,
+  userId: string,
+  provider: "google_calendar" | "outlook_calendar" = "google_calendar",
+): Promise<CalendarConnectionSummary | null> {
+  return withUserContext(db, userId, async (tx) => {
+    const result = await tx.query<CalendarConnectionRow>(
+      `SELECT id, user_id, provider, account_email, scopes, encrypted_tokens, status, connected_at, revoked_at
+       FROM calendar_connections
+       WHERE user_id = $1 AND provider = $2`,
+      [userId, provider],
+    );
+    const row = result.rows[0];
+    return row ? mapSummary(row) : null;
+  });
+}
+
+export async function assertActiveCalendarCredentials(
+  db: SqlExecutor,
+  userId: string,
+  encryptionSecret: string,
+  provider: "google_calendar" | "outlook_calendar" = "google_calendar",
+): Promise<{ connection: CalendarConnectionSummary; tokens: StoredCalendarTokens }> {
+  return withUserContext(db, userId, async (tx) => {
+    const result = await tx.query<CalendarConnectionRow>(
+      `SELECT id, user_id, provider, account_email, scopes, encrypted_tokens, status, connected_at, revoked_at
+       FROM calendar_connections
+       WHERE user_id = $1 AND provider = $2 AND status = 'connected' AND revoked_at IS NULL`,
+      [userId, provider],
+    );
+    const row = result.rows[0];
+    if (!row?.encrypted_tokens) {
+      throw new AccessDeniedError("Google Calendar access is not connected or has been revoked");
+    }
+    const tokens = decryptCalendarTokens(row.encrypted_tokens, encryptionSecret);
+    return { connection: mapSummary(row), tokens };
+  });
+}
+
+export async function revokeCalendarConnection(
+  db: SqlExecutor,
+  userId: string,
+  provider: "google_calendar" | "outlook_calendar" = "google_calendar",
+): Promise<boolean> {
+  return withUserContext(db, userId, async (tx) => {
+    const result = await tx.query<{ id: string }>(
+      `UPDATE calendar_connections
+       SET status = 'revoked',
+           revoked_at = now(),
+           encrypted_tokens = ''
+       WHERE user_id = $1 AND provider = $2 AND status = 'connected'
+       RETURNING id`,
+      [userId, provider],
+    );
+    return result.rows.length > 0;
+  });
+}

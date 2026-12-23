@@ -209,6 +209,62 @@ describe("P3-05 (#41): Dashboard views distinguish ready, empty, stale, denied a
             ],
           });
         }
+        if (url.includes("/my-work")) {
+          return okJson({
+            userId: "user-lead",
+            projectId: "proj-alpha",
+            assignedTaskCount: 1,
+            countedTaskCount: 1,
+            excludedParentCount: 0,
+            totalWeight: 10,
+            completedWeight: 5,
+            progressPercent: 50,
+            tasks: [
+              {
+                taskId: "task-1",
+                projectId: "proj-alpha",
+                featureId: "feat-1",
+                parentTaskId: null,
+                title: "Implement auth",
+                status: "in_progress",
+                weight: 10,
+                countedInTotal: true,
+                excludedReason: null,
+              },
+            ],
+            ownedFeatures: [],
+            ownedApiPlans: [],
+          });
+        }
+        if (url.includes("/scheduling/requests")) {
+          return okJson({ requests: [] });
+        }
+        if (url.includes("/inbox/scheduling")) {
+          return okJson({ items: [] });
+        }
+        if (url.includes("/team/admin")) {
+          return okJson({
+            projectId: "proj-alpha",
+            members: [
+              {
+                userId: "user-lead",
+                email: "lead@example.com",
+                displayName: "Mina Lead",
+                role: "owner",
+                status: "active",
+                revokedAt: null,
+              },
+            ],
+            integrationHealth: [
+              {
+                provider: "github",
+                status: "healthy",
+                detail: "Synced recently",
+                lastSyncedAt: "2026-12-19T02:00:00.000Z",
+              },
+            ],
+          });
+        }
         return new Response("{}", { status: 404 });
       }) as typeof fetch;
 
@@ -219,7 +275,43 @@ describe("P3-05 (#41): Dashboard views distinguish ready, empty, stale, denied a
     if (success.ok) {
       expect(success.views.documents).toHaveLength(1);
       expect(success.views.decisions).toHaveLength(1);
+      expect(success.views.myWork?.progressPercent).toBe(50);
+      expect(success.views.myWork?.tasks).toHaveLength(1);
+      expect(success.views.schedulingRequests).toEqual([]);
+      expect(success.views.schedulingInbox).toEqual([]);
+      expect(success.views.teamAdmin?.members).toHaveLength(1);
+      expect(success.views.teamAdmin?.integrationHealth).toHaveLength(1);
       expect(success.views.viewState.knowledge).toBe("ready");
+    }
+
+    const memberWithoutAdmin = await loadProjectDashboardViews(
+      "http://127.0.0.1:4000",
+      "tok",
+      "proj-alpha",
+      {
+        fetchImpl: makePerUrlFetch({ "/team/admin": new Response("{}", { status: 403 }) }),
+      },
+    );
+    expect(memberWithoutAdmin.ok).toBe(true);
+    if (memberWithoutAdmin.ok) {
+      expect(memberWithoutAdmin.views.teamAdmin).toBeNull();
+    }
+
+    const degradedSecondary = await loadProjectDashboardViews(
+      "http://127.0.0.1:4000",
+      "tok",
+      "proj-alpha",
+      {
+        fetchImpl: makePerUrlFetch({
+          "/my-work": new Response("{}", { status: 500 }),
+          "/scheduling/requests": new Response("{}", { status: 500 }),
+        }),
+      },
+    );
+    expect(degradedSecondary.ok).toBe(true);
+    if (degradedSecondary.ok) {
+      expect(degradedSecondary.views.myWork).toBeNull();
+      expect(degradedSecondary.views.schedulingRequests).toEqual([]);
     }
 
     expect(

@@ -12,10 +12,13 @@ interface HomePageProps {
 
 const VALID_TABS: readonly WorkspaceTab[] = [
   "overview",
+  "my-work",
   "api",
   "github",
   "knowledge",
+  "scheduling",
   "kyron",
+  "team",
   "integrations",
   "onboarding",
 ];

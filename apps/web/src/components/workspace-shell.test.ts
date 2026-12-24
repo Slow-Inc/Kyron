@@ -156,6 +156,22 @@ describe("project data states", () => {
     expect(button("ลองใหม่", main())).toBeUndefined();
   });
 
+  it("clears the page when a refresh finds that access was removed", async () => {
+    api["GET /documents/search"] = { hits: [], searchMode: "lexical", embeddingVersion: "OLD" };
+    await signIn("knowledge");
+    const form = main().querySelector("#document-search")?.closest("form");
+    await act(async () => {
+      form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(main().textContent).toContain("OLD");
+    api["GET /progress"] = () => new Response(null, { status: 403 });
+    await click(button("รีเฟรชข้อมูล", main()));
+    expect(main().textContent).not.toContain("OLD");
+    expect(main().querySelector("#document-search")).toBeNull();
+    expect(main().querySelector("[role=alert]")?.textContent).toContain("ไม่มีสิทธิ์");
+    expect(document.querySelector("aside select option[value=p1]")).toBeNull();
+  });
+
   it("offers a retry when the project itself did not load", async () => {
     api["GET /projects/p1"] = () => new Response(null, { status: 500 });
     await signIn("api");
@@ -331,6 +347,68 @@ describe("leaving a project", () => {
       reply: { silent: false, confirmedFacts: [], suggestions: [{ label: "idea", idea: "LATE" }] },
     },
   ] as const;
+
+  it("sends a change once when the reader saves elsewhere and comes back", async () => {
+    hold("PUT /integrations", {});
+    await signIn("integrations");
+    await click(button("เชื่อมต่อ", main()));
+    await openOther();
+    await click(button("เชื่อมต่อ", main()));
+    expect(calls("PUT /integrations")).toBe(2);
+    await openProject("p1");
+    expect(button("เชื่อมต่อ", main())?.disabled).toBe(true);
+    await click(button("เชื่อมต่อ", main()));
+    expect(calls("PUT /integrations")).toBe(2);
+  });
+
+  it("does not let an old change free or lock a newer one in another project", async () => {
+    const releases: (() => void)[] = [];
+    api["PUT /integrations"] = () =>
+      new Promise<Response>((resolve) => releases.push(() => resolve(Response.json({}))));
+    await signIn("integrations");
+    await click(button("เชื่อมต่อ", main()));
+    await openOther();
+    await click(button("เชื่อมต่อ", main()));
+    await act(async () => releases[0]?.());
+    expect(calls("PUT /integrations")).toBe(2);
+    expect(main().querySelectorAll("button .animate-spin")).toHaveLength(1);
+    await act(async () => releases[1]?.());
+    expect(main().querySelector("button .animate-spin")).toBeNull();
+    expect(button("เชื่อมต่อ", main())?.disabled).toBe(false);
+  });
+
+  it.each([
+    { tab: "integrations", key: "PUT /integrations", label: "เชื่อมต่อ", saved: "เชื่อมต่อแล้ว" },
+    { tab: "scheduling", key: "POST /respond", label: "ตอบรับ", saved: "บันทึกคำตอบแล้ว" },
+  ] as const)("shows the result of $key once the reader is back in its project", async (change) => {
+    const release = hold(change.key, {});
+    await signIn(change.tab);
+    await click(button(change.label, main()));
+    await openOther();
+    await openProject("p1");
+    expect(button(change.label, main())?.disabled).toBe(true);
+    expect(document.body.textContent).not.toContain(change.saved);
+    const loads = calls("GET /progress");
+    await release();
+    // Without the reload the page would keep the data from before the change.
+    expect(document.body.textContent).toContain(change.saved);
+    expect(calls("GET /progress")).toBe(loads + 1);
+    expect(document.querySelector<HTMLSelectElement>("aside select")?.value).toBe("p1");
+  });
+
+  it("links an account once, whichever project is open", async () => {
+    const release = hold("POST /identities/link", {});
+    await signIn("onboarding");
+    await fill("#link-external-id", "abc");
+    await click(button("เชื่อมบัญชี", main()));
+    await openOther();
+    expect(button("เชื่อมบัญชี", main())?.disabled).toBe(true);
+    await click(button("เชื่อมบัญชี", main()));
+    expect(calls("POST /identities/link")).toBe(1);
+    await release();
+    await fill("#link-external-id", "def");
+    expect(button("เชื่อมบัญชี", main())?.disabled).toBe(false);
+  });
 
   it("takes a message off the screen when another project opens", async () => {
     api["PUT /integrations"] = () => new Response(null, { status: 500 });

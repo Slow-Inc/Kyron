@@ -4,7 +4,8 @@ import { type PageProps, readError } from "../use-workspace";
 
 export function OnboardingPage({ workspace }: PageProps) {
   const { token, activeProject, providers, providerLabel, request } = workspace;
-  const { runAction, pendingAction, busy, showAccountMessage, drafts, setDraft } = workspace;
+  const { runAccountAction, pendingAccountAction, showAccountMessage } = workspace;
+  const { drafts, setDraft } = workspace;
   const { linkProvider, linkExternalId } = drafts;
 
   const succeed = (text: string) => showAccountMessage({ tone: "success", text });
@@ -32,7 +33,7 @@ export function OnboardingPage({ workspace }: PageProps) {
     <form
       onSubmit={(event) => {
         event.preventDefault();
-        void runAction("link", linkIdentity);
+        void runAccountAction("link", linkIdentity);
       }}
       className="max-w-xl space-y-5"
     >
@@ -71,8 +72,8 @@ export function OnboardingPage({ workspace }: PageProps) {
       <Button
         type="submit"
         variant="primary"
-        busy={pendingAction === "link"}
-        disabled={!token || busy || !linkExternalId.trim()}
+        busy={pendingAccountAction === "link"}
+        disabled={!token || !linkExternalId.trim()}
         className="w-full sm:w-auto"
       >
         {token ? "เชื่อมบัญชี" : "เข้าสู่ระบบเพื่อเชื่อมบัญชี"}

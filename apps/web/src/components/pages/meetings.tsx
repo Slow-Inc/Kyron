@@ -119,8 +119,7 @@ function MeetingSuggestion({ workspace, project }: ProjectPageProps) {
 }
 
 function MeetingHistory({ workspace, project, views }: ProjectPageProps) {
-  const { sessionUserId, request, refresh } = workspace;
-  const { actionProps, succeed, fail } = workspace;
+  const { sessionUserId, request, refresh, actionProps, succeed, fail } = workspace;
 
   const reviewMinutes = async (minutesId: string, action: "publish" | "retract") => {
     if (!sessionUserId) return;

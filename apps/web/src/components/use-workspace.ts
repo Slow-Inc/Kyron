@@ -82,7 +82,7 @@ const FIRST_DRAFTS: Drafts = {
   linkExternalId: "",
 };
 
-/** A change that is being saved, and the project that it belongs to. */
+/** A change that is being saved, and the project that it belongs to: null for the account. */
 interface PendingChange {
   key: string;
   projectId: string | null;
@@ -150,8 +150,8 @@ export function useWorkspace({
   const [scope, setScope] = useState<ProgressScope>("all_tasks");
   const [githubPage, setGithubPage] = useState(1);
   const [actionMessage, setActionMessage] = useState<ToastMessage | null>(null);
-  const [pendingChange, setPendingChange] = useState<PendingChange | null>(null);
-  const pendingChangeRef = useRef<PendingChange | null>(null);
+  const [pendingChanges, setPendingChanges] = useState<PendingChange[]>([]);
+  const pendingChangesRef = useRef(pendingChanges);
   const [questions, setQuestions] = useState<Partial<Record<QuestionKind, symbol>>>({});
   const questionsRef = useRef(questions);
   const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null);
@@ -193,22 +193,26 @@ export function useWorkspace({
   const succeed = (text: string) => showMessage({ tone: "success", text });
   const fail = (text: string) => showMessage({ tone: "danger", text });
 
-  /** Runs one change at a time in a project, so a double tap cannot send it twice. */
-  const runAction = async (key: string, action: () => Promise<void>) => {
-    if (pendingChangeRef.current?.projectId === openProjectId) return;
-    const change = { key, projectId: openProjectId };
-    pendingChangeRef.current = change;
+  const showPendingChanges = (changes: PendingChange[]) => {
+    pendingChangesRef.current = changes;
+    setPendingChanges(changes);
+  };
+  const runChange = async (change: PendingChange, action: () => Promise<void>) => {
+    if (pendingChangesRef.current.some((item) => item.projectId === change.projectId)) return;
     setActionMessage(null);
-    setPendingChange(change);
+    showPendingChanges([...pendingChangesRef.current, change]);
     try {
       await action();
     } finally {
-      if (pendingChangeRef.current === change) {
-        pendingChangeRef.current = null;
-        setPendingChange(null);
-      }
+      showPendingChanges(pendingChangesRef.current.filter((item) => item !== change));
     }
   };
+  /** Runs one change at a time in a project, so a double tap cannot send it twice. */
+  const runAction = (key: string, action: () => Promise<void>) =>
+    runChange({ key, projectId: openProjectId }, action);
+  /** The same for a change to the account, whichever project is open. */
+  const runAccountAction = (key: string, action: () => Promise<void>) =>
+    runChange({ key, projectId: null }, action);
 
   const setQuestion = (kind: QuestionKind, question: symbol | undefined) => {
     questionsRef.current = { ...questionsRef.current, [kind]: question };
@@ -433,8 +437,7 @@ export function useWorkspace({
   const signOut = () => {
     // Drops replies that are still on their way for this account.
     switchRequestSeqRef.current += 1;
-    pendingChangeRef.current = null;
-    setPendingChange(null);
+    showPendingChanges([]);
     setOpen(null, null);
     setToken(null);
     setSessionUserId(null);
@@ -477,7 +480,9 @@ export function useWorkspace({
 
   const activeProject = switcher.activeProject;
   const isManager = isProjectManager(activeProject?.role);
-  const pendingAction = pendingChange?.projectId === openProjectId ? pendingChange?.key : undefined;
+  const pendingIn = (projectId: string | null) =>
+    pendingChanges.find((change) => change.projectId === projectId)?.key;
+  const pendingAction = pendingIn(openProjectId);
   const busy = pendingAction !== undefined;
   /** While one change runs, every action button is off and its own button shows the spinner. */
   const actionProps = (key: string, action: () => Promise<void>) => ({
@@ -541,7 +546,8 @@ export function useWorkspace({
     runAction,
     actionProps,
     confirmProps,
-    pendingAction,
+    runAccountAction,
+    pendingAccountAction: pendingIn(null),
     busy,
     showAccountMessage,
     succeed,

@@ -7,8 +7,7 @@ const DISCUSS_REASON = "ขอคุยเวลาเพิ่มเติม";
 const DECLINE_REASON = "ติดภารกิจช่วงเวลานี้";
 
 export function SchedulingPage({ workspace, project, views }: ProjectPageProps) {
-  const { sessionUserId, isManager, request, refresh } = workspace;
-  const { actionProps, succeed, fail } = workspace;
+  const { sessionUserId, isManager, request, refresh, actionProps, succeed, fail } = workspace;
 
   const respondToRequest = async (
     requestId: string,

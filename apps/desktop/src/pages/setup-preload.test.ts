@@ -47,6 +47,7 @@ describe("setup page", () => {
   it("shows the address that could not be opened", async () => {
     const { input, error } = await openSetupPage("?address=https%3A%2F%2Fa.example&failed=1");
     expect(input.value).toBe("https://a.example");
+    expect(input.focus).toHaveBeenCalledOnce();
     expect(error.textContent).toContain("https://a.example");
   });
 

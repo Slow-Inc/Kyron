@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { isSecureUrl } from "./secure-url.ts";
+import { isBareUrl, isSecureUrl } from "./secure-url.ts";
 import { SERVICE_AUTH_PATTERN, SERVICE_AUTH_RULE } from "./service-auth.ts";
 
 const HttpUrlSchema = z
@@ -71,7 +71,11 @@ const ApiConfigFields = z.object({
     .string()
     .optional()
     .transform((value) => (value === "" ? undefined : value))
-    .pipe(SecureUrlSchema.optional()),
+    .pipe(
+      SecureUrlSchema.refine((value) => !URL.canParse(value) || isBareUrl(new URL(value)), {
+        message: "must have no path, query or sign-in",
+      }).optional(),
+    ),
   OPENCODE_SERVICE_AUTH: z
     .string()
     .optional()

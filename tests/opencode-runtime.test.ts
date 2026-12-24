@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { createShutdown, runtimeSettings } from "../scripts/opencode-runtime.mjs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createShutdown, runtimeSettings } from "../scripts/opencode-runtime-settings.mts";
 
 const valid = {
   OPENCODE_GO_API_KEY: "synthetic-provider-key",
@@ -33,6 +33,11 @@ describe("#104: settings of `bun run dev:ai`", () => {
     ["another computer", "OPENCODE_BASE_URL", "http://192.0.2.10:4096"],
     ["an address the server does not listen on", "OPENCODE_BASE_URL", "http://[::1]:4096"],
     ["no port", "OPENCODE_BASE_URL", "http://localhost"],
+    ["https, which the server does not speak", "OPENCODE_BASE_URL", "https://127.0.0.1:4096"],
+    ["text that is not an address", "OPENCODE_BASE_URL", "not an address"],
+    ["a path", "OPENCODE_BASE_URL", "http://127.0.0.1:4096/api"],
+    ["a query", "OPENCODE_BASE_URL", "http://127.0.0.1:4096?x=1"],
+    ["a sign-in in the address", "OPENCODE_BASE_URL", "http://user:secret@127.0.0.1:4096"],
   ])("refuses %s without printing the value", (_name, field, value) => {
     let message = "";
     try {
@@ -46,6 +51,27 @@ describe("#104: settings of `bun run dev:ai`", () => {
 });
 
 describe("#104: stopping `bun run dev:ai`", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("runs every cleanup and still exits when one fails", async () => {
+    const report = vi.spyOn(console, "error").mockImplementation(() => {});
+    const events: string[] = [];
+    const shutdown = createShutdown((code) => events.push(`exit ${code}`));
+    shutdown.onCleanup(async () => {
+      throw new Error("folder is locked");
+    });
+    shutdown.onCleanup(async () => {
+      events.push("second cleanup");
+    });
+
+    await shutdown.stop(0);
+
+    expect(events).toEqual(["second cleanup", "exit 0"]);
+    expect(report.mock.calls).toEqual([["Cleanup failed: folder is locked"]]);
+  });
+
   it("cleans up once and exits only after that, however often it is asked", async () => {
     const events: string[] = [];
     let finishCleanup = () => {};

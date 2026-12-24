@@ -9,3 +9,8 @@ export function isLocalUrl(url: URL): boolean {
 export function isSecureUrl(url: URL): boolean {
   return url.protocol === "https:" || (url.protocol === "http:" && isLocalUrl(url));
 }
+
+/** Whether the URL has only a scheme, host and port: no path, query, fragment or sign-in. */
+export function isBareUrl(url: URL): boolean {
+  return url.href === `${url.origin}/`;
+}

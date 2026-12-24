@@ -48,6 +48,12 @@ const calls = (key: string) =>
     const [method, path] = key.split(" ") as [string, string];
     return (init?.method ?? "GET") === method && new URL(String(url)).pathname.endsWith(path);
   }).length;
+const lastUrl = (path: string) =>
+  vi
+    .mocked(fetch)
+    .mock.calls.map(([url]) => String(url))
+    .filter((url) => url.includes(path))
+    .at(-1);
 const click = (target: HTMLElement | undefined) => act(async () => target?.click());
 
 const newRoot = () => createRoot(document.body.appendChild(document.createElement("div")));
@@ -277,12 +283,6 @@ describe("project data states", () => {
   });
 
   it("refreshes the scope and the GitHub page that are open", async () => {
-    const lastUrl = (path: string) =>
-      vi
-        .mocked(fetch)
-        .mock.calls.map(([url]) => String(url))
-        .filter((url) => url.includes(path))
-        .at(-1);
     api["GET /github/activity"] = { items: [ACTIVITY], total: 40, freshness: FRESH };
     await signIn();
     await fill("#progress-scope", "top_level_only");
@@ -556,10 +556,30 @@ describe("leaving a project", () => {
     await fill("#link-external-id", "abc");
     await click(button("เชื่อมบัญชี", main()));
     await click(button("ออกจากระบบ"));
+    api["POST /auth/session"] = {
+      token: "t2",
+      user: { id: "u2", displayName: "Dev", email: "dev@example.com" },
+    };
     await signIn("onboarding");
     await fill("#link-external-id", "def");
+    const before = document.body.textContent;
+    expect(before).toContain("Dev");
     await release();
     expect(main().querySelector<HTMLInputElement>("#link-external-id")?.value).toBe("def");
+    expect(document.body.textContent).toBe(before);
+  });
+
+  it("goes back to the first GitHub page when a change ends", async () => {
+    api["GET /github/activity"] = { items: [ACTIVITY], total: 40, freshness: FRESH };
+    const release = hold("PUT /integrations", {});
+    await signIn("integrations");
+    await click(button("เชื่อมต่อ", main()));
+    await click(button("ความเคลื่อนไหว GitHub"));
+    await click(button("ถัดไป", main()));
+    expect(main().textContent).toContain("หน้า 2 จาก 2");
+    await release();
+    expect(lastUrl("/github/activity")).toContain("page=1&");
+    expect(main().textContent).toContain("หน้า 1 จาก 2");
   });
 
   it("names the project that is open in the address", async () => {
@@ -591,11 +611,7 @@ describe("leaving a project", () => {
     const loads = calls("GET /progress");
     await release();
     expect(calls("GET /progress")).toBe(loads + 1);
-    const last = vi
-      .mocked(fetch)
-      .mock.calls.filter(([url]) => String(url).includes("/progress"))
-      .at(-1);
-    expect(String(last?.[0])).toContain("scope=top_level_only");
+    expect(lastUrl("/progress")).toContain("scope=top_level_only");
     expect(main().querySelector<HTMLSelectElement>("#progress-scope")?.value).toBe(
       "top_level_only",
     );

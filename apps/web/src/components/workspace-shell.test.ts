@@ -293,6 +293,10 @@ describe("project data states", () => {
     expect(calls("GET /progress")).toBe(loads + 1);
     expect(lastUrl("/progress")).toContain("scope=top_level_only");
     expect(lastUrl("/github/activity")).toContain("page=2&");
+    const pages = main().querySelector<HTMLElement>("nav[aria-label='หน้าของรายการ GitHub']");
+    expect(pages?.textContent).toContain("หน้า 2 จาก 2");
+    expect(button("ก่อนหน้า", pages ?? undefined)?.disabled).toBe(false);
+    expect(button("ถัดไป", pages ?? undefined)?.disabled).toBe(true);
   });
 
   it("offers a retry when the project itself did not load", async () => {
@@ -556,6 +560,13 @@ describe("leaving a project", () => {
     await fill("#link-external-id", "def");
     await release();
     expect(main().querySelector<HTMLInputElement>("#link-external-id")?.value).toBe("def");
+  });
+
+  it("names the project that is open in the address", async () => {
+    await signIn();
+    expect(window.location.search).toContain("project=p1");
+    await openOther();
+    expect(window.location.search).toContain("project=p2");
   });
 
   it("stays on the page that was opened while a change was being saved", async () => {

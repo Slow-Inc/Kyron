@@ -5,37 +5,61 @@
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'" />
     <title>KYRON</title>
     <style>
+      /* The same colours as the web app: apps/web/src/app/globals.css. */
       :root {
         color-scheme: light dark;
-        font: 15px/1.6 system-ui, "Segoe UI", sans-serif;
-        background: light-dark(#f8fafc, #020617);
-        color: light-dark(#0f172a, #f1f5f9);
+        font: 1rem/1.7 system-ui, "Segoe UI", sans-serif;
+        background: light-dark(#f8fafc, #101118);
+        color: light-dark(#141826, #eceef5);
       }
-      body { margin: 0; padding: 32px; }
-      h1 { margin: 0 0 8px; font-size: 22px; line-height: 1.4; }
-      p { margin: 0 0 20px; color: light-dark(#475569, #94a3b8); }
-      label { display: block; margin-bottom: 6px; font-weight: 600; }
+      body { margin: 0; padding: 28px 32px; }
+      .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 24px; font-size: 0.9375rem; font-weight: 600; line-height: 1.35; }
+      .brand svg { box-sizing: border-box; width: 36px; height: 36px; padding: 8px; border-radius: 8px; background: light-dark(#e0f6fb, #0f3440); color: light-dark(#0b5a70, #8be3f5); }
+      .brand span { display: block; font-size: 0.8125rem; font-weight: 400; color: light-dark(#4d566b, #a8aec0); }
+      h1 { margin: 0 0 4px; font-size: 1.625rem; font-weight: 600; line-height: 1.4; text-wrap: balance; }
+      p { margin: 0; font-size: 0.9375rem; text-wrap: pretty; overflow-wrap: anywhere; }
+      #hint { color: light-dark(#4d566b, #a8aec0); }
+      form { margin-top: 24px; }
+      label { display: block; margin-bottom: 6px; font-size: 0.9375rem; font-weight: 500; }
       input, button { box-sizing: border-box; width: 100%; min-height: 44px; border-radius: 8px; font: inherit; }
       input {
         padding: 0 12px;
-        border: 1px solid light-dark(#94a3b8, #475569);
-        background: light-dark(#fff, #0f172a);
+        border: 1px solid light-dark(#7c879b, #727990);
+        background: light-dark(#fff, #181a23);
         color: inherit;
       }
-      button { margin-top: 12px; border: 0; background: #4f46e5; color: #fff; font-weight: 600; }
-      button:hover { background: #4338ca; }
-      :focus-visible { outline: 2px solid #6366f1; outline-offset: 2px; }
-      [role="alert"] { margin: 12px 0 0; color: light-dark(#be123c, #fda4af); }
+      ::placeholder { color: light-dark(#4d566b, #a8aec0); opacity: 1; }
+      [role="alert"] { color: light-dark(#a3123a, #fdb0bf); }
+      [role="alert"]:not(:empty) { margin-top: 6px; }
+      form:has([role="alert"]:not(:empty)) input { border-color: light-dark(#a3123a, #fdb0bf); }
+      .actions { display: flex; gap: 12px; margin-top: 16px; }
+      button { border: 1px solid transparent; font-size: 0.9375rem; font-weight: 500; cursor: pointer; transition: background-color 180ms cubic-bezier(0.22, 1, 0.36, 1); }
+      button[type="submit"] { background: light-dark(#4f46e5, #5b54ea); color: #fff; }
+      button[type="submit"]:hover { background: light-dark(#4338ca, #625dec); }
+      button[type="button"] { border-color: light-dark(#7c879b, #727990); background: light-dark(#fff, #181a23); color: inherit; }
+      button[type="button"]:hover { background: light-dark(#f1f4f9, #20232e); }
+      :focus-visible { outline: 2px solid light-dark(#4338ca, #b4bbff); outline-offset: 2px; }
+      @media (prefers-reduced-motion: reduce) { button { transition: none; } }
     </style>
   </head>
   <body>
-    <h1>เชื่อมต่อกับ KYRON</h1>
-    <p>ใส่ที่อยู่เว็บ KYRON ที่ทีมใช้ คัดลอกจากแถบที่อยู่ของเบราว์เซอร์ได้เลย</p>
-    <form>
-      <label for="address">ที่อยู่เว็บ</label>
-      <input id="address" name="address" placeholder="https://" autocomplete="off" spellcheck="false" required />
-      <button type="submit">เชื่อมต่อ</button>
-      <p role="alert"></p>
-    </form>
+    <main>
+      <div class="brand">
+        <!-- Phosphor "graph" icon (MIT), the same mark as in the web app. -->
+        <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M200,152a35.77,35.77,0,0,0-16.46,4l-21.39-16.64A35.49,35.49,0,0,0,164,128.65l10.35-3.44A36,36,0,1,0,164,100c0,1.11.06,2.21.16,3.3l-7.78,2.59A36,36,0,0,0,128,92c-1,0-1.88,0-2.81.12l-4.45-10A36,36,0,1,0,96,92c1,0,1.88,0,2.81-.12l4.45,10a35.91,35.91,0,0,0-8.59,39.7L73.39,160.49a36,36,0,1,0,15.94,17.93l21.28-18.91a35.91,35.91,0,0,0,36.8-1.21L167,173.56A36,36,0,1,0,200,152Zm0-64a12,12,0,1,1-12,12A12,12,0,0,1,200,88ZM84,56A12,12,0,1,1,96,68,12,12,0,0,1,84,56ZM56,204a12,12,0,1,1,12-12A12,12,0,0,1,56,204Zm60-76a12,12,0,1,1,12,12A12,12,0,0,1,116,128Zm84,72a12,12,0,1,1,12-12A12,12,0,0,1,200,200Z" /></svg>
+        <div>KYRON <span>Team Knowledge</span></div>
+      </div>
+      <h1>เชื่อมต่อกับ KYRON</h1>
+      <p id="hint">ใส่ที่อยู่เว็บ KYRON ที่ทีมใช้ คัดลอกจากแถบที่อยู่ของเบราว์เซอร์ได้เลย</p>
+      <form>
+        <label for="address">ที่อยู่เว็บ</label>
+        <input id="address" name="address" placeholder="https://" autocomplete="off" spellcheck="false" aria-describedby="error hint" required />
+        <p id="error" role="alert"></p>
+        <div class="actions">
+          <button type="button" hidden>ยกเลิก</button>
+          <button type="submit">เชื่อมต่อ</button>
+        </div>
+      </form>
+    </main>
   </body>
 </html>

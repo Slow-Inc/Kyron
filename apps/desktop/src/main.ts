@@ -28,16 +28,16 @@ function replaceWindow(next: BrowserWindow): void {
   previous?.destroy();
 }
 
-const backgroundColor = () => (nativeTheme.shouldUseDarkColors ? "#020617" : "#f8fafc");
+const backgroundColor = () => (nativeTheme.shouldUseDarkColors ? "#101118" : "#f8fafc");
 
 /** The query tells the page which address to show and why it is asking. */
 function createSetup(
-  query: { address: string; failed?: string; redirect?: string },
+  query: { address: string; failed?: string; redirect?: string; change?: string },
   parent?: BrowserWindow,
 ): BrowserWindow {
   const window = new BrowserWindow({
     width: 480,
-    height: 440,
+    height: 520,
     title: "KYRON",
     backgroundColor: backgroundColor(),
     ...(parent ? { parent, modal: true } : {}),
@@ -105,7 +105,8 @@ function openServer(server: string): void {
 
 /** Opens above the current page, so closing it keeps the page and the sign-in. */
 function changeServer(): void {
-  if (current) createSetup({ address: savedServer() ?? DEFAULT_SERVER ?? "" }, current);
+  if (!current) return;
+  createSetup({ address: savedServer() ?? DEFAULT_SERVER ?? "", change: "1" }, current);
 }
 
 function start(): void {
@@ -120,7 +121,7 @@ function buildMenu(): Menu {
       label: "KYRON",
       submenu: [
         {
-          label: "เปลี่ยนที่อยู่เซิร์ฟเวอร์…",
+          label: "เปลี่ยนที่อยู่เว็บ…",
           click: changeServer,
         },
         { type: "separator" },

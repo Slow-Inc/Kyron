@@ -166,14 +166,14 @@ describe("desktop app", () => {
     vi.stubEnv("KYRON_DESKTOP_SERVER", SERVER);
     await startApp();
     chooseChangeServer();
-    expect(lastWindow().page).toBe(`setup {"address":"${SERVER}"}`);
+    expect(lastWindow().page).toBe(`setup {"address":"${SERVER}","change":"1"}`);
 
     vi.unstubAllEnvs();
     electron.windows.length = 0;
     await startApp(SERVER);
     writeFileSync(settingsFile(), "{ damaged");
     chooseChangeServer();
-    expect(lastWindow().page).toBe('setup {"address":""}');
+    expect(lastWindow().page).toBe('setup {"address":"","change":"1"}');
   });
 
   it("shows every window at once, even while the server is silent", async () => {
@@ -191,7 +191,7 @@ describe("desktop app", () => {
     const page = await startApp(SERVER);
     chooseChangeServer();
     const dialog = lastWindow();
-    expect(dialog.page).toBe(`setup {"address":"${SERVER}"}`);
+    expect(dialog.page).toBe(`setup {"address":"${SERVER}","change":"1"}`);
     expect(dialog.options).toMatchObject({ parent: page, modal: true });
     expect(page.destroyed).toBe(false);
 

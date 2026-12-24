@@ -219,6 +219,51 @@ describe("@kyron/database PostgreSQL RLS & migrations (#26)", () => {
     }
   });
 
+  it("gives the public Supabase roles no access to KYRON tables or functions", async () => {
+    const db = new PGlite();
+    try {
+      // Like a Supabase project: a runner without superuser rights, default grants to the public
+      // roles, and a table in the same schema that belongs to someone else.
+      await db.exec(`
+        CREATE ROLE anon;
+        CREATE ROLE authenticated;
+        CREATE ROLE runner CREATEROLE BYPASSRLS;
+        CREATE TABLE owned_by_platform (id text);
+        ALTER SCHEMA public OWNER TO runner;
+        SET ROLE runner;
+        ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated;
+        ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated;
+        ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon, authenticated;
+        CREATE SEQUENCE existing_sequence;
+      `);
+      await applyMigrations(db);
+      await db.exec(`
+        CREATE TABLE later_table (id text);
+        CREATE SEQUENCE later_sequence;
+        CREATE FUNCTION later_function() RETURNS int LANGUAGE sql AS 'SELECT 1';
+        REVOKE ALL ON FUNCTION later_function() FROM PUBLIC;
+      `);
+
+      const reachable = await db.query<{ object: string }>(`
+        SELECT DISTINCT object FROM (
+          SELECT oid::regclass::text AS object, relacl AS acl
+          FROM pg_class WHERE relnamespace = 'public'::regnamespace
+          UNION ALL
+          SELECT oid::regprocedure::text, proacl
+          FROM pg_proc WHERE pronamespace = 'public'::regnamespace
+        ) objects, aclexplode(acl) grants
+        WHERE grants.grantee IN ('anon'::regrole, 'authenticated'::regrole)
+        ORDER BY object
+      `);
+      expect(reachable.rows.map((row) => row.object)).toEqual([]);
+
+      await seedTwoProjects(db);
+      await assertTwoProjectIsolation(db);
+    } finally {
+      await db.close();
+    }
+  });
+
   it("revokes PUBLIC execute on all SECURITY DEFINER functions and grants only to kyron_app", async () => {
     const db = new PGlite();
     try {

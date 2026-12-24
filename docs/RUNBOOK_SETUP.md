@@ -58,6 +58,28 @@ bun run dev:web
 
 Sign in with `lead@example.com` (owner of `Atlas Auth` and `Beacon Billing API`) or `dev@example.com` (member of `Atlas Auth` only).
 
+### Hosted database (Supabase)
+
+Use a Supabase project that only KYRON uses. Set `DATABASE_URL` in the shell, then run:
+
+```bash
+bun run db:migrate
+```
+
+KYRON does not use Supabase's Data API. Migration `0022_supabase_public_roles` removes the rights of `anon` and `authenticated` on every table, sequence and function that the migration user owns in `public`, so another app that reads the same schema through the Data API would stop working. You can also turn the Data API off in the project's settings.
+
+To check a project, run this in the SQL Editor. It should return no KYRON tables or functions:
+
+```sql
+SELECT oid::regclass::text AS object
+FROM pg_class, aclexplode(relacl) AS acl
+WHERE relnamespace = 'public'::regnamespace AND acl.grantee::regrole::text IN ('anon', 'authenticated')
+UNION
+SELECT oid::regprocedure::text
+FROM pg_proc, aclexplode(proacl) AS acl
+WHERE pronamespace = 'public'::regnamespace AND acl.grantee::regrole::text IN ('anon', 'authenticated');
+```
+
 ### Real AI answers
 
 The demo uses scripted answers until an OpenCode server is configured. To ask the approved model (`opencode-go/deepseek-v4.1-flash`):

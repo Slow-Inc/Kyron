@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { isSecureUrl } from "./secure-url.ts";
+import { SERVICE_AUTH_PATTERN, SERVICE_AUTH_RULE } from "./service-auth.ts";
 
 const HttpUrlSchema = z
   .string()
@@ -80,7 +81,7 @@ const ApiConfigFields = z.object({
     .string()
     .optional()
     .transform((value) => (value === "" ? undefined : value))
-    .pipe(z.string().trim().min(32, "must be at least 32 characters").optional()),
+    .pipe(z.string().trim().regex(SERVICE_AUTH_PATTERN, SERVICE_AUTH_RULE).optional()),
   GITHUB_WEBHOOK_SECRET: z
     .string()
     .optional()

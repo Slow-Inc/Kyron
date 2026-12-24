@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { existsSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { runPrompt } from './runtime.mjs'
@@ -25,7 +25,7 @@ test('fixture tool-call SSE frame terminates with real newlines', { timeout: 600
 })
 
 test('OpenCode server and SDK', { timeout: 60000 }, async t => {
-  const { client, requests, stream, baseUrl, home } = await startFixture(t)
+  const { client, requests, registryRequests, stream, baseUrl, home } = await startFixture(t)
   const { data } = await client.global.health()
   assert.equal(data.version, '1.18.15')
   await t.test('denies unauthenticated session access', async () => {
@@ -39,11 +39,11 @@ test('OpenCode server and SDK', { timeout: 60000 }, async t => {
     assert.ok(!requests.some(body => markers.every(marker => body.includes(marker))))
     assert.deepEqual((await client.session.list()).data, [])
   })
-  await t.test('downloads no packages', async () => {
-    // OpenCode writes this file right before it starts the background install.
-    assert.ok(existsSync(join(home, 'config', 'opencode', '.gitignore')))
-    await sleep(2000) // The registry may be slow to answer.
-    assert.ok(!existsSync(join(home, 'npm-cache', '_cacache', 'content-v2')))
+  await t.test('downloads no packages', { timeout: 15000 }, async () => {
+    // OpenCode logs this once its background install has ended, with or without a network.
+    const log = join(home, 'data', 'opencode', 'log', 'opencode.log')
+    while (!(await readFile(log, 'utf8')).includes('background dependency install failed')) await sleep(100)
+    assert.deepEqual(registryRequests, [])
   })
   await t.test('rejects provider errors', async () => {
     await assert.rejects(runPrompt(client, 'test-bad-model'), /APIError/)

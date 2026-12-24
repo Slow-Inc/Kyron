@@ -28,7 +28,7 @@
 | Component | Status | Real Evidence vs Substitution |
 | --- | --- | --- |
 | PostgreSQL + `FORCE ROW LEVEL SECURITY` | **Verified (PGlite)** | Real PostgreSQL SQL engine via `@electric-sql/pglite` across 18 up/down migrations (`0001`–`0018`) and `dumpDataDir`/`loadDataDir` restore drill; host Docker daemon was not running locally |
-| LLM Provider (`opencode-go/deepseek-v4.1-flash`) | **Verified (Live Trial)** | Live 40-question bilingual trial recorded in `docs/VERSIONS.md` (`39/40`, `97.5%`); the API reaches it through the OpenCode server when `OPENCODE_BASE_URL` is set (#104); without it the local demo uses a deterministic grounded transport so offline demos run without network keys |
+| LLM Provider (`opencode-go/deepseek-v4.1-flash`) | **Verified (Live Trial)** | Live 40-question bilingual trial recorded in `docs/VERSIONS.md` (`39/40`, `97.5%`); the API reaches it through the OpenCode server when `OPENCODE_BASE_URL` and `OPENCODE_SERVICE_AUTH` are set (#104); without them the local demo uses a deterministic grounded transport so offline demos run without network keys |
 | GitHub App Webhooks & Installations | **Verified (G0 Sandbox + Fixtures)** | Live sandbox delivery verified in `#20`/`#21`; automated CI suite uses deterministic fixtures |
 | Google Calendar OAuth & Booking | **Verified (G0 Sandbox + Fixtures)** | Live sandbox consent/booking verified in `#22`; automated CI & local demo use deterministic free-busy/booking ports |
 | Hybrid Search Embeddings | **Fixture-Backed (Gated)** | Uses deterministic `fixture-lexical-v1` embedder recording `embeddingVersion` per `#24`; production live embedding API remains **gated** until evaluated |

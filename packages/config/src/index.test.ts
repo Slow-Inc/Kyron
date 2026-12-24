@@ -107,6 +107,11 @@ describe("@kyron/config", () => {
         { OPENCODE_BASE_URL: "http://127.0.0.1:4096", OPENCODE_SERVICE_AUTH: "short-password" },
         "OPENCODE_SERVICE_AUTH",
       ],
+      // Bun and Node.js would read different passwords from the same line.
+      [
+        { OPENCODE_BASE_URL: "http://127.0.0.1:4096", OPENCODE_SERVICE_AUTH: `${password}$abc` },
+        "OPENCODE_SERVICE_AUTH",
+      ],
     ] as const) {
       let caught: unknown;
       try {

@@ -1,6 +1,7 @@
 import { listAccessibleProjects, type SqlExecutor } from "@kyron/database";
 import { KyronMcpGateway, type ToolCitation } from "@kyron/mcp-tools";
 import {
+  AssistantCancelledError,
   GrantStore,
   mapOutageToSafeFailure,
   type OpenCodeSessionTransport,
@@ -94,6 +95,14 @@ export async function askKyron(input: AskKyronInput): Promise<AskKyronResult> {
             "งดตอบข้อมูลโครงการส่วนตัวในห้องที่มีผู้ที่ไม่มีสิทธิ์เข้าถึง กรุณาถามในห้องที่ได้รับอนุญาตหรือบนเว็บ KYRON",
         };
       }
+    }
+  }
+
+  // A reader who has already left must not use quota or load evidence.
+  if (input.signal?.aborted) {
+    const failure = mapOutageToSafeFailure(new AssistantCancelledError());
+    if (!failure.ok) {
+      return { status: "rejected", code: failure.code, safeMessage: failure.safeMessage };
     }
   }
 

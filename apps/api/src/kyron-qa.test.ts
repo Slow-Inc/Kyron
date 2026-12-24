@@ -321,6 +321,77 @@ describe("#104: asking KYRON stops when the reader leaves", () => {
   }, 10_000);
 });
 
+describe("#104: a reader who leaves while the sign-in is checked", () => {
+  it("uses no quota and starts no assistant run", async () => {
+    const db = await createSeededDb();
+    const reader = new AbortController();
+    let sessions = 0;
+    let quotaUsed = 0;
+    const quota = new UsageQuotaTracker({ maxRuns: 5, windowMs: 60_000 });
+    const consume = quota.consume.bind(quota);
+    quota.consume = (key) => {
+      quotaUsed += 1;
+      return consume(key);
+    };
+    let markGone = () => {};
+    const gone = new Promise<void>((resolve) => {
+      markGone = resolve;
+    });
+    let markAnswered = () => {};
+    const answered = new Promise<void>((resolve) => {
+      markAnswered = resolve;
+    });
+    const app = buildApp(
+      parseApiConfig({
+        KYRON_ENV: "test",
+        KYRON_SESSION_SECRET: "test-kyron-qa-secret-0123456789abc",
+      }),
+      {
+        db,
+        assistantQuota: quota,
+        assistantTransport: {
+          async createSession() {
+            sessions += 1;
+            return { id: "sess-unwanted" };
+          },
+          prompt: async () => ({ text: "UNKNOWN" }),
+          abortSession: async () => true,
+          deleteSession: async () => {},
+        },
+        supabaseAuthVerifier: {
+          async verifyAccessToken() {
+            reader.abort();
+            await gone;
+            return { id: "supabase-lead", email: "lead@example.com" };
+          },
+        },
+      },
+    );
+    app.server.on("connection", (socket) => socket.once("close", markGone));
+    app.addHook("onSend", async () => markAnswered());
+    try {
+      const address = await app.listen({ host: "127.0.0.1", port: 0 });
+      const asking = fetch(`${address}/api/v1/projects/proj-alpha/kyron/ask`, {
+        method: "POST",
+        headers: {
+          authorization: "Bearer header.payload.signature",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ question: "สถานะ PR 101" }),
+        signal: reader.signal,
+      });
+
+      await expect(asking).rejects.toThrow();
+      await answered;
+      expect(quotaUsed).toBe(0);
+      expect(sessions).toBe(0);
+    } finally {
+      await app.close();
+      await db.close();
+    }
+  }, 10_000);
+});
+
 describe("#104: asking KYRON without an AI runtime", () => {
   it("returns 503 instead of a made-up answer", async () => {
     const db = await createSeededDb();

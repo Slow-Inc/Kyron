@@ -172,6 +172,16 @@ describe("#104: OpenCode server transport", () => {
       "OpenCode prompt failed (APIError)",
     ],
     [
+      "provider error with an unsafe name",
+      {
+        "POST /session/ses_1/message": json({
+          info: { error: { name: PROVIDER_DETAIL } },
+          parts: [],
+        }),
+      },
+      "OpenCode prompt failed (provider error)",
+    ],
+    [
       "HTTP error",
       { "POST /session/ses_1/message": json({ message: PROVIDER_DETAIL }, 500) },
       "OpenCode prompt failed (HTTP 500)",
@@ -180,6 +190,16 @@ describe("#104: OpenCode server transport", () => {
       "malformed answer",
       { "POST /session/ses_1/message": json({ unexpected: PROVIDER_DETAIL }) },
       "OpenCode prompt failed (invalid response)",
+    ],
+    [
+      "answer that is not JSON",
+      { "POST /session/ses_1/message": (res) => res.end(PROVIDER_DETAIL) },
+      "OpenCode prompt failed (invalid response)",
+    ],
+    [
+      "session without an ID",
+      { "POST /session": json({}) },
+      "OpenCode create session failed (invalid response)",
     ],
     [
       "wrong password",

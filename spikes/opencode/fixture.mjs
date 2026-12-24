@@ -11,8 +11,14 @@ import { createOpencodeClient } from '@opencode-ai/sdk/v2/client'
 // A deterministic streaming model. Only synthetic test prompts belong here.
 export async function startFixture(t, { gateway, calls = [] } = {}) {
   const requests = []
+  const registryRequests = []
   const stream = new EventEmitter()
   const model = createServer(async (req, res) => {
+    if (req.url.startsWith('/npm/')) {
+      registryRequests.push(req.url)
+      res.writeHead(404)
+      return res.end()
+    }
     let body = ''
     for await (const chunk of req) body += chunk
     requests.push(body)
@@ -47,7 +53,8 @@ export async function startFixture(t, { gateway, calls = [] } = {}) {
   })
   model.listen(0, '127.0.0.1')
   await once(model, 'listening')
-  const modelUrl = 'http://127.0.0.1:' + model.address().port + '/v1'
+  const origin = 'http://127.0.0.1:' + model.address().port
+  const modelUrl = origin + '/v1'
   const config = {
     enabled_providers: ['localtest'],
     provider: {
@@ -62,11 +69,11 @@ export async function startFixture(t, { gateway, calls = [] } = {}) {
     ...(gateway && { mcp: { kyron: gateway } }),
     share: 'disabled', autoupdate: false, snapshot: false,
   }
-  const runtime = await startRuntime(config, cleanup => t.after(cleanup))
-  return { ...runtime, requests, stream, modelUrl }
+  const runtime = await startRuntime(config, cleanup => t.after(cleanup), { registry: origin + '/npm/' })
+  return { ...runtime, requests, registryRequests, stream, modelUrl }
 }
 
-export function runtimeEnv(home, config, password, { allowModelsFetch = false } = {}) {
+export function runtimeEnv(home, config, password, { allowModelsFetch = false, registry } = {}) {
   return {
     PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
     HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home,
@@ -79,6 +86,7 @@ export function runtimeEnv(home, config, password, { allowModelsFetch = false } 
     // On the first request 1.18.15 installs @opencode-ai/plugin with npm on its main thread, and the
     // server stops answering within a minute. Offline mode makes that install fail at once.
     npm_config_offline: 'true', npm_config_cache: join(home, 'npm-cache'),
+    ...(registry && { npm_config_registry: registry }),
     OPENCODE_DISABLE_DEFAULT_PLUGINS: '1', OPENCODE_DISABLE_CLAUDE_CODE: '1',
     OPENCODE_DISABLE_EXTERNAL_SKILLS: '1', OPENCODE_DISABLE_PROJECT_CONFIG: '1',
   }

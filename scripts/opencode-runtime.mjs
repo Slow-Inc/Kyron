@@ -46,8 +46,8 @@ export function createShutdown(exit) {
 async function main() {
   const { key, password, port } = runtimeSettings(process.env);
   const { onCleanup, isStopping, stop } = createShutdown((code) => process.exit(code));
-  process.once("SIGINT", () => stop(0));
-  process.once("SIGTERM", () => stop(0));
+  // SIGHUP: the terminal window was closed.
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(signal, () => stop(0));
   try {
     const model = await fetchGoModel(MODEL_ID, key);
     const { baseUrl, child } = await startRuntime(goConfig(MODEL_ID, key, model), onCleanup, {

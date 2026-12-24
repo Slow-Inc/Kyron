@@ -132,7 +132,7 @@ export async function startRuntime(config, onCleanup, options = {}) {
     })
     child.once('exit', () => {
       clearTimeout(timer)
-      reject(new Error('OpenCode exited during startup'))
+      reject(new Error('OpenCode exited during startup' + (options.port ? `. Is port ${options.port} already in use?` : '')))
     })
     child.stderr.resume()
     child.stdout.on('data', chunk => {

@@ -125,6 +125,10 @@ GitHub Issues บน `Slow-Inc/Team-Knowledge` ผ่าน `gh` — ดู `doc
 
 single-context: glossary อยู่ `docs/agents/domain.md`, ADR อยู่ `docs/adr/`
 
+### UI
+
+ก่อนแก้ `apps/web` หรือหน้าจอของ `apps/desktop` อ่าน `docs/design/AGENTS.md` และตรวจตาม `docs/design/QA.md` ก่อนส่งงาน
+
 ## ตัดสินใจไว้แล้ว / ช่องว่างที่รู้ตัว
 
 - **Tier: Seed** — memory layer มาก่อน, `PRODUCT.md` สร้างแล้วใน Phase 0 ส่วน `CONTEXT.md` / `UBIQUITOUS_LANGUAGE.md` สร้างเมื่อมีคำหรือการตัดสินใจระดับแอปพลิเคชันจริง

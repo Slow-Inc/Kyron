@@ -1,0 +1,26 @@
+// One import per icon, so neither the dev server nor the tests load the whole set.
+export { ArrowClockwiseIcon } from "@phosphor-icons/react/dist/csr/ArrowClockwise";
+export { ArrowSquareOutIcon } from "@phosphor-icons/react/dist/csr/ArrowSquareOut";
+export { BooksIcon } from "@phosphor-icons/react/dist/csr/Books";
+export { CalendarCheckIcon } from "@phosphor-icons/react/dist/csr/CalendarCheck";
+export { CheckCircleIcon } from "@phosphor-icons/react/dist/csr/CheckCircle";
+export { CircleNotchIcon } from "@phosphor-icons/react/dist/csr/CircleNotch";
+export { ClockIcon } from "@phosphor-icons/react/dist/csr/Clock";
+export { CodeIcon } from "@phosphor-icons/react/dist/csr/Code";
+export { DownloadSimpleIcon } from "@phosphor-icons/react/dist/csr/DownloadSimple";
+export { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
+export { GithubLogoIcon } from "@phosphor-icons/react/dist/csr/GithubLogo";
+export { GraphIcon } from "@phosphor-icons/react/dist/csr/Graph";
+export { InfoIcon } from "@phosphor-icons/react/dist/csr/Info";
+export { ListIcon } from "@phosphor-icons/react/dist/csr/List";
+export { ListChecksIcon } from "@phosphor-icons/react/dist/csr/ListChecks";
+export { MicrophoneIcon } from "@phosphor-icons/react/dist/csr/Microphone";
+export { PlugsConnectedIcon } from "@phosphor-icons/react/dist/csr/PlugsConnected";
+export { RocketLaunchIcon } from "@phosphor-icons/react/dist/csr/RocketLaunch";
+export { SignOutIcon } from "@phosphor-icons/react/dist/csr/SignOut";
+export { SquaresFourIcon } from "@phosphor-icons/react/dist/csr/SquaresFour";
+export { UsersThreeIcon } from "@phosphor-icons/react/dist/csr/UsersThree";
+export { WarningIcon } from "@phosphor-icons/react/dist/csr/Warning";
+export { WarningCircleIcon } from "@phosphor-icons/react/dist/csr/WarningCircle";
+export { XIcon } from "@phosphor-icons/react/dist/csr/X";
+export type { Icon } from "@phosphor-icons/react/dist/lib/types";

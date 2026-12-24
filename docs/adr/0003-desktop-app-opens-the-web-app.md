@@ -1,6 +1,6 @@
 # ADR 0003 — แอป desktop เปิดเว็บ KYRON ตัวเดียวกัน
 
-- **Status:** Accepted (2026-12-23) — implemented: `openServer` (`apps/desktop/src/main.ts`), `parseServerAddress` (`apps/desktop/src/server-address.ts`), `isSecureUrl` (`packages/config/src/secure-url.ts`), `HomePage` (`apps/web/src/app/page.tsx`)
+- **Status:** Accepted (2026-12-23) — implemented: `openServer` (`apps/desktop/src/pages/server.ts`), `parseServerAddress` (`apps/desktop/src/server-address.ts`), `isSecureUrl` (`packages/config/src/secure-url.ts`), `HomePage` (`apps/web/src/app/page.tsx`)
 - **Area:** Frontend
 - **Related:** [#118](https://github.com/Slow-Inc/Kyron/issues/118), [ADR 0002](0002-standalone-app-and-provider-registry.md), [#106](https://github.com/Slow-Inc/Kyron/issues/106), [#110](https://github.com/Slow-Inc/Kyron/issues/110)
 

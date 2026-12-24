@@ -1,0 +1,83 @@
+import type { ProviderId } from "@kyron/contracts";
+import { Button, Field, fieldClass } from "../ui";
+import { type PageProps, readError } from "../use-workspace";
+
+export function OnboardingPage({ workspace }: PageProps) {
+  const { token, activeProject, providers, providerLabel, request } = workspace;
+  const { runAccountAction, pendingAccountAction, showAccountMessage } = workspace;
+  const { drafts, setDraft } = workspace;
+  const { linkProvider, linkExternalId } = drafts;
+
+  const succeed = (text: string) => showAccountMessage({ tone: "success", text });
+  const fail = (text: string) => showAccountMessage({ tone: "danger", text });
+
+  const linkIdentity = async () => {
+    if (!token || !linkExternalId.trim()) return;
+    try {
+      const res = await request("/api/v1/identities/link", {
+        method: "POST",
+        body: { provider: linkProvider, externalId: linkExternalId.trim() },
+      });
+      if (!res.ok) {
+        fail((await readError(res)) ?? "เชื่อมบัญชีไม่สำเร็จ");
+        return;
+      }
+      setDraft({ linkExternalId: "" });
+      succeed(`เชื่อมบัญชี ${providerLabel(linkProvider)} เรียบร้อยแล้ว`);
+    } catch {
+      fail("เชื่อมต่อ API ไม่สำเร็จ");
+    }
+  };
+
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        void runAccountAction("link", linkIdentity);
+      }}
+      className="max-w-xl space-y-5"
+    >
+      <p className="text-sm text-muted">
+        โครงการที่เลือก:{" "}
+        <span className="font-medium text-text">{activeProject?.name ?? "ยังไม่ได้เลือก"}</span>
+      </p>
+      <Field id="link-provider" label="ผู้ให้บริการบัญชี">
+        <select
+          id="link-provider"
+          value={linkProvider}
+          onChange={(event) => setDraft({ linkProvider: event.target.value as ProviderId })}
+          className={fieldClass}
+        >
+          {providers.map((entry) => (
+            <option key={entry.provider} value={entry.provider}>
+              {entry.label}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Field id="link-external-id" label="รหัสบัญชีภายนอก">
+        <input
+          id="link-external-id"
+          type="text"
+          value={linkExternalId}
+          onChange={(event) => setDraft({ linkExternalId: event.target.value })}
+          aria-describedby="link-external-id-hint"
+          autoComplete="off"
+          className={fieldClass}
+        />
+        <p id="link-external-id-hint" className="text-sm text-muted">
+          เช่น Discord User ID อย่าง discord-user-123
+        </p>
+      </Field>
+      <Button
+        type="submit"
+        variant="primary"
+        busy={pendingAccountAction === "link"}
+        disabled={!token || !linkExternalId.trim()}
+        className="w-full sm:w-auto"
+      >
+        {token ? "เชื่อมบัญชี" : "เข้าสู่ระบบเพื่อเชื่อมบัญชี"}
+      </Button>
+    </form>
+  );
+}

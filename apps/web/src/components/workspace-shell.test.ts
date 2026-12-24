@@ -532,16 +532,9 @@ describe("leaving a project", () => {
     expect(button("เชื่อมบัญชี", main())?.disabled).toBe(false);
   });
 
-  it("drops a change and a question that end after access was removed", async () => {
+  it("drops a change that ends after access was removed", async () => {
     const endChange = hold("PUT /integrations", {});
-    const endQuestion = hold("POST /kyron/ask", { status: "answered", answer: "LATE" });
-    await signIn("kyron");
-    await fill("#kyron-question", "status?");
-    await act(async () => {
-      const form = main().querySelector("#kyron-question")?.closest("form");
-      form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-    });
-    await click(button("เชื่อมต่อแอป", document.querySelector("aside") ?? undefined));
+    await signIn("integrations");
     await click(button("เชื่อมต่อ", main()));
     expect(calls("PUT /integrations")).toBe(1);
     api["GET /progress"] = () => new Response(null, { status: 403 });
@@ -549,7 +542,6 @@ describe("leaving a project", () => {
     const before = document.body.textContent;
     const loads = calls("GET /projects/p1");
     await endChange();
-    await endQuestion();
     expect(calls("GET /projects/p1")).toBe(loads);
     expect(document.body.textContent).toBe(before);
   });

@@ -508,7 +508,10 @@ export function useWorkspace({
     closeToast();
     if (token) void loadSingleProject(token, projectId);
   };
-  const reloadProject = (nextScope = scope, nextGithubPage = githubPage) => {
+  const reloadProject = (
+    nextScope = shownRef.current.scope,
+    nextGithubPage = shownRef.current.githubPage,
+  ) => {
     if (token && switcher.selectedProjectId) {
       void loadSingleProject(token, switcher.selectedProjectId, nextScope, nextGithubPage);
     }

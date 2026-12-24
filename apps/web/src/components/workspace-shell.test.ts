@@ -222,12 +222,12 @@ describe("leaving a project", () => {
       select.value = "p2";
       select.dispatchEvent(new Event("change", { bubbles: true }));
     });
-  /** Holds the reply to one request until the returned function is called. */
+  /** Holds the reply to one request until the returned function is called. An Error fails it. */
   const hold = (key: string, body: unknown) => {
     let release = () => {};
     api[key] = () =>
-      new Promise<Response>((resolve) => {
-        release = () => resolve(Response.json(body));
+      new Promise<Response>((resolve, reject) => {
+        release = () => (body instanceof Error ? reject(body) : resolve(Response.json(body)));
       });
     return () => act(async () => release());
   };
@@ -274,6 +274,73 @@ describe("leaving a project", () => {
     await click(button("ออกจากระบบ"));
     await signIn("integrations");
     expect(button("เชื่อมต่อ", main())?.disabled).toBe(false);
+  });
+
+  const answer = { status: "answered", answer: "LATE" };
+  const questions = [
+    { tab: "kyron", key: "POST /kyron/ask", label: "ถาม KYRON", reply: answer },
+    {
+      tab: "knowledge",
+      key: "GET /documents/search",
+      label: "ค้นหาเอกสาร",
+      reply: { hits: [], searchMode: "lexical", embeddingVersion: "LATE" },
+    },
+    {
+      tab: "meetings",
+      key: "POST /meetings/suggest",
+      label: "ส่งข้อความทดสอบ",
+      reply: { silent: false, confirmedFacts: [], suggestions: [{ label: "idea", idea: "LATE" }] },
+    },
+  ] as const;
+
+  it.each(questions)("shows the reply to $key in the project that asked", async (question) => {
+    const release = hold(question.key, question.reply);
+    await signIn(question.tab);
+    await click(button(question.label, main()));
+    await release();
+    expect(main().textContent).toContain("LATE");
+  });
+
+  it.each(questions)("drops a late reply to $key after sign-out", async (question) => {
+    for (const reply of [question.reply, new Error("offline")]) {
+      const release = hold(question.key, reply);
+      await signIn(question.tab);
+      await click(button(question.label, main()));
+      await click(button("ออกจากระบบ"));
+      const before = document.body.textContent;
+      await release();
+      expect(document.body.textContent).toBe(before);
+    }
+  });
+
+  it.each(questions)("drops a late reply to $key in another project", async (question) => {
+    for (const reply of [question.reply, new Error("offline")]) {
+      const release = hold(question.key, reply);
+      await signIn(question.tab);
+      await click(button(question.label, main()));
+      await openOther();
+      expect(button(question.label, main())?.disabled).toBe(false);
+      const before = document.body.textContent;
+      await release();
+      expect(document.body.textContent).toBe(before);
+      await act(async () => root.unmount());
+      root = createRoot(document.body.appendChild(document.createElement("div")));
+    }
+  });
+
+  it.each(questions)("keeps waiting for the newer $key when an old one ends", async (question) => {
+    const releaseOld = hold(question.key, question.reply);
+    await signIn(question.tab);
+    await click(button(question.label, main()));
+    await openOther();
+    const releaseNew = hold(question.key, question.reply);
+    await click(button(question.label, main()));
+    await releaseOld();
+    expect(main().querySelector("button .animate-spin")).not.toBeNull();
+    expect(main().textContent).not.toContain("LATE");
+    await releaseNew();
+    expect(main().querySelector("button .animate-spin")).toBeNull();
+    expect(main().textContent).toContain("LATE");
   });
 });
 

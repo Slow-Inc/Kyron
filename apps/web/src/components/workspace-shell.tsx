@@ -152,6 +152,14 @@ interface PendingChange {
   projectId: string | null;
 }
 
+type QuestionKind = "kyron" | "search" | "suggest";
+
+/** A question that waits for a reply, and the sign-in and project that asked it. */
+interface Question {
+  token: string;
+  projectId: string;
+}
+
 export function WorkspaceShell({
   apiBaseUrl,
   installerUrl,
@@ -179,6 +187,8 @@ export function WorkspaceShell({
   const [actionMessage, setActionMessage] = useState<ToastMessage | null>(null);
   const [pendingChange, setPendingChange] = useState<PendingChange | null>(null);
   const pendingChangeRef = useRef<PendingChange | null>(null);
+  const [questions, setQuestions] = useState<Partial<Record<QuestionKind, Question>>>({});
+  const questionsRef = useRef(questions);
   const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null);
   const closeToast = useCallback(() => setActionMessage(null), []);
   const closeConfirm = useCallback(() => setConfirmRequest(null), []);
@@ -189,10 +199,8 @@ export function WorkspaceShell({
   const [kyronQuestion, setKyronQuestion] = useState("สถานะ PR 101 เป็นอย่างไร");
   const [kyronAsOf, setKyronAsOf] = useState<string>("");
   const [kyronReply, setKyronReply] = useState<KyronWebReply | null>(null);
-  const [kyronBusy, setKyronBusy] = useState(false);
   const [searchQuery, setSearchQuery] = useState("signed webhook");
   const [searchResult, setSearchResult] = useState<DocumentSearchResponse | null>(null);
-  const [searchBusy, setSearchBusy] = useState(false);
   const [meetingSuggestInput, setMeetingSuggestInput] = useState(
     "ควรเพิ่ม dead-letter queue สำหรับ webhook ไหม",
   );
@@ -245,6 +253,30 @@ export function WorkspaceShell({
       }
     }
   };
+
+  const setQuestion = (kind: QuestionKind, question: Question | undefined) => {
+    questionsRef.current = { ...questionsRef.current, [kind]: question };
+    setQuestions(questionsRef.current);
+  };
+
+  /** Only the newest question of its kind may answer, and only in the project that asked it. */
+  const runQuestion = async (kind: QuestionKind, ask: (isOpen: () => boolean) => Promise<void>) => {
+    if (!token || !openProjectId) return;
+    const question = { token, projectId: openProjectId };
+    setQuestion(kind, question);
+    try {
+      await ask(
+        () =>
+          questionsRef.current[kind] === question &&
+          openRef.current.token === token &&
+          openRef.current.projectId === openProjectId,
+      );
+    } finally {
+      if (questionsRef.current[kind] === question) setQuestion(kind, undefined);
+    }
+  };
+  const isAsking = (kind: QuestionKind) =>
+    questions[kind]?.token === token && questions[kind]?.projectId === openProjectId;
 
   const providerLabel = (id: ProviderId) =>
     providers.find((entry) => entry.provider === id)?.label ?? id;
@@ -504,6 +536,8 @@ export function WorkspaceShell({
     switchRequestSeqRef.current += 1;
     pendingChangeRef.current = null;
     setPendingChange(null);
+    questionsRef.current = {};
+    setQuestions({});
     setToken(null);
     setSessionUserId(null);
     setUserLabel(null);
@@ -608,65 +642,61 @@ export function WorkspaceShell({
     }
   };
 
-  const handleAskKyron = async (event: React.FormEvent) => {
+  const handleAskKyron = (event: React.FormEvent) => {
     event.preventDefault();
-    if (!token || !switcher.activeProject || !kyronQuestion.trim()) return;
-    setKyronBusy(true);
+    const projectId = switcher.activeProject?.id;
+    if (!token || !projectId || !kyronQuestion.trim()) return;
     setKyronReply(null);
-    try {
-      const payload: { question: string; asOf?: string } = { question: kyronQuestion.trim() };
-      if (kyronAsOf) payload.asOf = kyronAsOf;
-      const res = await fetch(
-        new URL(`/api/v1/projects/${switcher.activeProject.id}/kyron/ask`, apiBaseUrl),
-        {
+    void runQuestion("kyron", async (isOpen) => {
+      let reply: KyronWebReply;
+      try {
+        const payload: { question: string; asOf?: string } = { question: kyronQuestion.trim() };
+        if (kyronAsOf) payload.asOf = kyronAsOf;
+        const res = await fetch(new URL(`/api/v1/projects/${projectId}/kyron/ask`, apiBaseUrl), {
           method: "POST",
           headers: {
             "content-type": "application/json",
             authorization: `Bearer ${token}`,
           },
           body: JSON.stringify(payload),
-        },
-      );
-      const body = (await res.json()) as Partial<KyronWebReply> & { error?: string };
-      setKyronReply({
-        ...body,
-        status: body.status ?? "rejected",
-        safeMessage: body.safeMessage ?? body.error ?? "KYRON ตอบคำถามนี้ไม่สำเร็จ กรุณาลองใหม่",
-      });
-    } catch {
-      setKyronReply({ status: "rejected", safeMessage: "ไม่สามารถติดต่อ KYRON API ได้" });
-    } finally {
-      setKyronBusy(false);
-    }
+        });
+        const body = (await res.json()) as Partial<KyronWebReply> & { error?: string };
+        reply = {
+          ...body,
+          status: body.status ?? "rejected",
+          safeMessage: body.safeMessage ?? body.error ?? "KYRON ตอบคำถามนี้ไม่สำเร็จ กรุณาลองใหม่",
+        };
+      } catch {
+        reply = { status: "rejected", safeMessage: "ไม่สามารถติดต่อ KYRON API ได้" };
+      }
+      if (isOpen()) setKyronReply(reply);
+    });
   };
 
-  const handleSearchDocuments = async (event: React.FormEvent) => {
+  const handleSearchDocuments = (event: React.FormEvent) => {
     event.preventDefault();
-    if (!token || !switcher.activeProject || !searchQuery.trim()) return;
-    setSearchBusy(true);
+    const projectId = switcher.activeProject?.id;
+    if (!token || !projectId || !searchQuery.trim()) return;
     setActionMessage(null);
-    try {
-      const url = new URL(
-        `/api/v1/projects/${switcher.activeProject.id}/documents/search`,
-        apiBaseUrl,
-      );
-      url.searchParams.set("q", searchQuery.trim());
-      const res = await fetch(url, {
-        headers: { authorization: `Bearer ${token}` },
-        cache: "no-store",
-      });
-      if (!res.ok) {
-        const err = (await res.json().catch(() => ({}))) as { error?: string };
-        fail(err.error ?? "ค้นหาเอกสารไม่สำเร็จ");
-        return;
+    void runQuestion("search", async (isOpen) => {
+      try {
+        const url = new URL(`/api/v1/projects/${projectId}/documents/search`, apiBaseUrl);
+        url.searchParams.set("q", searchQuery.trim());
+        const res = await fetch(url, {
+          headers: { authorization: `Bearer ${token}` },
+          cache: "no-store",
+        });
+        if (!res.ok) {
+          const err = (await res.json().catch(() => ({}))) as { error?: string };
+          if (isOpen()) fail(err.error ?? "ค้นหาเอกสารไม่สำเร็จ");
+          return;
+        }
+        const data = (await res.json()) as DocumentSearchResponse;
+        if (isOpen()) setSearchResult(data);
+      } catch {
+        if (isOpen()) fail("เชื่อมต่อ API สำหรับค้นหาเอกสารไม่สำเร็จ");
       }
-      const data = (await res.json()) as DocumentSearchResponse;
-      setSearchResult(data);
-    } catch {
-      fail("เชื่อมต่อ API สำหรับค้นหาเอกสารไม่สำเร็จ");
-    } finally {
-      setSearchBusy(false);
-    }
+    });
   };
 
   const handleConfirmDraft = async (decisionId: string, sourceLocator?: string) => {
@@ -812,7 +842,7 @@ export function WorkspaceShell({
     }
   };
 
-  const handleMeetingSuggest = async () => {
+  const handleMeetingSuggest = async (isOpen: () => boolean) => {
     if (!token || !switcher.activeProject || !meetingSuggestInput.trim()) return;
     setMeetingSuggestReply(null);
     try {
@@ -831,12 +861,13 @@ export function WorkspaceShell({
         },
       );
       if (!res.ok) {
-        fail("ขอข้อเสนอจาก KYRON ไม่สำเร็จ กรุณาลองใหม่");
+        if (isOpen()) fail("ขอข้อเสนอจาก KYRON ไม่สำเร็จ กรุณาลองใหม่");
         return;
       }
-      setMeetingSuggestReply(await res.json());
+      const reply = await res.json();
+      if (isOpen()) setMeetingSuggestReply(reply);
     } catch {
-      fail("เชื่อมต่อ API สำหรับข้อเสนอระหว่างประชุมไม่สำเร็จ");
+      if (isOpen()) fail("เชื่อมต่อ API สำหรับข้อเสนอระหว่างประชุมไม่สำเร็จ");
     }
   };
 
@@ -1425,10 +1456,10 @@ export function WorkspaceShell({
                   <Button
                     type="submit"
                     variant="primary"
-                    busy={searchBusy}
+                    busy={isAsking("search")}
                     disabled={!searchQuery.trim()}
                   >
-                    {searchBusy ? "กำลังค้นหา" : "ค้นหาเอกสาร"}
+                    {isAsking("search") ? "กำลังค้นหา" : "ค้นหาเอกสาร"}
                   </Button>
                 </form>
                 <div aria-live="polite">
@@ -1748,11 +1779,11 @@ export function WorkspaceShell({
                   <Button
                     type="submit"
                     variant="primary"
-                    busy={kyronBusy}
+                    busy={isAsking("kyron")}
                     disabled={!activeProject || !kyronQuestion.trim()}
                     className="w-full sm:w-auto"
                   >
-                    {kyronBusy ? "กำลังค้นหาหลักฐาน" : token ? "ถาม KYRON" : "เข้าสู่ระบบเพื่อถาม"}
+                    {isAsking("kyron") ? "กำลังค้นหาหลักฐาน" : token ? "ถาม KYRON" : "เข้าสู่ระบบเพื่อถาม"}
                   </Button>
                 </div>
               </form>
@@ -1897,7 +1928,7 @@ export function WorkspaceShell({
                 <form
                   onSubmit={(event) => {
                     event.preventDefault();
-                    void runAction("suggest", handleMeetingSuggest);
+                    void runAction("suggest", () => runQuestion("suggest", handleMeetingSuggest));
                   }}
                   className="space-y-3"
                 >

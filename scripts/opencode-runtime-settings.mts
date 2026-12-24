@@ -7,7 +7,7 @@ export function runtimeSettings(env: Record<string, string | undefined>) {
   if (!key) throw new Error("OPENCODE_GO_API_KEY is missing (put it in .env.opencode.local)");
   // A line break inside the key would make fetch print the key in its error.
   if (!/^[\x21-\x7e]+$/.test(key)) throw new Error("OPENCODE_GO_API_KEY has an invalid character");
-  if (!SERVICE_AUTH_PATTERN.test(password ?? "")) {
+  if (!password || !SERVICE_AUTH_PATTERN.test(password)) {
     throw new Error(`OPENCODE_SERVICE_AUTH ${SERVICE_AUTH_RULE}`);
   }
   const address = env.OPENCODE_BASE_URL;

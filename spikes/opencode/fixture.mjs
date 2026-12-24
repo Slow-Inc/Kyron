@@ -76,6 +76,9 @@ export function runtimeEnv(home, config, password, { allowModelsFetch = false } 
     OPENCODE_CONFIG_CONTENT: JSON.stringify(config), OPENCODE_SERVER_PASSWORD: password,
     ...(allowModelsFetch ? {} : { OPENCODE_DISABLE_MODELS_FETCH: '1' }),
     OPENCODE_DISABLE_AUTOUPDATE: '1',
+    // On the first request 1.18.15 installs @opencode-ai/plugin with npm on its main thread, and the
+    // server stops answering within a minute. Offline mode makes that install fail at once.
+    npm_config_offline: 'true', npm_config_cache: join(home, 'npm-cache'),
     OPENCODE_DISABLE_DEFAULT_PLUGINS: '1', OPENCODE_DISABLE_CLAUDE_CODE: '1',
     OPENCODE_DISABLE_EXTERNAL_SKILLS: '1', OPENCODE_DISABLE_PROJECT_CONFIG: '1',
   }
@@ -83,7 +86,7 @@ export function runtimeEnv(home, config, password, { allowModelsFetch = false } 
 
 export async function startRuntime(config, onCleanup, options = {}) {
   const home = await mkdtemp(join(tmpdir(), 'tk-opencode-'))
-  const password = randomUUID()
+  const password = options.password ?? randomUUID()
   let child
   onCleanup(async () => {
     if (child?.pid && child.exitCode === null && !child.signalCode) {
@@ -108,7 +111,7 @@ export async function startRuntime(config, onCleanup, options = {}) {
       }
     }
   }
-  child = spawn(binaryPath, ['serve', '--pure', '--hostname=127.0.0.1', '--port=0'], {
+  child = spawn(binaryPath, ['serve', '--pure', '--hostname=127.0.0.1', '--port=' + (options.port ?? 0)], {
     cwd: home, windowsHide: true,
     env: runtimeEnv(home, config, password, options),
   })
@@ -137,5 +140,5 @@ export async function startRuntime(config, onCleanup, options = {}) {
     baseUrl, throwOnError: true,
     headers: { Authorization: 'Basic ' + Buffer.from('opencode:' + password).toString('base64') },
   })
-  return { client, baseUrl, home }
+  return { client, baseUrl, home, child }
 }

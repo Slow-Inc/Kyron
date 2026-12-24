@@ -255,3 +255,102 @@ describe("P3-03 (#40): Discord & Web KYRON Q&A with dated citations, audience ch
     }
   });
 });
+
+describe("#104: asking KYRON stops when the reader leaves", () => {
+  it("cancels the assistant run when the browser closes the request", async () => {
+    const db = await createSeededDb();
+    const aborted: string[] = [];
+    let markDeleted = () => {};
+    let markPrompted = () => {};
+    const deleted = new Promise<void>((resolve) => {
+      markDeleted = resolve;
+    });
+    const prompted = new Promise<void>((resolve) => {
+      markPrompted = resolve;
+    });
+    const app = buildApp(
+      parseApiConfig({
+        KYRON_ENV: "test",
+        KYRON_SESSION_SECRET: "test-kyron-qa-secret-0123456789abc",
+      }),
+      {
+        db,
+        assistantTransport: {
+          async createSession() {
+            return { id: "sess-left" };
+          },
+          prompt() {
+            markPrompted();
+            return new Promise(() => {});
+          },
+          async abortSession(sessionID) {
+            aborted.push(sessionID);
+            return true;
+          },
+          async deleteSession() {
+            markDeleted();
+          },
+        },
+      },
+    );
+    try {
+      const address = await app.listen({ host: "127.0.0.1", port: 0 });
+      const login = await app.inject({
+        method: "POST",
+        url: "/api/v1/auth/session",
+        payload: { email: "lead@example.com" },
+      });
+      const { token } = login.json() as { token: string };
+      const reader = new AbortController();
+      const asking = fetch(`${address}/api/v1/projects/proj-alpha/kyron/ask`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ question: "สถานะ PR 101" }),
+        signal: reader.signal,
+      });
+      await prompted;
+      reader.abort();
+
+      await expect(asking).rejects.toThrow();
+      await deleted;
+      expect(aborted).toEqual(["sess-left"]);
+    } finally {
+      await app.close();
+      await db.close();
+    }
+  }, 10_000);
+});
+
+describe("#104: asking KYRON without an AI runtime", () => {
+  it("returns 503 instead of a made-up answer", async () => {
+    const db = await createSeededDb();
+    const app = buildApp(
+      parseApiConfig({
+        KYRON_ENV: "test",
+        KYRON_SESSION_SECRET: "test-kyron-qa-secret-0123456789abc",
+      }),
+      { db },
+    );
+    try {
+      const login = await app.inject({
+        method: "POST",
+        url: "/api/v1/auth/session",
+        payload: { email: "lead@example.com" },
+      });
+      const { token } = login.json() as { token: string };
+
+      const asked = await app.inject({
+        method: "POST",
+        url: "/api/v1/projects/proj-alpha/kyron/ask",
+        headers: { authorization: `Bearer ${token}` },
+        payload: { question: "สถานะ PR 101" },
+      });
+
+      expect(asked.statusCode).toBe(503);
+      expect(asked.json()).toEqual({ error: "KYRON assistant transport not configured" });
+    } finally {
+      await app.close();
+      await db.close();
+    }
+  });
+});

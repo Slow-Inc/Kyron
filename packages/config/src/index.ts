@@ -25,7 +25,7 @@ const PostgresUrlSchema = z
 
 const KyronEnvSchema = z.enum(["development", "test", "production"]);
 
-export const ApiConfigSchema = z.object({
+const ApiConfigFields = z.object({
   KYRON_ENV: KyronEnvSchema.default("production"),
   KYRON_SESSION_SECRET: z.string().trim().min(32, "must be at least 32 characters"),
   KYRON_CALENDAR_ENCRYPTION_SECRET: z
@@ -71,11 +71,32 @@ export const ApiConfigSchema = z.object({
     .optional()
     .transform((value) => (value === "" ? undefined : value))
     .pipe(z.string().trim().min(1, "must not be blank").optional()),
+  OPENCODE_BASE_URL: z
+    .string()
+    .optional()
+    .transform((value) => (value === "" ? undefined : value))
+    .pipe(SecureUrlSchema.optional()),
+  OPENCODE_SERVICE_AUTH: z
+    .string()
+    .optional()
+    .transform((value) => (value === "" ? undefined : value))
+    .pipe(z.string().trim().min(32, "must be at least 32 characters").optional()),
   GITHUB_WEBHOOK_SECRET: z
     .string()
     .optional()
     .transform((value) => (value === "" ? undefined : value))
     .pipe(z.string().trim().min(1, "must not be blank").optional()),
+});
+
+export const ApiConfigSchema = ApiConfigFields.superRefine((config, context) => {
+  // Half a configuration would silently leave the assistant off.
+  if (Boolean(config.OPENCODE_BASE_URL) === Boolean(config.OPENCODE_SERVICE_AUTH)) return;
+  const missing = config.OPENCODE_BASE_URL ? "OPENCODE_SERVICE_AUTH" : "OPENCODE_BASE_URL";
+  context.addIssue({
+    code: "custom",
+    path: [missing],
+    message: "OPENCODE_BASE_URL and OPENCODE_SERVICE_AUTH must be set together",
+  });
 });
 
 export const WebConfigSchema = z.object({

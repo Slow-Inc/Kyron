@@ -17,6 +17,7 @@
     "doctor": "node scripts/setup-doctor.mjs",
     "smoke": "node scripts/setup-doctor.mjs --smoke",
     "dev:api": "bun --filter @kyron/api dev",
+    "dev:ai": "node --env-file-if-exists=apps/api/.env --env-file-if-exists=.env.opencode.local scripts/opencode-runtime.mjs",
     "dev:web": "bun --filter @kyron/web dev",
     "test:opencode": "node --test spikes/opencode/runtime.test.mjs spikes/opencode/authorization.test.mjs",
     "test:discord": "node --test spikes/discord/sandbox.test.mjs",

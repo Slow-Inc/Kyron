@@ -1,6 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { runPrompt } from './runtime.mjs'
 import { startFixture } from './fixture.mjs'
 
@@ -22,7 +24,7 @@ test('fixture tool-call SSE frame terminates with real newlines', { timeout: 600
 })
 
 test('OpenCode server and SDK', { timeout: 60000 }, async t => {
-  const { client, requests, stream, baseUrl } = await startFixture(t)
+  const { client, requests, stream, baseUrl, home } = await startFixture(t)
   const { data } = await client.global.health()
   assert.equal(data.version, '1.18.15')
   await t.test('denies unauthenticated session access', async () => {
@@ -35,6 +37,11 @@ test('OpenCode server and SDK', { timeout: 60000 }, async t => {
     for (const marker of markers) assert.ok(requests.some(body => body.includes(marker)))
     assert.ok(!requests.some(body => markers.every(marker => body.includes(marker))))
     assert.deepEqual((await client.session.list()).data, [])
+  })
+  await t.test('downloads no packages', () => {
+    // OpenCode writes this file right before it starts the background install.
+    assert.ok(existsSync(join(home, 'config', 'opencode', '.gitignore')))
+    assert.ok(!existsSync(join(home, 'npm-cache', '_cacache', 'content-v2')))
   })
   await t.test('rejects provider errors', async () => {
     await assert.rejects(runPrompt(client, 'test-bad-model'), /APIError/)

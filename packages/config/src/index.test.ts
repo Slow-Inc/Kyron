@@ -81,6 +81,46 @@ describe("@kyron/config", () => {
     ]);
   });
 
+  it("accepts an OpenCode runtime only with its password and over a safe address", () => {
+    const password = "synthetic-runtime-password-0123456789";
+    const parse = (env: Record<string, string>) =>
+      parseApiConfig({ KYRON_SESSION_SECRET: TEST_SESSION_SECRET, ...env });
+
+    expect(
+      parse({ OPENCODE_BASE_URL: "http://127.0.0.1:4096", OPENCODE_SERVICE_AUTH: password }),
+    ).toMatchObject({
+      OPENCODE_BASE_URL: "http://127.0.0.1:4096",
+      OPENCODE_SERVICE_AUTH: password,
+    });
+    expect(parse({ OPENCODE_BASE_URL: "", OPENCODE_SERVICE_AUTH: "" })).not.toMatchObject({
+      OPENCODE_BASE_URL: expect.anything(),
+    });
+
+    for (const [env, field] of [
+      [{ OPENCODE_BASE_URL: "http://127.0.0.1:4096" }, "OPENCODE_SERVICE_AUTH"],
+      [{ OPENCODE_SERVICE_AUTH: password }, "OPENCODE_BASE_URL"],
+      [
+        { OPENCODE_BASE_URL: "http://ai.example.com", OPENCODE_SERVICE_AUTH: password },
+        "OPENCODE_BASE_URL",
+      ],
+      [
+        { OPENCODE_BASE_URL: "http://127.0.0.1:4096", OPENCODE_SERVICE_AUTH: "short-password" },
+        "OPENCODE_SERVICE_AUTH",
+      ],
+    ] as const) {
+      let caught: unknown;
+      try {
+        parse(env);
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(ConfigError);
+      expect((caught as ConfigError).issues.map((issue) => issue.field)).toEqual([field]);
+      expect((caught as ConfigError).message).not.toContain(password);
+      expect((caught as ConfigError).message).not.toContain("short-password");
+    }
+  });
+
   it("rejects non-http API_BASE_URL for web config without leaking the input", () => {
     let caught: unknown;
     try {

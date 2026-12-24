@@ -127,7 +127,7 @@ export function ProjectSwitcher({
   const known = projects.some((project) => project.id === selectedId);
   return (
     <div className="min-w-0 flex-1">
-      <label htmlFor={id} className={compact ? "sr-only" : "mb-1.5 block text-xs text-muted"}>
+      <label htmlFor={id} className={compact ? "sr-only" : "mb-1.5 block px-3 text-xs text-muted"}>
         โครงการที่ใช้งานอยู่
       </label>
       <select

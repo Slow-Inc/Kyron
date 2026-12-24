@@ -964,7 +964,7 @@ export function WorkspaceShell({
           <Brand />
         </div>
         {projects.length > 0 && (
-          <div className="px-1">
+          <div>
             <ProjectSwitcher
               projects={projects}
               selectedId={switcher.selectedProjectId}
@@ -999,7 +999,7 @@ export function WorkspaceShell({
           id="main-content"
           ref={mainRef}
           tabIndex={-1}
-          className="mx-auto max-w-[75rem] space-y-6 px-4 pt-6 pb-[calc(var(--bottom-bar)+2rem)] outline-none md:px-6 lg:px-8 lg:pt-8 xl:px-12"
+          className="mx-auto max-w-[75rem] space-y-6 px-4 [&>section+section]:mt-8 pt-6 pb-[calc(var(--bottom-bar)+2rem)] outline-none md:px-6 lg:px-8 lg:pt-8 xl:px-12"
         >
           <header className="flex flex-wrap items-end justify-between gap-4">
             <div className="min-w-0 flex-1 basis-72 space-y-1">
@@ -1109,7 +1109,7 @@ export function WorkspaceShell({
                 variant="quiet"
                 onClick={() => void handleLiveRefresh()}
                 disabled={liveState.connectionState === "reconnecting"}
-                className="shrink-0"
+                className="shrink-0 md:-mr-4"
               >
                 <ArrowClockwiseIcon aria-hidden className="size-5 shrink-0" />
                 <span className="sr-only sm:not-sr-only">รีเฟรชข้อมูล</span>

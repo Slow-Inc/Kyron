@@ -1,0 +1,124 @@
+/*
+ * Colours are named by role. The desktop app repeats canvas, surface, control, text, muted,
+ * action and danger as hex in apps/desktop/src/setup.html, and canvas in src/main.ts.
+ */
+:root {
+  color-scheme: light dark;
+
+  --canvas: oklch(98.4% 0.003 248); /* #f8fafc */
+  --surface: oklch(100% 0 0);
+  --sunken: oklch(96.6% 0.007 261);
+  --line: oklch(92.3% 0.012 260);
+  --control: oklch(62.1% 0.033 262);
+  --text: oklch(21.2% 0.028 272);
+  --muted: oklch(45.4% 0.036 267);
+  --action: oklch(51.1% 0.23 277);
+  --action-hover: oklch(45.7% 0.215 277);
+  --action-soft: oklch(95.2% 0.022 280);
+  --action-text: oklch(45.7% 0.215 277);
+  --assistant-soft: oklch(95.9% 0.024 213);
+  --assistant-text: oklch(43.5% 0.077 223);
+  --success-soft: oklch(95.4% 0.033 159);
+  --success-text: oklch(41.8% 0.089 161);
+  --warning-soft: oklch(95.7% 0.045 89);
+  --warning-text: oklch(43.4% 0.103 56);
+  --danger: oklch(51.4% 0.198 17);
+  --danger-hover: oklch(46.2% 0.175 14);
+  --danger-soft: oklch(94.6% 0.024 8);
+  --danger-text: oklch(46.2% 0.175 14);
+  --scrim: oklch(21.2% 0.028 272 / 45%);
+
+  /* Height of the mobile navigation bar. It is hidden on wide screens. */
+  --bottom-bar: calc(3.5rem + env(safe-area-inset-bottom));
+}
+
+@media (width >= 64rem) {
+  :root {
+    --bottom-bar: 0px;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --canvas: oklch(18% 0.014 278); /* #101118 */
+    --surface: oklch(22% 0.018 275);
+    --sunken: oklch(25.8% 0.021 273);
+    --line: oklch(31.2% 0.024 275);
+    --control: oklch(57.8% 0.036 272);
+    --text: oklch(95% 0.01 273);
+    --muted: oklch(75.2% 0.027 271);
+    --action: oklch(54.4% 0.218 278);
+    --action-hover: oklch(56.6% 0.208 279);
+    --action-soft: oklch(30.4% 0.071 278);
+    --action-text: oklch(81.1% 0.096 279);
+    --assistant-soft: oklch(30.5% 0.046 223);
+    --assistant-text: oklch(86.7% 0.088 212);
+    --success-soft: oklch(30% 0.053 161);
+    --success-text: oklch(85.5% 0.111 160);
+    --warning-soft: oklch(30.1% 0.053 76);
+    --warning-text: oklch(87.3% 0.11 83);
+    --danger: oklch(52.5% 0.188 15);
+    --danger-hover: oklch(55% 0.19 15);
+    --danger-soft: oklch(28.6% 0.067 5);
+    --danger-text: oklch(83.4% 0.092 6);
+    --scrim: oklch(10% 0.014 278 / 65%);
+  }
+}
+
+@theme inline {
+  /* Only role names exist, so a one-off palette colour does not compile. */
+  --color-*: initial;
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-sunken: var(--sunken);
+  --color-line: var(--line);
+  --color-control: var(--control);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-action: var(--action);
+  --color-action-hover: var(--action-hover);
+  --color-action-soft: var(--action-soft);
+  --color-action-text: var(--action-text);
+  --color-on-fill: oklch(100% 0 0);
+  --color-assistant-soft: var(--assistant-soft);
+  --color-assistant-text: var(--assistant-text);
+  --color-success-soft: var(--success-soft);
+  --color-success-text: var(--success-text);
+  --color-warning-soft: var(--warning-soft);
+  --color-warning-text: var(--warning-text);
+  --color-danger: var(--danger);
+  --color-danger-hover: var(--danger-hover);
+  --color-danger-soft: var(--danger-soft);
+  --color-danger-text: var(--danger-text);
+}
+
+@theme {
+  --font-sans: "Geist Variable", "IBM Plex Sans Thai", system-ui, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono Variable", "IBM Plex Sans Thai", ui-monospace, Consolas, monospace;
+
+  /* Thai vowels and tone marks need taller lines than English. */
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.65;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.7;
+  --text-base: 1rem;
+  --text-base--line-height: 1.7;
+  --text-lg: 1.125rem;
+  --text-lg--line-height: 1.5;
+  --text-xl: 1.25rem;
+  --text-xl--line-height: 1.5;
+  --text-2xl: 1.625rem;
+  --text-2xl--line-height: 1.4;
+  --text-3xl: 2rem;
+  --text-3xl--line-height: 1.35;
+
+  --radius-control: 0.5rem;
+  --radius-card: 0.75rem;
+  --radius-dialog: 1rem;
+
+  --shadow-float: 0 1px 2px oklch(20% 0.03 272 / 12%), 0 8px 24px -8px oklch(20% 0.03 272 / 28%);
+
+  --ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
+  --default-transition-duration: 180ms;
+  --default-transition-timing-function: var(--ease-smooth);
+}

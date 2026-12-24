@@ -24,6 +24,15 @@ const SLOT = {
   version: 1,
   externalEventId: null,
 };
+const ACTIVITY = {
+  id: "a1",
+  kind: "pr",
+  title: "Add webhook",
+  url: "https://example.com/pr/1",
+  state: "open",
+  author: "dev",
+  syncedAt: "2026-12-22T09:00:00.000Z",
+};
 const FRESH = { status: "fresh", isStale: false, lastSyncedAt: "2026-12-22T09:00:00.000Z" };
 
 /** Replies by "METHOD path-ending". A function may wait or fail. */
@@ -49,15 +58,19 @@ async function resetShell() {
   root = newRoot();
 }
 
-async function signIn(tab: WorkspaceTab = "overview") {
+async function openShell(tab: WorkspaceTab, installerUrl: string | null = null) {
   const shell = createElement(WorkspaceShell, {
     apiBaseUrl: "http://api.test",
-    installerUrl: null,
+    installerUrl,
     providers: PROVIDER_CATALOG,
     initialSeed: { ok: false, kind: "unreachable", message: "API is not running" },
     initialTab: tab,
   });
   await act(async () => root.render(shell));
+}
+
+async function signIn(tab: WorkspaceTab = "overview") {
+  await openShell(tab);
   const form = main().querySelector("#login-email")?.closest("form");
   await act(async () => {
     form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
@@ -133,6 +146,20 @@ afterEach(async () => {
 });
 
 describe("before sign-in", () => {
+  it("leaves room for the download link only when there is one", async () => {
+    const installer = "https://example.com/KYRON-Setup.exe";
+    const panel = () => main().querySelector("#login-email")?.closest("form")?.parentElement;
+    await openShell("overview", installer);
+    expect(panel()?.querySelector(`a[href="${installer}"]`)).not.toBeNull();
+    expect(panel()?.classList.contains("md:grid-cols-2")).toBe(true);
+    expect(panel()?.classList.contains("max-w-xl")).toBe(false);
+    await resetShell();
+    await openShell("overview");
+    expect(panel()?.querySelector("a")).toBeNull();
+    expect(panel()?.classList.contains("md:grid-cols-2")).toBe(false);
+    expect(panel()?.classList.contains("max-w-xl")).toBe(true);
+  });
+
   it("explains a sign-in that failed, next to the field, and clears it on success", async () => {
     const session = api["POST /auth/session"];
     for (const [reply, text] of [
@@ -247,6 +274,25 @@ describe("project data states", () => {
     expect(main().querySelector("#document-search")).toBeNull();
     expect(main().querySelector("[role=alert]")?.textContent).toContain("ไม่มีสิทธิ์");
     expect(document.querySelector("aside select option[value=p1]")).toBeNull();
+  });
+
+  it("refreshes the scope and the GitHub page that are open", async () => {
+    const lastUrl = (path: string) =>
+      vi
+        .mocked(fetch)
+        .mock.calls.map(([url]) => String(url))
+        .filter((url) => url.includes(path))
+        .at(-1);
+    api["GET /github/activity"] = { items: [ACTIVITY], total: 40, freshness: FRESH };
+    await signIn();
+    await fill("#progress-scope", "top_level_only");
+    await click(button("ความเคลื่อนไหว GitHub"));
+    await click(button("ถัดไป", main()));
+    const loads = calls("GET /progress");
+    await click(button("รีเฟรชข้อมูล", main()));
+    expect(calls("GET /progress")).toBe(loads + 1);
+    expect(lastUrl("/progress")).toContain("scope=top_level_only");
+    expect(lastUrl("/github/activity")).toContain("page=2&");
   });
 
   it("offers a retry when the project itself did not load", async () => {
@@ -481,6 +527,7 @@ describe("leaving a project", () => {
     await click(button("เชื่อมบัญชี", main()));
     expect(calls("POST /identities/link")).toBe(1);
     await release();
+    expect(main().querySelector<HTMLInputElement>("#link-external-id")?.value).toBe("");
     await fill("#link-external-id", "def");
     expect(button("เชื่อมบัญชี", main())?.disabled).toBe(false);
   });

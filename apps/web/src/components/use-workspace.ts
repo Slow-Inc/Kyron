@@ -161,9 +161,9 @@ export function useWorkspace({
   const closeConfirm = useCallback(() => setConfirmRequest(null), []);
   const [drafts, setDrafts] = useState(FIRST_DRAFTS);
   const setDraft = (draft: Partial<Drafts>) => setDrafts((prev) => ({ ...prev, ...draft }));
-  /** Empties a field after its text was sent, unless the reader has typed something else since. */
-  const clearDraft = (key: "linkExternalId", sent: string) =>
-    setDrafts((prev) => (prev[key] === sent ? { ...prev, [key]: "" } : prev));
+  /** Empties the account ID after it was sent, unless the reader has typed something else since. */
+  const clearLinkExternalId = (sent: string) =>
+    setDrafts((prev) => (prev.linkExternalId === sent ? { ...prev, linkExternalId: "" } : prev));
   const [replies, setReplies] = useState<Replies>({});
   const setReply = (reply: Replies) => setReplies((prev) => ({ ...prev, ...reply }));
   const switchRequestSeqRef = useRef(0);
@@ -559,7 +559,7 @@ export function useWorkspace({
     setReply,
     drafts,
     setDraft,
-    clearDraft,
+    clearLinkExternalId,
     inspectSource,
     highlightRef,
     message: actionMessage,

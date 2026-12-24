@@ -5,7 +5,7 @@ import { type PageProps, readError } from "../use-workspace";
 export function OnboardingPage({ workspace }: PageProps) {
   const { token, activeProject, providers, providerLabel, request } = workspace;
   const { runAccountAction, pendingAccountAction, showAccountMessage } = workspace;
-  const { drafts, setDraft, clearDraft } = workspace;
+  const { drafts, setDraft, clearLinkExternalId } = workspace;
   const { linkProvider, linkExternalId } = drafts;
 
   const succeed = (text: string) => showAccountMessage({ tone: "success", text });
@@ -22,7 +22,7 @@ export function OnboardingPage({ workspace }: PageProps) {
         fail((await readError(res)) ?? "เชื่อมบัญชีไม่สำเร็จ");
         return;
       }
-      clearDraft("linkExternalId", linkExternalId);
+      clearLinkExternalId(linkExternalId);
       succeed(`เชื่อมบัญชี ${providerLabel(linkProvider)} เรียบร้อยแล้ว`);
     } catch {
       fail("เชื่อมต่อ API ไม่สำเร็จ");

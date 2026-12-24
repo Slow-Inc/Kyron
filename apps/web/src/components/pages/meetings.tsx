@@ -22,8 +22,8 @@ export function MeetingsPage(props: ProjectPageProps) {
 }
 
 function MeetingSuggestion({ workspace, project }: ProjectPageProps) {
-  const { request, fail, runAction, pendingAction, busy } = workspace;
-  const { runQuestion, replies, setReply, drafts, setDraft } = workspace;
+  const { request, fail, closeToast } = workspace;
+  const { runQuestion, isAsking, replies, setReply, drafts, setDraft } = workspace;
   const reply = replies.suggest;
 
   const askForSuggestion = async (isOpen: () => boolean) => {
@@ -46,7 +46,8 @@ function MeetingSuggestion({ workspace, project }: ProjectPageProps) {
   };
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
-    void runAction("suggest", () => runQuestion("suggest", askForSuggestion));
+    closeToast();
+    void runQuestion("suggest", askForSuggestion);
   };
 
   return (
@@ -75,8 +76,8 @@ function MeetingSuggestion({ workspace, project }: ProjectPageProps) {
           <Button
             type="submit"
             variant="primary"
-            busy={pendingAction === "suggest"}
-            disabled={busy || !drafts.meetingMessage.trim()}
+            busy={isAsking("suggest")}
+            disabled={!drafts.meetingMessage.trim()}
           >
             ส่งข้อความทดสอบ
           </Button>

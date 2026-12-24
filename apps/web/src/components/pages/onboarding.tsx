@@ -4,8 +4,11 @@ import { type PageProps, readError } from "../use-workspace";
 
 export function OnboardingPage({ workspace }: PageProps) {
   const { token, activeProject, providers, providerLabel, request } = workspace;
-  const { runAction, pendingAction, busy, succeed, fail, drafts, setDraft } = workspace;
+  const { runAction, pendingAction, busy, showAccountMessage, drafts, setDraft } = workspace;
   const { linkProvider, linkExternalId } = drafts;
+
+  const succeed = (text: string) => showAccountMessage({ tone: "success", text });
+  const fail = (text: string) => showAccountMessage({ tone: "danger", text });
 
   const linkIdentity = async () => {
     if (!token || !linkExternalId.trim()) return;

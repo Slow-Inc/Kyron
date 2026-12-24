@@ -14,7 +14,7 @@ import type { ProjectPageProps } from "../use-workspace";
 
 export function TeamPage({ workspace, project, views }: ProjectPageProps) {
   const { sessionUserId, isManager, providerLabel, saveChange } = workspace;
-  const { runAction, actionProps, busy, askToConfirm } = workspace;
+  const { runAction, confirmProps, busy } = workspace;
   const { teamAdmin } = views;
 
   const updateRole = (userId: string, role: ProjectRole) =>
@@ -43,68 +43,63 @@ export function TeamPage({ workspace, project, views }: ProjectPageProps) {
       <section className="space-y-3">
         <SectionTitle>สมาชิกโครงการ ({teamAdmin.members.length})</SectionTitle>
         <PanelList>
-          {teamAdmin.members.map((member) => {
-            const revoke = actionProps(`member:${member.userId}`, () =>
-              revokeMember(member.userId),
-            );
-            return (
-              <li
-                key={member.userId}
-                className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 p-4 text-sm"
-              >
-                <div className="min-w-0 [overflow-wrap:anywhere]">
-                  <p className="font-medium">{member.displayName}</p>
-                  <p className="text-muted">{member.email}</p>
-                  <p className="mt-1 flex flex-wrap items-center gap-2">
-                    <Tag>{member.role}</Tag>
-                    {member.status === "revoked" && <StatusBadge meta={REVOKED} />}
-                  </p>
-                </div>
-                {isManager &&
-                  member.userId !== sessionUserId &&
-                  !(project.role !== "owner" && member.role === "owner") && (
-                    <div className="flex min-w-0 flex-wrap items-center gap-3">
-                      <div className="w-36 max-w-full">
-                        <select
-                          aria-label={`เปลี่ยนบทบาทของ ${member.displayName}`}
-                          value={member.role}
-                          disabled={busy}
-                          onChange={(event) => {
-                            const role = event.target.value as ProjectRole;
-                            void runAction(`role:${member.userId}`, () =>
-                              updateRole(member.userId, role),
-                            );
-                          }}
-                          className={fieldClass}
-                        >
-                          {project.role === "owner" && <option value="owner">owner</option>}
-                          <option value="maintainer">maintainer</option>
-                          <option value="member">member</option>
-                          <option value="viewer">viewer</option>
-                        </select>
-                      </div>
-                      {member.status === "active" && (
-                        <Button
-                          variant="dangerQuiet"
-                          aria-label={`เพิกถอนสิทธิ์ ${member.displayName}`}
-                          {...revoke}
-                          onClick={() =>
-                            askToConfirm({
-                              title: "เพิกถอนสิทธิ์สมาชิก",
-                              body: `${member.displayName} (${member.email}) จะเข้าถึงโครงการ ${project.name} ไม่ได้ จนกว่าจะได้รับบทบาทใหม่`,
-                              confirmLabel: "เพิกถอนสิทธิ์",
-                              onConfirm: revoke.onClick,
-                            })
-                          }
-                        >
-                          เพิกถอนสิทธิ์
-                        </Button>
-                      )}
+          {teamAdmin.members.map((member) => (
+            <li
+              key={member.userId}
+              className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 p-4 text-sm"
+            >
+              <div className="min-w-0 [overflow-wrap:anywhere]">
+                <p className="font-medium">{member.displayName}</p>
+                <p className="text-muted">{member.email}</p>
+                <p className="mt-1 flex flex-wrap items-center gap-2">
+                  <Tag>{member.role}</Tag>
+                  {member.status === "revoked" && <StatusBadge meta={REVOKED} />}
+                </p>
+              </div>
+              {isManager &&
+                member.userId !== sessionUserId &&
+                !(project.role !== "owner" && member.role === "owner") && (
+                  <div className="flex min-w-0 flex-wrap items-center gap-3">
+                    <div className="w-36 max-w-full">
+                      <select
+                        aria-label={`เปลี่ยนบทบาทของ ${member.displayName}`}
+                        value={member.role}
+                        disabled={busy}
+                        onChange={(event) => {
+                          const role = event.target.value as ProjectRole;
+                          void runAction(`role:${member.userId}`, () =>
+                            updateRole(member.userId, role),
+                          );
+                        }}
+                        className={fieldClass}
+                      >
+                        {project.role === "owner" && <option value="owner">owner</option>}
+                        <option value="maintainer">maintainer</option>
+                        <option value="member">member</option>
+                        <option value="viewer">viewer</option>
+                      </select>
                     </div>
-                  )}
-              </li>
-            );
-          })}
+                    {member.status === "active" && (
+                      <Button
+                        variant="dangerQuiet"
+                        aria-label={`เพิกถอนสิทธิ์ ${member.displayName}`}
+                        {...confirmProps(
+                          `member:${member.userId}`,
+                          () => revokeMember(member.userId),
+                          {
+                            title: "เพิกถอนสิทธิ์สมาชิก",
+                            body: `${member.displayName} (${member.email}) จะเข้าถึงโครงการ ${project.name} ไม่ได้ จนกว่าจะได้รับบทบาทใหม่`,
+                            confirmLabel: "เพิกถอนสิทธิ์",
+                          },
+                        )}
+                      >
+                        เพิกถอนสิทธิ์
+                      </Button>
+                    )}
+                  </div>
+                )}
+            </li>
+          ))}
         </PanelList>
       </section>
 

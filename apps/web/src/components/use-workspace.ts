@@ -88,11 +88,12 @@ interface PendingChange {
   projectId: string | null;
 }
 
-/** A question that waits for a reply, and the sign-in and project that asked it. */
-interface Question {
-  token: string;
-  projectId: string;
-}
+/** What a load of the project's data changes in the live state. */
+const refreshResult = (views: ProjectDashboardViews) => ({
+  refreshedAt: new Date().toISOString(),
+  availableLocators: views.documents.map((doc) => doc.sourceLocator),
+  isDataStale: views.githubActivity.freshness.isStale,
+});
 
 interface RequestOptions {
   method?: "GET" | "POST" | "PUT";
@@ -151,7 +152,7 @@ export function useWorkspace({
   const [actionMessage, setActionMessage] = useState<ToastMessage | null>(null);
   const [pendingChange, setPendingChange] = useState<PendingChange | null>(null);
   const pendingChangeRef = useRef<PendingChange | null>(null);
-  const [questions, setQuestions] = useState<Partial<Record<QuestionKind, Question>>>({});
+  const [questions, setQuestions] = useState<Partial<Record<QuestionKind, symbol>>>({});
   const questionsRef = useRef(questions);
   const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null);
   const closeToast = useCallback(() => setActionMessage(null), []);
@@ -167,14 +168,26 @@ export function useWorkspace({
   const [inspectCount, setInspectCount] = useState(0);
   const [liveState, setLiveState] = useState<LiveRefreshState>(() => createInitialLiveState());
 
-  // A handler keeps the token and project it started with. This ref has what is open now.
+  // A handler keeps the token and project it started with. This ref has what is open now, and
+  // setOpen changes it at once, so a reply cannot arrive before the ref knows of the change.
   const openProjectId = switcher.selectedProjectId;
   const openRef = useRef({ token, projectId: openProjectId });
-  useEffect(() => {
-    openRef.current = { token, projectId: openProjectId };
-  }, [token, openProjectId]);
+  const setOpen = useCallback((nextToken: string | null, projectId: string | null) => {
+    const left = openRef.current.token !== nextToken || openRef.current.projectId !== projectId;
+    openRef.current = { token: nextToken, projectId };
+    if (!left) return;
+    // Nobody waits for these questions any more, even if the reader comes back.
+    questionsRef.current = {};
+    setQuestions({});
+  }, []);
+  const isStillOpen = () =>
+    openRef.current.token === token && openRef.current.projectId === openProjectId;
 
   const showMessage = (message: ToastMessage) => {
+    if (isStillOpen()) setActionMessage(message);
+  };
+  /** For a change to the account. The reader may open another project before it ends. */
+  const showAccountMessage = (message: ToastMessage) => {
     if (openRef.current.token === token) setActionMessage(message);
   };
   const succeed = (text: string) => showMessage({ tone: "success", text });
@@ -197,29 +210,23 @@ export function useWorkspace({
     }
   };
 
-  const setQuestion = (kind: QuestionKind, question: Question | undefined) => {
+  const setQuestion = (kind: QuestionKind, question: symbol | undefined) => {
     questionsRef.current = { ...questionsRef.current, [kind]: question };
     setQuestions(questionsRef.current);
   };
 
-  /** Only the newest question of its kind may answer, and only in the project that asked it. */
+  /** Asks one question of its kind at a time. It may answer until the reader leaves the project. */
   const runQuestion = async (kind: QuestionKind, ask: (isOpen: () => boolean) => Promise<void>) => {
-    if (!token || !openProjectId) return;
-    const question = { token, projectId: openProjectId };
+    if (!token || !openProjectId || questionsRef.current[kind]) return;
+    const question = Symbol(kind);
     setQuestion(kind, question);
     try {
-      await ask(
-        () =>
-          questionsRef.current[kind] === question &&
-          openRef.current.token === token &&
-          openRef.current.projectId === openProjectId,
-      );
+      await ask(() => questionsRef.current[kind] === question);
     } finally {
       if (questionsRef.current[kind] === question) setQuestion(kind, undefined);
     }
   };
-  const isAsking = (kind: QuestionKind) =>
-    questions[kind]?.token === token && questions[kind]?.projectId === openProjectId;
+  const isAsking = (kind: QuestionKind) => questions[kind] !== undefined;
 
   const providerLabel = (id: ProviderId) =>
     providers.find((entry) => entry.provider === id)?.label ?? id;
@@ -242,6 +249,7 @@ export function useWorkspace({
     ) => {
       switchRequestSeqRef.current += 1;
       const requestId = switchRequestSeqRef.current;
+      setOpen(authToken, projectId);
       setViews(null);
       setViewsError(null);
       setReplies({});
@@ -274,17 +282,13 @@ export function useWorkspace({
         setViews(viewsResult.views);
         setLiveState((prev) => {
           const next = beginReconnectRefresh(prev);
-          return applyRefreshSuccess(next, next.refreshSequence, {
-            refreshedAt: new Date().toISOString(),
-            availableLocators: viewsResult.views.documents.map((doc) => doc.sourceLocator),
-            isDataStale: viewsResult.views.githubActivity.freshness.isStale,
-          });
+          return applyRefreshSuccess(next, next.refreshSequence, refreshResult(viewsResult.views));
         });
       } else {
         setViewsError(viewsResult.message);
       }
     },
-    [apiBaseUrl, scope, syncUrl, tab],
+    [apiBaseUrl, scope, setOpen, syncUrl, tab],
   );
 
   const refresh = useCallback(async () => {
@@ -314,13 +318,7 @@ export function useWorkspace({
       onSuccess: (sequence, nextViews) => {
         setViews(nextViews);
         setViewsError(null);
-        setLiveState((prev) =>
-          applyRefreshSuccess(prev, sequence, {
-            refreshedAt: new Date().toISOString(),
-            availableLocators: nextViews.documents.map((doc) => doc.sourceLocator),
-            isDataStale: nextViews.githubActivity.freshness.isStale,
-          }),
-        );
+        setLiveState((prev) => applyRefreshSuccess(prev, sequence, refreshResult(nextViews)));
       },
       onRevoked: (sequence, message) => {
         // Clear all revoked content immediately so no previously loaded data remains visible.
@@ -338,8 +336,7 @@ export function useWorkspace({
 
   /** Shows the result of a change, unless the reader has left the project or signed out. */
   const reloadAfterChange = async () => {
-    if (!token || !openProjectId) return;
-    if (openRef.current.token !== token || openRef.current.projectId !== openProjectId) return;
+    if (!token || !openProjectId || !isStillOpen()) return;
     await loadSingleProject(token, openProjectId);
   };
 
@@ -397,6 +394,7 @@ export function useWorkspace({
       if (retained) {
         await loadSingleProject(authToken, retained);
       } else {
+        setOpen(authToken, null);
         setSwitcher(createInitialSwitcherState(null));
       }
     } catch {
@@ -419,6 +417,7 @@ export function useWorkspace({
         token: string;
         user: { id: string; displayName: string; email: string };
       };
+      setOpen(session.token, openProjectId);
       setToken(session.token);
       setSessionUserId(session.user.id);
       setUserLabel(`${session.user.displayName} (${session.user.email})`);
@@ -436,8 +435,7 @@ export function useWorkspace({
     switchRequestSeqRef.current += 1;
     pendingChangeRef.current = null;
     setPendingChange(null);
-    questionsRef.current = {};
-    setQuestions({});
+    setOpen(null, null);
     setToken(null);
     setSessionUserId(null);
     setUserLabel(null);
@@ -487,7 +485,18 @@ export function useWorkspace({
     disabled: busy,
     onClick: () => void runAction(key, action),
   });
+  /** The same, for a button that asks the reader to confirm first. */
+  const confirmProps = (
+    key: string,
+    action: () => Promise<void>,
+    question: Omit<ConfirmRequest, "onConfirm">,
+  ) => {
+    const { onClick: onConfirm, ...state } = actionProps(key, action);
+    return { ...state, onClick: () => setConfirmRequest({ ...question, onConfirm }) };
+  };
   const selectProject = (projectId: string) => {
+    // A message about the project that was open does not belong to this one.
+    closeToast();
     if (token) void loadSingleProject(token, projectId);
   };
   const reloadProject = (nextScope = scope, nextGithubPage = githubPage) => {
@@ -531,8 +540,10 @@ export function useWorkspace({
     request,
     runAction,
     actionProps,
+    confirmProps,
     pendingAction,
     busy,
+    showAccountMessage,
     succeed,
     fail,
     runQuestion,
@@ -546,7 +557,6 @@ export function useWorkspace({
     message: actionMessage,
     closeToast,
     confirmRequest,
-    askToConfirm: setConfirmRequest,
     closeConfirm,
   };
 }

@@ -2,7 +2,7 @@ import { Button, EmptyState, PanelList, SectionTitle, sourceClass, Tag, Time } f
 import type { ProjectPageProps } from "../use-workspace";
 
 export function GithubPage({ workspace, views }: ProjectPageProps) {
-  const { scope, githubPage, reloadProject, saveChange, actionProps, askToConfirm } = workspace;
+  const { scope, githubPage, reloadProject, saveChange, confirmProps } = workspace;
 
   const revokeRepository = (bindingId: string) =>
     saveChange(
@@ -22,32 +22,25 @@ export function GithubPage({ workspace, views }: ProjectPageProps) {
           <EmptyState title="ยังไม่มี repository ที่ผูกกับโครงการนี้" />
         ) : (
           <PanelList>
-            {views.githubRepositories.map((repo) => {
-              const revoke = actionProps(`repo:${repo.id}`, () => revokeRepository(repo.id));
-              return (
-                <li key={repo.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
-                  <p className="min-w-0 text-sm [overflow-wrap:anywhere]">
-                    <span className="font-mono font-medium">{repo.fullName}</span>{" "}
-                    <span className="text-muted">อ่านอย่างเดียว</span>
-                  </p>
-                  <Button
-                    variant="dangerQuiet"
-                    aria-label={`เพิกถอนสิทธิ์ ${repo.fullName}`}
-                    {...revoke}
-                    onClick={() =>
-                      askToConfirm({
-                        title: "เพิกถอนสิทธิ์อ่าน repository",
-                        body: `KYRON จะหยุดอ่าน ${repo.fullName} ในโครงการนี้ จนกว่าจะอนุมัติใหม่`,
-                        confirmLabel: "เพิกถอนสิทธิ์",
-                        onConfirm: revoke.onClick,
-                      })
-                    }
-                  >
-                    เพิกถอนสิทธิ์
-                  </Button>
-                </li>
-              );
-            })}
+            {views.githubRepositories.map((repo) => (
+              <li key={repo.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
+                <p className="min-w-0 text-sm [overflow-wrap:anywhere]">
+                  <span className="font-mono font-medium">{repo.fullName}</span>{" "}
+                  <span className="text-muted">อ่านอย่างเดียว</span>
+                </p>
+                <Button
+                  variant="dangerQuiet"
+                  aria-label={`เพิกถอนสิทธิ์ ${repo.fullName}`}
+                  {...confirmProps(`repo:${repo.id}`, () => revokeRepository(repo.id), {
+                    title: "เพิกถอนสิทธิ์อ่าน repository",
+                    body: `KYRON จะหยุดอ่าน ${repo.fullName} ในโครงการนี้ จนกว่าจะอนุมัติใหม่`,
+                    confirmLabel: "เพิกถอนสิทธิ์",
+                  })}
+                >
+                  เพิกถอนสิทธิ์
+                </Button>
+              </li>
+            ))}
           </PanelList>
         )}
       </section>

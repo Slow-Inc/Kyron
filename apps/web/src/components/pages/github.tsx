@@ -1,27 +1,18 @@
 import { Button, EmptyState, PanelList, SectionTitle, sourceClass, Tag, Time } from "../ui";
-import { type ProjectPageProps, readError } from "../use-workspace";
+import type { ProjectPageProps } from "../use-workspace";
 
 export function GithubPage({ workspace, views }: ProjectPageProps) {
-  const { token, activeProject, scope, githubPage, reloadProject, reloadAfterChange } = workspace;
-  const { request, runAction, pendingAction, busy, succeed, fail, askToConfirm } = workspace;
+  const { scope, githubPage, reloadProject, saveChange, actionProps, askToConfirm } = workspace;
 
-  const revokeRepository = async (bindingId: string) => {
-    if (!token || !activeProject) return;
-    try {
-      const res = await request(
-        `/api/v1/projects/${activeProject.id}/github/repositories/${bindingId}/revoke`,
-        { method: "POST" },
-      );
-      if (!res.ok) {
-        fail((await readError(res)) ?? "เพิกถอนสิทธิ์ repository ไม่สำเร็จ");
-        return;
-      }
-      succeed("เพิกถอนสิทธิ์ repository เรียบร้อยแล้ว");
-      await reloadAfterChange();
-    } catch {
-      fail("เชื่อมต่อ API ไม่สำเร็จ");
-    }
-  };
+  const revokeRepository = (bindingId: string) =>
+    saveChange(
+      `github/repositories/${bindingId}/revoke`,
+      { method: "POST" },
+      {
+        saved: "เพิกถอนสิทธิ์ repository เรียบร้อยแล้ว",
+        failed: "เพิกถอนสิทธิ์ repository ไม่สำเร็จ",
+      },
+    );
 
   return (
     <>
@@ -31,31 +22,32 @@ export function GithubPage({ workspace, views }: ProjectPageProps) {
           <EmptyState title="ยังไม่มี repository ที่ผูกกับโครงการนี้" />
         ) : (
           <PanelList>
-            {views.githubRepositories.map((repo) => (
-              <li key={repo.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
-                <p className="min-w-0 text-sm [overflow-wrap:anywhere]">
-                  <span className="font-mono font-medium">{repo.fullName}</span>{" "}
-                  <span className="text-muted">อ่านอย่างเดียว</span>
-                </p>
-                <Button
-                  variant="dangerQuiet"
-                  aria-label={`เพิกถอนสิทธิ์ ${repo.fullName}`}
-                  disabled={busy}
-                  busy={pendingAction === `repo:${repo.id}`}
-                  onClick={() =>
-                    askToConfirm({
-                      title: "เพิกถอนสิทธิ์อ่าน repository",
-                      body: `KYRON จะหยุดอ่าน ${repo.fullName} ในโครงการนี้ จนกว่าจะอนุมัติใหม่`,
-                      confirmLabel: "เพิกถอนสิทธิ์",
-                      onConfirm: () =>
-                        void runAction(`repo:${repo.id}`, () => revokeRepository(repo.id)),
-                    })
-                  }
-                >
-                  เพิกถอนสิทธิ์
-                </Button>
-              </li>
-            ))}
+            {views.githubRepositories.map((repo) => {
+              const revoke = actionProps(`repo:${repo.id}`, () => revokeRepository(repo.id));
+              return (
+                <li key={repo.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
+                  <p className="min-w-0 text-sm [overflow-wrap:anywhere]">
+                    <span className="font-mono font-medium">{repo.fullName}</span>{" "}
+                    <span className="text-muted">อ่านอย่างเดียว</span>
+                  </p>
+                  <Button
+                    variant="dangerQuiet"
+                    aria-label={`เพิกถอนสิทธิ์ ${repo.fullName}`}
+                    {...revoke}
+                    onClick={() =>
+                      askToConfirm({
+                        title: "เพิกถอนสิทธิ์อ่าน repository",
+                        body: `KYRON จะหยุดอ่าน ${repo.fullName} ในโครงการนี้ จนกว่าจะอนุมัติใหม่`,
+                        confirmLabel: "เพิกถอนสิทธิ์",
+                        onConfirm: revoke.onClick,
+                      })
+                    }
+                  >
+                    เพิกถอนสิทธิ์
+                  </Button>
+                </li>
+              );
+            })}
           </PanelList>
         )}
       </section>

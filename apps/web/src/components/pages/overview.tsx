@@ -1,4 +1,5 @@
-import type { ProgressScope, SeededWorkspace } from "@kyron/contracts";
+import type { ProgressScope } from "@kyron/contracts";
+import type { SeededWorkspaceResult } from "../../lib/workspace-client";
 import { READINESS_STATUS, SCOPE_LABELS, UNCERTAINTY_LABELS, WORK_STATUS } from "../statuses";
 import {
   Button,
@@ -37,11 +38,8 @@ export function OverviewScope({ workspace }: PageProps) {
   );
 }
 
-export type SeedResult =
-  { ok: true; workspace: SeededWorkspace } | { ok: false; kind: string; message: string };
-
 /** The sample projects that show before sign-in. */
-export function OverviewPreview({ seed }: { seed: SeedResult }) {
+export function OverviewPreview({ seed }: { seed: SeededWorkspaceResult }) {
   if (!seed.ok) {
     return (
       <Notice

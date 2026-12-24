@@ -30,7 +30,7 @@ import {
 import { loadProjectDashboardViews, type ProjectDashboardViews } from "../lib/project-views";
 import type { ConfirmRequest, ToastMessage } from "./ui";
 
-interface KyronReply {
+export interface KyronReply {
   status: string;
   answer?: string;
   citations?: { id: string; label: string; url: string; observedAt: string }[];
@@ -93,6 +93,28 @@ interface Question {
   token: string;
   projectId: string;
 }
+
+interface RequestOptions {
+  method?: "GET" | "POST" | "PUT";
+  body?: unknown;
+}
+
+/** Rejects when the network fails. */
+const callApi = (
+  apiBaseUrl: string,
+  token: string | null,
+  path: string,
+  { method = "GET", body }: RequestOptions = {},
+) =>
+  fetch(new URL(path, apiBaseUrl), {
+    method,
+    headers: {
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+    },
+    body: JSON.stringify(body),
+    cache: "no-store",
+  });
 
 export async function readError(res: Response): Promise<string | undefined> {
   const body = (await res.json().catch(() => ({}))) as { error?: string };
@@ -202,20 +224,9 @@ export function useWorkspace({
   const providerLabel = (id: ProviderId) =>
     providers.find((entry) => entry.provider === id)?.label ?? id;
 
-  /** Calls the API as the signed-in account. Rejects when the network fails. */
-  const request = (
-    path: string,
-    { method = "GET", body }: { method?: "GET" | "POST" | "PUT"; body?: unknown } = {},
-  ) =>
-    fetch(new URL(path, apiBaseUrl), {
-      method,
-      headers: {
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
-        ...(body === undefined ? {} : { "content-type": "application/json" }),
-      },
-      body: JSON.stringify(body),
-      cache: "no-store",
-    });
+  /** Calls the API as the signed-in account. */
+  const request = (path: string, options?: RequestOptions) =>
+    callApi(apiBaseUrl, token, path, options);
 
   const syncUrl = useCallback((nextTab: WorkspaceTab, projectId: string | null) => {
     if (typeof window === "undefined") return;
@@ -244,10 +255,7 @@ export function useWorkspace({
         requestId,
         dispatch: setSwitcher,
         fetchProject: async () => {
-          const res = await fetch(new URL(`/api/v1/projects/${projectId}`, apiBaseUrl), {
-            headers: { authorization: `Bearer ${authToken}` },
-            cache: "no-store",
-          });
+          const res = await callApi(apiBaseUrl, authToken, `/api/v1/projects/${projectId}`);
           if (res.status === 401 || res.status === 403) return { kind: "denied" };
           if (!res.ok) return { kind: "error" };
           const data = (await res.json()) as { project: AccessibleProject };
@@ -335,6 +343,26 @@ export function useWorkspace({
     await loadSingleProject(token, openProjectId);
   };
 
+  /** Sends one change to a path of the open project, says how it went and loads the result. */
+  const saveChange = async (
+    path: string,
+    options: RequestOptions,
+    messages: { saved: string; failed: string },
+  ) => {
+    if (!token || !openProjectId) return;
+    try {
+      const res = await request(`/api/v1/projects/${openProjectId}/${path}`, options);
+      if (!res.ok) {
+        fail((await readError(res)) ?? messages.failed);
+        return;
+      }
+      succeed(messages.saved);
+      await reloadAfterChange();
+    } catch {
+      fail("เชื่อมต่อ API ไม่สำเร็จ");
+    }
+  };
+
   useEffect(() => {
     if (typeof window === "undefined") return;
     const onOffline = () => {
@@ -356,10 +384,7 @@ export function useWorkspace({
     const requestId = switchRequestSeqRef.current;
     const signedOut = () => switchRequestSeqRef.current !== requestId;
     try {
-      const res = await fetch(new URL("/api/v1/projects", apiBaseUrl), {
-        headers: { authorization: `Bearer ${authToken}` },
-        cache: "no-store",
-      });
+      const res = await callApi(apiBaseUrl, authToken, "/api/v1/projects");
       const data = res.ok ? ((await res.json()) as { projects: AccessibleProject[] }) : null;
       if (signedOut()) return;
       if (!data) {
@@ -493,6 +518,7 @@ export function useWorkspace({
     selectProject,
     reloadProject,
     reloadAfterChange,
+    saveChange,
     views,
     viewsError,
     liveState,
@@ -525,7 +551,7 @@ export function useWorkspace({
   };
 }
 
-export type Workspace = ReturnType<typeof useWorkspace>;
+type Workspace = ReturnType<typeof useWorkspace>;
 
 export interface PageProps {
   workspace: Workspace;
@@ -533,5 +559,6 @@ export interface PageProps {
 
 /** For pages that open only after the project's data has loaded. */
 export interface ProjectPageProps extends PageProps {
+  project: AccessibleProject;
   views: ProjectDashboardViews;
 }

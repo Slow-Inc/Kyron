@@ -3,6 +3,7 @@
 import type { ProviderCatalogEntry } from "@kyron/contracts";
 import { type ComponentType, useRef } from "react";
 import type { WorkspaceTab } from "../lib/project-switcher";
+import type { SeededWorkspaceResult } from "../lib/workspace-client";
 import { ArrowClockwiseIcon } from "./icons";
 import { ApiPage } from "./pages/api";
 import { GithubPage } from "./pages/github";
@@ -12,7 +13,7 @@ import { KyronPage } from "./pages/kyron";
 import { MeetingsPage } from "./pages/meetings";
 import { MyWorkPage } from "./pages/my-work";
 import { OnboardingPage } from "./pages/onboarding";
-import { OverviewPage, OverviewPreview, OverviewScope, type SeedResult } from "./pages/overview";
+import { OverviewPage, OverviewPreview, OverviewScope } from "./pages/overview";
 import { SchedulingPage } from "./pages/scheduling";
 import { SignIn } from "./pages/sign-in";
 import { TeamPage } from "./pages/team";
@@ -39,13 +40,17 @@ import {
 } from "./workspace-nav";
 
 /** These pages do not need the data that the other pages load for a project. */
-const OPEN_PAGES: { [tab in WorkspaceTab]?: ComponentType<PageProps> } = {
+const OPEN_PAGES = {
   kyron: KyronPage,
   integrations: IntegrationsPage,
   onboarding: OnboardingPage,
-};
+} satisfies { [tab in WorkspaceTab]?: ComponentType<PageProps> };
 
-const PROJECT_PAGES: { [tab in WorkspaceTab]?: ComponentType<ProjectPageProps> } = {
+type OpenTab = keyof typeof OPEN_PAGES;
+const isOpenTab = (tab: WorkspaceTab): tab is OpenTab => tab in OPEN_PAGES;
+
+/** Every other tab must be here, or the type check fails. */
+const PROJECT_PAGES: Record<Exclude<WorkspaceTab, OpenTab>, ComponentType<ProjectPageProps>> = {
   overview: OverviewPage,
   "my-work": MyWorkPage,
   scheduling: SchedulingPage,
@@ -60,7 +65,7 @@ export interface WorkspaceShellProps {
   apiBaseUrl: string;
   installerUrl: string | null;
   providers: readonly ProviderCatalogEntry[];
-  initialSeed: SeedResult;
+  initialSeed: SeededWorkspaceResult;
   initialTab?: WorkspaceTab;
   initialProjectId?: string | null;
 }
@@ -91,7 +96,8 @@ export function WorkspaceShell({
   /** What replaces the page content until the project can be shown, or null when it can. */
   const renderBlocker = () => {
     if (!token) {
-      if (tab === "overview" || tab in OPEN_PAGES) return null;
+      if (tab === "overview") return <OverviewPreview seed={initialSeed} />;
+      if (isOpenTab(tab)) return null;
       return (
         <EmptyState title="เข้าสู่ระบบเพื่อดูหน้านี้">ระบบแสดงเฉพาะข้อมูลที่บัญชีของคุณมีสิทธิ์ในโครงการนั้น</EmptyState>
       );
@@ -137,12 +143,12 @@ export function WorkspaceShell({
       );
     }
     // With viewsError, the notice above the page explains the failure and offers a retry.
-    if (views || viewsError || tab in OPEN_PAGES) return null;
+    if (views || viewsError || isOpenTab(tab)) return null;
     return <LoadingState label={`กำลังโหลด${page.title}`} />;
   };
   const blocker = renderBlocker();
-  const OpenPage = OPEN_PAGES[tab];
-  const ProjectPage = PROJECT_PAGES[tab];
+  const OpenPage = isOpenTab(tab) ? OPEN_PAGES[tab] : null;
+  const ProjectPage = isOpenTab(tab) ? null : PROJECT_PAGES[tab];
 
   return (
     <div className="lg:flex">
@@ -260,8 +266,9 @@ export function WorkspaceShell({
           {blocker}
 
           {!blocker && OpenPage && <OpenPage workspace={workspace} />}
-          {!blocker && ProjectPage && views && <ProjectPage workspace={workspace} views={views} />}
-          {tab === "overview" && !token && <OverviewPreview seed={initialSeed} />}
+          {!blocker && ProjectPage && activeProject && views && (
+            <ProjectPage workspace={workspace} project={activeProject} views={views} />
+          )}
         </main>
       </div>
 

@@ -6,8 +6,8 @@ import { type ProjectPageProps, readError } from "../use-workspace";
 const DISCUSS_REASON = "ขอคุยเวลาเพิ่มเติม";
 const DECLINE_REASON = "ติดภารกิจช่วงเวลานี้";
 
-export function SchedulingPage({ workspace, views }: ProjectPageProps) {
-  const { token, activeProject, sessionUserId, isManager, request, refresh } = workspace;
+export function SchedulingPage({ workspace, project, views }: ProjectPageProps) {
+  const { sessionUserId, isManager, request, refresh } = workspace;
   const { actionProps, succeed, fail } = workspace;
 
   const respondToRequest = async (
@@ -16,10 +16,9 @@ export function SchedulingPage({ workspace, views }: ProjectPageProps) {
     action: SchedulingResponseAction,
     reason?: string,
   ) => {
-    if (!token || !activeProject) return;
     try {
       const res = await request(
-        `/api/v1/projects/${activeProject.id}/scheduling/requests/${requestId}/respond`,
+        `/api/v1/projects/${project.id}/scheduling/requests/${requestId}/respond`,
         { method: "POST", body: { action, expectedVersion, ...(reason ? { reason } : {}) } },
       );
       if (!res.ok) {
@@ -35,10 +34,9 @@ export function SchedulingPage({ workspace, views }: ProjectPageProps) {
   };
 
   const bookRequest = async (requestId: string) => {
-    if (!token || !activeProject) return;
     try {
       const res = await request(
-        `/api/v1/projects/${activeProject.id}/scheduling/requests/${requestId}/book`,
+        `/api/v1/projects/${project.id}/scheduling/requests/${requestId}/book`,
         { method: "POST" },
       );
       const body = (await res.json().catch(() => ({}))) as {

@@ -2,9 +2,7 @@ import type { FormEvent } from "react";
 import { ArrowSquareOutIcon } from "../icons";
 import { KYRON_STATUS } from "../statuses";
 import { Button, Field, fieldClass, Panel, StatusBadge, sourceClass, Tag, Time } from "../ui";
-import type { PageProps, Workspace } from "../use-workspace";
-
-type KyronReply = NonNullable<Workspace["replies"]["kyron"]>;
+import type { KyronReply, PageProps } from "../use-workspace";
 
 const EXAMPLES = [
   { label: "สถานะ GitHub PR 101", question: "สถานะ PR 101 เป็นอย่างไร", asOf: "" },

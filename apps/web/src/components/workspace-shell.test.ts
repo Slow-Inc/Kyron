@@ -344,6 +344,28 @@ describe("leaving a project", () => {
   });
 });
 
+describe("changing the page", () => {
+  it("keeps the typed text and the answer", async () => {
+    api["GET /documents/search"] = { hits: [], searchMode: "lexical", embeddingVersion: "KEPT" };
+    await signIn("knowledge");
+    const search = () => main().querySelector<HTMLInputElement>("#document-search");
+    await act(async () => {
+      // React ignores a value that is set on the element itself.
+      const { set } = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value") ?? {};
+      set?.call(search(), "polling");
+      search()?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click(button("ค้นหาเอกสาร", main()));
+    expect(main().textContent).toContain("KEPT");
+
+    await click(button("จัดการทีม"));
+    expect(search()).toBeNull();
+    await click(button("คลังความรู้และมติ"));
+    expect(search()?.value).toBe("polling");
+    expect(main().textContent).toContain("KEPT");
+  });
+});
+
 describe("signing out", () => {
   it("drops a project list that arrives afterwards", async () => {
     let release = () => {};

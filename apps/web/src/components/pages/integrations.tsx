@@ -2,18 +2,17 @@ import type { ProviderCatalogEntry } from "@kyron/contracts";
 import { ClockIcon } from "../icons";
 import { CAPABILITY_LABELS } from "../statuses";
 import { Button, PanelList, StatusBadge } from "../ui";
-import { type PageProps, readError } from "../use-workspace";
+import type { PageProps } from "../use-workspace";
 
 export function IntegrationsPage({ workspace }: PageProps) {
-  const { token, activeProject, isManager, providers, request, reloadAfterChange } = workspace;
-  const { actionProps, busy, succeed, fail } = workspace;
+  const { token, activeProject, isManager, providers, saveChange, actionProps, busy } = workspace;
 
   const toggleConnection = async (entry: ProviderCatalogEntry) => {
-    if (!token || !activeProject) return;
-    const existing = activeProject.integrations.find((item) => item.provider === entry.provider);
+    const existing = activeProject?.integrations.find((item) => item.provider === entry.provider);
     const nextStatus = existing?.status === "connected" ? "disconnected" : "connected";
-    try {
-      const res = await request(`/api/v1/projects/${activeProject.id}/integrations`, {
+    await saveChange(
+      "integrations",
+      {
         method: "PUT",
         body: {
           provider: entry.provider,
@@ -21,16 +20,12 @@ export function IntegrationsPage({ workspace }: PageProps) {
           status: nextStatus,
           config: {},
         },
-      });
-      if (!res.ok) {
-        fail((await readError(res)) ?? "ไม่สามารถอัปเดตการเชื่อมต่อได้");
-        return;
-      }
-      succeed(`${entry.label}: ${nextStatus === "connected" ? "เชื่อมต่อแล้ว" : "ตัดการเชื่อมต่อแล้ว"}`);
-      await reloadAfterChange();
-    } catch {
-      fail("เชื่อมต่อ API ไม่สำเร็จ");
-    }
+      },
+      {
+        saved: `${entry.label}: ${nextStatus === "connected" ? "เชื่อมต่อแล้ว" : "ตัดการเชื่อมต่อแล้ว"}`,
+        failed: "ไม่สามารถอัปเดตการเชื่อมต่อได้",
+      },
+    );
   };
 
   return (

@@ -16,31 +16,31 @@ import {
   sourceClass,
   Time,
 } from "../ui";
-import { type PageProps, type ProjectPageProps, readError } from "../use-workspace";
+import { type ProjectPageProps, readError } from "../use-workspace";
 
-export function KnowledgePage({ workspace, views }: ProjectPageProps) {
+export function KnowledgePage(props: ProjectPageProps) {
   return (
     <>
-      <DocumentSearch workspace={workspace} />
-      <Decisions workspace={workspace} views={views} />
-      <Documents workspace={workspace} views={views} />
+      <DocumentSearch {...props} />
+      <Decisions {...props} />
+      <Documents {...props} />
     </>
   );
 }
 
-function DocumentSearch({ workspace }: PageProps) {
-  const { token, activeProject, request, fail, closeToast, inspectSource } = workspace;
+function DocumentSearch({ workspace, project }: ProjectPageProps) {
+  const { request, fail, closeToast, inspectSource } = workspace;
   const { runQuestion, isAsking, replies, setReply, drafts, setDraft } = workspace;
   const result = replies.search;
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
-    if (!token || !activeProject || !drafts.searchQuery.trim()) return;
+    if (!drafts.searchQuery.trim()) return;
     closeToast();
     void runQuestion("search", async (isOpen) => {
       try {
         const query = new URLSearchParams({ q: drafts.searchQuery.trim() });
-        const res = await request(`/api/v1/projects/${activeProject.id}/documents/search?${query}`);
+        const res = await request(`/api/v1/projects/${project.id}/documents/search?${query}`);
         if (!res.ok) {
           const error = await readError(res);
           if (isOpen()) fail(error ?? "ค้นหาเอกสารไม่สำเร็จ");
@@ -128,17 +128,17 @@ function DocumentSearch({ workspace }: PageProps) {
   );
 }
 
-function Decisions({ workspace, views }: ProjectPageProps) {
-  const { token, activeProject, sessionUserId, request, reloadAfterChange } = workspace;
+function Decisions({ workspace, project, views }: ProjectPageProps) {
+  const { sessionUserId, request, reloadAfterChange } = workspace;
   const { actionProps, busy, succeed, fail, drafts, setDraft, inspectSource } = workspace;
 
   const confirmDraft = async (decisionId: string, sourceLocator?: string) => {
-    if (!token || !activeProject || !sessionUserId) return;
+    if (!sessionUserId) return;
     try {
-      const res = await request(
-        `/api/v1/projects/${activeProject.id}/decisions/${decisionId}/confirm`,
-        { method: "POST", body: buildConfirmDecisionPayload(sessionUserId, sourceLocator) },
-      );
+      const res = await request(`/api/v1/projects/${project.id}/decisions/${decisionId}/confirm`, {
+        method: "POST",
+        body: buildConfirmDecisionPayload(sessionUserId, sourceLocator),
+      });
       if (!res.ok) {
         const error = await readError(res);
         fail(`ยืนยันร่างไม่สำเร็จ (${res.status}): ${error ?? "ขาดหลักฐานหรือผู้ตรวจ"}`);
@@ -172,7 +172,7 @@ function Decisions({ workspace, views }: ProjectPageProps) {
               </div>
               <ol className="divide-y divide-line border-t border-line">
                 {chain.steps.map(({ decision, evidenceNodes }) => {
-                  const approval = draftApproval(decision.status, activeProject?.role);
+                  const approval = draftApproval(decision.status, project.role);
                   const evidence = drafts.evidence[decision.id] ?? "";
                   return (
                     <li

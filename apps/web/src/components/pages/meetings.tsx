@@ -10,27 +10,27 @@ import {
   StatusBadge,
   Tag,
 } from "../ui";
-import { type PageProps, type ProjectPageProps, readError } from "../use-workspace";
+import { type ProjectPageProps, readError } from "../use-workspace";
 
-export function MeetingsPage({ workspace, views }: ProjectPageProps) {
+export function MeetingsPage(props: ProjectPageProps) {
   return (
     <>
-      <MeetingSuggestion workspace={workspace} />
-      <MeetingHistory workspace={workspace} views={views} />
+      <MeetingSuggestion {...props} />
+      <MeetingHistory {...props} />
     </>
   );
 }
 
-function MeetingSuggestion({ workspace }: PageProps) {
-  const { token, activeProject, request, fail, runAction, pendingAction, busy } = workspace;
+function MeetingSuggestion({ workspace, project }: ProjectPageProps) {
+  const { request, fail, runAction, pendingAction, busy } = workspace;
   const { runQuestion, replies, setReply, drafts, setDraft } = workspace;
   const reply = replies.suggest;
 
   const askForSuggestion = async (isOpen: () => boolean) => {
-    if (!token || !activeProject || !drafts.meetingMessage.trim()) return;
+    if (!drafts.meetingMessage.trim()) return;
     setReply({ suggest: undefined });
     try {
-      const res = await request(`/api/v1/projects/${activeProject.id}/meetings/suggest`, {
+      const res = await request(`/api/v1/projects/${project.id}/meetings/suggest`, {
         method: "POST",
         body: { message: drafts.meetingMessage.trim(), botMentioned: drafts.meetingMention },
       });
@@ -117,15 +117,15 @@ function MeetingSuggestion({ workspace }: PageProps) {
   );
 }
 
-function MeetingHistory({ workspace, views }: ProjectPageProps) {
-  const { token, activeProject, sessionUserId, request, refresh } = workspace;
+function MeetingHistory({ workspace, project, views }: ProjectPageProps) {
+  const { sessionUserId, request, refresh } = workspace;
   const { actionProps, succeed, fail } = workspace;
 
   const reviewMinutes = async (minutesId: string, action: "publish" | "retract") => {
-    if (!token || !activeProject || !sessionUserId) return;
+    if (!sessionUserId) return;
     try {
       const res = await request(
-        `/api/v1/projects/${activeProject.id}/meetings/minutes/${minutesId}/review`,
+        `/api/v1/projects/${project.id}/meetings/minutes/${minutesId}/review`,
         { method: "POST", body: { action, reviewerId: sessionUserId } },
       );
       if (!res.ok) {

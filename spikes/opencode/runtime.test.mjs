@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { runPrompt } from './runtime.mjs'
 import { startFixture } from './fixture.mjs'
 
@@ -38,9 +39,10 @@ test('OpenCode server and SDK', { timeout: 60000 }, async t => {
     assert.ok(!requests.some(body => markers.every(marker => body.includes(marker))))
     assert.deepEqual((await client.session.list()).data, [])
   })
-  await t.test('downloads no packages', () => {
+  await t.test('downloads no packages', async () => {
     // OpenCode writes this file right before it starts the background install.
     assert.ok(existsSync(join(home, 'config', 'opencode', '.gitignore')))
+    await sleep(2000) // The registry may be slow to answer.
     assert.ok(!existsSync(join(home, 'npm-cache', '_cacache', 'content-v2')))
   })
   await t.test('rejects provider errors', async () => {

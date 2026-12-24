@@ -24,9 +24,14 @@ function runtimeSettings(env) {
 async function main() {
   const { key, password, port } = runtimeSettings(process.env);
   const cleanups = [];
-  const stop = async (code) => {
-    for (const cleanup of cleanups.splice(0)) await cleanup();
-    process.exit(code);
+  // Runs once: a second call must not exit before the first has deleted the temporary folder.
+  let stopping;
+  const stop = (code) => {
+    stopping ??= (async () => {
+      for (const cleanup of cleanups.splice(0)) await cleanup();
+      process.exit(code);
+    })();
+    return stopping;
   };
   process.once("SIGINT", () => stop(0));
   process.once("SIGTERM", () => stop(0));

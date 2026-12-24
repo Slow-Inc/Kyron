@@ -63,7 +63,7 @@ Sign in with `lead@example.com` (owner of `Atlas Auth` and `Beacon Billing API`)
 The demo uses scripted answers until an OpenCode server is configured. To ask the approved model (`opencode-go/deepseek-v4.1-flash`):
 
 1. Put the provider key in `.env.opencode.local` as `OPENCODE_GO_API_KEY=...`. Only the OpenCode server reads this file.
-2. In `apps/api/.env` (gitignored), set `OPENCODE_BASE_URL=http://127.0.0.1:4096` and `OPENCODE_SERVICE_AUTH` to random text of at least 32 characters. The API does not read the root `.env`, so also copy `KYRON_ENV` and `KYRON_SESSION_SECRET` from `.env.example` unless your shell sets them.
+2. In `apps/api/.env` (gitignored), set `OPENCODE_BASE_URL=http://127.0.0.1:4096` and `OPENCODE_SERVICE_AUTH` to at least 32 random letters and digits, for example from `openssl rand -hex 32`. Bun and Node.js read characters such as `$` differently. The API does not read the root `.env`, so also copy `KYRON_ENV` and `KYRON_SESSION_SECRET` from `.env.example` unless your shell sets them.
 3. Start the OpenCode server in its own terminal (Node.js 22.18+), then restart the API:
 
 ```bash

@@ -1,6 +1,6 @@
 # กฎสำหรับ agent ที่แก้หน้าจอ
 
-ใช้เมื่อแก้ `apps/web` หรือ `apps/desktop/src/pages/setup.html` อ่าน [CLAUDE.md](../../CLAUDE.md) ก่อนเสมอ ถ้ากฎขัดกันให้ถือ `CLAUDE.md`
+ใช้เมื่อแก้ `apps/web` หรือหน้าจอของแอป Windows คือ `apps/desktop/src/pages/` และ `apps/desktop/src/window.ts` อ่าน [CLAUDE.md](../../CLAUDE.md) ก่อนเสมอ ถ้ากฎขัดกันให้ถือ `CLAUDE.md`
 
 การอ่านไฟล์นี้และการตรวจตาม [QA](QA.md) เป็นขั้นตอนที่คนและ agent ต้องทำเอง ไม่มี hook หรือ CI บังคับ
 

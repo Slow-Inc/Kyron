@@ -15,6 +15,7 @@ import type {
 import type { LiveConnectionState } from "../lib/live-refresh";
 import { CheckCircleIcon, ClockIcon, WarningCircleIcon } from "./icons";
 import type { StatusMeta } from "./ui";
+import type { KyronReply } from "./use-workspace";
 
 export const CAPABILITY_LABELS: Record<IntegrationCapability, string> = {
   chat_qa: "ถามตอบผ่านแชต",
@@ -113,7 +114,7 @@ export const CONNECTION_STATUS: Record<LiveConnectionState, StatusMeta> = {
   revoked: REVOKED,
 };
 
-export const KYRON_STATUS: Record<string, StatusMeta> = {
+export const KYRON_STATUS: Record<KyronReply["status"], StatusMeta> = {
   answered: { label: "ตอบจากหลักฐาน", tone: "assistant", icon: CheckCircleIcon },
   unknown: { label: "UNKNOWN ยังยืนยันไม่ได้", tone: "warning" },
   rejected: { label: "ตอบไม่ได้", tone: "danger" },

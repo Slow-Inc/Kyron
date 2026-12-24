@@ -1,0 +1,537 @@
+import type {
+  AccessibleProject,
+  DocumentSearchResponse,
+  ProgressScope,
+  ProviderCatalogEntry,
+  ProviderId,
+} from "@kyron/contracts";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { isProjectManager } from "../lib/decision-approval";
+import {
+  applyRefreshRevoked,
+  applyRefreshSuccess,
+  applyRefreshTransientError,
+  beginReconnectRefresh,
+  createInitialLiveState,
+  type LiveRefreshState,
+  markConnectionLost,
+  runLiveRefreshCycle,
+  selectSourceDrilldown,
+} from "../lib/live-refresh";
+import {
+  buildProjectTabHref,
+  createInitialSwitcherState,
+  denyProjectSwitch,
+  executeProjectSwitch,
+  type ProjectSwitcherState,
+  resolveRetainedProjectId,
+  type WorkspaceTab,
+} from "../lib/project-switcher";
+import { loadProjectDashboardViews, type ProjectDashboardViews } from "../lib/project-views";
+import type { ConfirmRequest, ToastMessage } from "./ui";
+
+interface KyronReply {
+  status: string;
+  answer?: string;
+  citations?: { id: string; label: string; url: string; observedAt: string }[];
+  formattedReply?: string;
+  safeMessage?: string;
+  observedAt?: string;
+}
+
+type MeetingReply =
+  | { silent: true }
+  | {
+      silent: false;
+      confirmedFacts: { citationId: string; summary: string; source: string }[];
+      suggestions: { label: string; idea: string }[];
+    };
+
+/** What KYRON or the search last answered in the open project. */
+interface Replies {
+  kyron?: KyronReply;
+  search?: DocumentSearchResponse;
+  suggest?: MeetingReply;
+}
+type QuestionKind = keyof Replies;
+
+/** What the reader has typed or chosen. It is kept here because a page forgets it when it closes. */
+interface Drafts {
+  email: string;
+  kyronQuestion: string;
+  /** An ISO date, or empty for the newest decisions. */
+  kyronAsOf: string;
+  searchQuery: string;
+  /** The chosen source locator for each decision id. */
+  evidence: Record<string, string>;
+  meetingMessage: string;
+  meetingMention: boolean;
+  linkProvider: ProviderId;
+  linkExternalId: string;
+}
+
+const FIRST_DRAFTS: Drafts = {
+  email: "lead@example.com",
+  kyronQuestion: "สถานะ PR 101 เป็นอย่างไร",
+  kyronAsOf: "",
+  searchQuery: "signed webhook",
+  evidence: {},
+  meetingMessage: "ควรเพิ่ม dead-letter queue สำหรับ webhook ไหม",
+  meetingMention: true,
+  linkProvider: "discord",
+  linkExternalId: "",
+};
+
+/** A change that is being saved, and the project that it belongs to. */
+interface PendingChange {
+  key: string;
+  projectId: string | null;
+}
+
+/** A question that waits for a reply, and the sign-in and project that asked it. */
+interface Question {
+  token: string;
+  projectId: string;
+}
+
+export async function readError(res: Response): Promise<string | undefined> {
+  const body = (await res.json().catch(() => ({}))) as { error?: string };
+  return body.error;
+}
+
+interface WorkspaceOptions {
+  apiBaseUrl: string;
+  providers: readonly ProviderCatalogEntry[];
+  initialTab: WorkspaceTab;
+  initialProjectId: string | null;
+}
+
+/** The sign-in, the open project and its data, and the rules for changes and questions. */
+export function useWorkspace({
+  apiBaseUrl,
+  providers,
+  initialTab,
+  initialProjectId,
+}: WorkspaceOptions) {
+  const [tab, setTab] = useState<WorkspaceTab>(initialTab);
+  const [token, setToken] = useState<string | null>(null);
+  const [sessionUserId, setSessionUserId] = useState<string | null>(null);
+  const [userLabel, setUserLabel] = useState<string | null>(null);
+  const [projectList, setProjectList] = useState<"loading" | "ready" | "error">("loading");
+  const [projects, setProjects] = useState<AccessibleProject[]>([]);
+  const [switcher, setSwitcher] = useState<ProjectSwitcherState>(() =>
+    createInitialSwitcherState(initialProjectId),
+  );
+  const [views, setViews] = useState<ProjectDashboardViews | null>(null);
+  const [viewsError, setViewsError] = useState<string | null>(null);
+  const [scope, setScope] = useState<ProgressScope>("all_tasks");
+  const [githubPage, setGithubPage] = useState(1);
+  const [actionMessage, setActionMessage] = useState<ToastMessage | null>(null);
+  const [pendingChange, setPendingChange] = useState<PendingChange | null>(null);
+  const pendingChangeRef = useRef<PendingChange | null>(null);
+  const [questions, setQuestions] = useState<Partial<Record<QuestionKind, Question>>>({});
+  const questionsRef = useRef(questions);
+  const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null);
+  const closeToast = useCallback(() => setActionMessage(null), []);
+  const closeConfirm = useCallback(() => setConfirmRequest(null), []);
+  const [drafts, setDrafts] = useState(FIRST_DRAFTS);
+  const setDraft = (draft: Partial<Drafts>) => setDrafts((prev) => ({ ...prev, ...draft }));
+  const [replies, setReplies] = useState<Replies>({});
+  const setReply = (reply: Replies) => setReplies((prev) => ({ ...prev, ...reply }));
+  const switchRequestSeqRef = useRef(0);
+  const liveRefreshSeqRef = useRef(0);
+  const mainRef = useRef<HTMLElement>(null);
+  const highlightRef = useRef<HTMLElement>(null);
+  const [inspectCount, setInspectCount] = useState(0);
+  const [liveState, setLiveState] = useState<LiveRefreshState>(() => createInitialLiveState());
+
+  // A handler keeps the token and project it started with. This ref has what is open now.
+  const openProjectId = switcher.selectedProjectId;
+  const openRef = useRef({ token, projectId: openProjectId });
+  useEffect(() => {
+    openRef.current = { token, projectId: openProjectId };
+  }, [token, openProjectId]);
+
+  const showMessage = (message: ToastMessage) => {
+    if (openRef.current.token === token) setActionMessage(message);
+  };
+  const succeed = (text: string) => showMessage({ tone: "success", text });
+  const fail = (text: string) => showMessage({ tone: "danger", text });
+
+  /** Runs one change at a time in a project, so a double tap cannot send it twice. */
+  const runAction = async (key: string, action: () => Promise<void>) => {
+    if (pendingChangeRef.current?.projectId === openProjectId) return;
+    const change = { key, projectId: openProjectId };
+    pendingChangeRef.current = change;
+    setActionMessage(null);
+    setPendingChange(change);
+    try {
+      await action();
+    } finally {
+      if (pendingChangeRef.current === change) {
+        pendingChangeRef.current = null;
+        setPendingChange(null);
+      }
+    }
+  };
+
+  const setQuestion = (kind: QuestionKind, question: Question | undefined) => {
+    questionsRef.current = { ...questionsRef.current, [kind]: question };
+    setQuestions(questionsRef.current);
+  };
+
+  /** Only the newest question of its kind may answer, and only in the project that asked it. */
+  const runQuestion = async (kind: QuestionKind, ask: (isOpen: () => boolean) => Promise<void>) => {
+    if (!token || !openProjectId) return;
+    const question = { token, projectId: openProjectId };
+    setQuestion(kind, question);
+    try {
+      await ask(
+        () =>
+          questionsRef.current[kind] === question &&
+          openRef.current.token === token &&
+          openRef.current.projectId === openProjectId,
+      );
+    } finally {
+      if (questionsRef.current[kind] === question) setQuestion(kind, undefined);
+    }
+  };
+  const isAsking = (kind: QuestionKind) =>
+    questions[kind]?.token === token && questions[kind]?.projectId === openProjectId;
+
+  const providerLabel = (id: ProviderId) =>
+    providers.find((entry) => entry.provider === id)?.label ?? id;
+
+  /** Calls the API as the signed-in account. Rejects when the network fails. */
+  const request = (
+    path: string,
+    { method = "GET", body }: { method?: "GET" | "POST" | "PUT"; body?: unknown } = {},
+  ) =>
+    fetch(new URL(path, apiBaseUrl), {
+      method,
+      headers: {
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
+      },
+      body: JSON.stringify(body),
+      cache: "no-store",
+    });
+
+  const syncUrl = useCallback((nextTab: WorkspaceTab, projectId: string | null) => {
+    if (typeof window === "undefined") return;
+    window.history.replaceState(null, "", buildProjectTabHref(nextTab, projectId));
+  }, []);
+
+  const loadSingleProject = useCallback(
+    async (
+      authToken: string,
+      projectId: string,
+      nextScope: ProgressScope = scope,
+      nextGithubPage = 1,
+    ) => {
+      switchRequestSeqRef.current += 1;
+      const requestId = switchRequestSeqRef.current;
+      setViews(null);
+      setViewsError(null);
+      setReplies({});
+      setGithubPage(nextGithubPage);
+      setLiveState(createInitialLiveState());
+      syncUrl(tab, projectId);
+
+      let loaded = false;
+      await executeProjectSwitch({
+        projectId,
+        requestId,
+        dispatch: setSwitcher,
+        fetchProject: async () => {
+          const res = await fetch(new URL(`/api/v1/projects/${projectId}`, apiBaseUrl), {
+            headers: { authorization: `Bearer ${authToken}` },
+            cache: "no-store",
+          });
+          if (res.status === 401 || res.status === 403) return { kind: "denied" };
+          if (!res.ok) return { kind: "error" };
+          const data = (await res.json()) as { project: AccessibleProject };
+          loaded = true;
+          return { kind: "ready", project: data.project };
+        },
+      });
+
+      if (!loaded || switchRequestSeqRef.current !== requestId) return;
+      const viewsResult = await loadProjectDashboardViews(apiBaseUrl, authToken, projectId, {
+        scope: nextScope,
+        githubPage: nextGithubPage,
+      });
+      if (switchRequestSeqRef.current !== requestId) return;
+      if (viewsResult.ok) {
+        setViews(viewsResult.views);
+        setLiveState((prev) => {
+          const next = beginReconnectRefresh(prev);
+          return applyRefreshSuccess(next, next.refreshSequence, {
+            refreshedAt: new Date().toISOString(),
+            availableLocators: viewsResult.views.documents.map((doc) => doc.sourceLocator),
+            isDataStale: viewsResult.views.githubActivity.freshness.isStale,
+          });
+        });
+      } else {
+        setViewsError(viewsResult.message);
+      }
+    },
+    [apiBaseUrl, scope, syncUrl, tab],
+  );
+
+  const refresh = useCallback(async () => {
+    if (!token || !openProjectId) return;
+    if (openRef.current.token !== token || openRef.current.projectId !== openProjectId) return;
+    const targetProjectId = openProjectId;
+    const switchSeq = switchRequestSeqRef.current;
+    liveRefreshSeqRef.current += 1;
+    const seq = liveRefreshSeqRef.current;
+
+    await runLiveRefreshCycle({
+      nextSequence: seq,
+      getCurrentRefreshSequence: () => liveRefreshSeqRef.current,
+      switchSequenceAtStart: switchSeq,
+      getCurrentSwitchSequence: () => switchRequestSeqRef.current,
+      fetchViews: () =>
+        loadProjectDashboardViews(apiBaseUrl, token, targetProjectId, {
+          scope,
+          githubPage,
+        }),
+      onBegin: (sequence) => {
+        setLiveState((prev) => ({
+          ...beginReconnectRefresh(prev),
+          refreshSequence: sequence,
+        }));
+      },
+      onSuccess: (sequence, nextViews) => {
+        setViews(nextViews);
+        setViewsError(null);
+        setLiveState((prev) =>
+          applyRefreshSuccess(prev, sequence, {
+            refreshedAt: new Date().toISOString(),
+            availableLocators: nextViews.documents.map((doc) => doc.sourceLocator),
+            isDataStale: nextViews.githubActivity.freshness.isStale,
+          }),
+        );
+      },
+      onRevoked: (sequence, message) => {
+        // Clear all revoked content immediately so no previously loaded data remains visible.
+        setViews(null);
+        setReplies({});
+        setProjects((prev) => prev.filter((item) => item.id !== targetProjectId));
+        setSwitcher((prev) => denyProjectSwitch(prev, prev.requestId, message));
+        setLiveState((prev) => applyRefreshRevoked(prev, sequence, message));
+      },
+      onTransientError: (sequence, message) => {
+        setLiveState((prev) => applyRefreshTransientError(prev, sequence, message));
+      },
+    });
+  }, [apiBaseUrl, githubPage, openProjectId, scope, token]);
+
+  /** Shows the result of a change, unless the reader has left the project or signed out. */
+  const reloadAfterChange = async () => {
+    if (!token || !openProjectId) return;
+    if (openRef.current.token !== token || openRef.current.projectId !== openProjectId) return;
+    await loadSingleProject(token, openProjectId);
+  };
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onOffline = () => {
+      setLiveState((prev) => markConnectionLost(prev));
+    };
+    const onOnline = () => {
+      void refresh();
+    };
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("online", onOnline);
+    return () => {
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("online", onOnline);
+    };
+  }, [refresh]);
+
+  const loadProjectList = async (authToken: string) => {
+    setProjectList("loading");
+    const requestId = switchRequestSeqRef.current;
+    const signedOut = () => switchRequestSeqRef.current !== requestId;
+    try {
+      const res = await fetch(new URL("/api/v1/projects", apiBaseUrl), {
+        headers: { authorization: `Bearer ${authToken}` },
+        cache: "no-store",
+      });
+      const data = res.ok ? ((await res.json()) as { projects: AccessibleProject[] }) : null;
+      if (signedOut()) return;
+      if (!data) {
+        setProjectList("error");
+        return;
+      }
+      setProjects(data.projects);
+      setProjectList("ready");
+      const retained = resolveRetainedProjectId(switcher.selectedProjectId, data.projects);
+      if (retained) {
+        await loadSingleProject(authToken, retained);
+      } else {
+        setSwitcher(createInitialSwitcherState(null));
+      }
+    } catch {
+      if (!signedOut()) setProjectList("error");
+    }
+  };
+
+  /** Returns the problem to show, or null once the account is signed in. */
+  const signIn = async (): Promise<string | null> => {
+    setActionMessage(null);
+    try {
+      const res = await request("/api/v1/auth/session", {
+        method: "POST",
+        body: { email: drafts.email },
+      });
+      if (!res.ok) {
+        return "ไม่พบบัญชีผู้ใช้ตัวอย่างนี้ (ลอง lead@example.com หรือ dev@example.com)";
+      }
+      const session = (await res.json()) as {
+        token: string;
+        user: { id: string; displayName: string; email: string };
+      };
+      setToken(session.token);
+      setSessionUserId(session.user.id);
+      setUserLabel(`${session.user.displayName} (${session.user.email})`);
+      // The form is about to leave the page, so move focus to what replaces it.
+      mainRef.current?.focus({ preventScroll: true });
+      void loadProjectList(session.token);
+      return null;
+    } catch {
+      return "ไม่สามารถเชื่อมต่อ KYRON API ได้ (กรุณารัน bun run dev:api)";
+    }
+  };
+
+  const signOut = () => {
+    // Drops replies that are still on their way for this account.
+    switchRequestSeqRef.current += 1;
+    pendingChangeRef.current = null;
+    setPendingChange(null);
+    questionsRef.current = {};
+    setQuestions({});
+    setToken(null);
+    setSessionUserId(null);
+    setUserLabel(null);
+    setProjects([]);
+    setProjectList("loading");
+    setViews(null);
+    setViewsError(null);
+    setSwitcher(createInitialSwitcherState(null));
+    setReplies({});
+    setActionMessage(null);
+    mainRef.current?.focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  };
+
+  const openTab = (nextTab: WorkspaceTab) => {
+    setTab(nextTab);
+    setActionMessage(null);
+    window.scrollTo(0, 0);
+    syncUrl(nextTab, switcher.selectedProjectId);
+  };
+
+  /** Opens the knowledge page at one source. */
+  const inspectSource = (locator: string) => {
+    setLiveState((prev) => selectSourceDrilldown(prev, locator));
+    setTab("knowledge");
+    setInspectCount((count) => count + 1);
+    syncUrl("knowledge", switcher.selectedProjectId);
+  };
+
+  useEffect(() => {
+    if (inspectCount === 0) return;
+    highlightRef.current?.scrollIntoView({ block: "center" });
+    highlightRef.current?.focus({ preventScroll: true });
+  }, [inspectCount]);
+
+  useEffect(() => {
+    syncUrl(tab, switcher.selectedProjectId);
+  }, [syncUrl, tab, switcher.selectedProjectId]);
+
+  const activeProject = switcher.activeProject;
+  const isManager = isProjectManager(activeProject?.role);
+  const pendingAction = pendingChange?.projectId === openProjectId ? pendingChange?.key : undefined;
+  const busy = pendingAction !== undefined;
+  /** While one change runs, every action button is off and its own button shows the spinner. */
+  const actionProps = (key: string, action: () => Promise<void>) => ({
+    busy: pendingAction === key,
+    disabled: busy,
+    onClick: () => void runAction(key, action),
+  });
+  const selectProject = (projectId: string) => {
+    if (token) void loadSingleProject(token, projectId);
+  };
+  const reloadProject = (nextScope = scope, nextGithubPage = githubPage) => {
+    if (token && switcher.selectedProjectId) {
+      void loadSingleProject(token, switcher.selectedProjectId, nextScope, nextGithubPage);
+    }
+  };
+  const changeScope = (nextScope: ProgressScope) => {
+    setScope(nextScope);
+    reloadProject(nextScope, 1);
+  };
+
+  return {
+    tab,
+    openTab,
+    mainRef,
+    token,
+    sessionUserId,
+    userLabel,
+    signIn,
+    signOut,
+    projects,
+    projectList,
+    loadProjectList,
+    switcher,
+    activeProject,
+    isManager,
+    selectProject,
+    reloadProject,
+    reloadAfterChange,
+    views,
+    viewsError,
+    liveState,
+    refresh,
+    scope,
+    changeScope,
+    githubPage,
+    providers,
+    providerLabel,
+    request,
+    runAction,
+    actionProps,
+    pendingAction,
+    busy,
+    succeed,
+    fail,
+    runQuestion,
+    isAsking,
+    replies,
+    setReply,
+    drafts,
+    setDraft,
+    inspectSource,
+    highlightRef,
+    message: actionMessage,
+    closeToast,
+    confirmRequest,
+    askToConfirm: setConfirmRequest,
+    closeConfirm,
+  };
+}
+
+export type Workspace = ReturnType<typeof useWorkspace>;
+
+export interface PageProps {
+  workspace: Workspace;
+}
+
+/** For pages that open only after the project's data has loaded. */
+export interface ProjectPageProps extends PageProps {
+  views: ProjectDashboardViews;
+}

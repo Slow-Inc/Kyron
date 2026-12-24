@@ -34,7 +34,7 @@ description: "Know what happened. Understand why."
 
 ## Components
 
-องค์ประกอบร่วมอยู่ใน `apps/web/src/components/ui.tsx` และเมนูอยู่ใน `workspace-nav.tsx` ปุ่มมีปุ่มหลัก ปุ่มรอง ปุ่มเงียบ และปุ่มสำหรับการลบหรือเพิกถอน ป้ายสถานะมีไอคอนและคำทุกครั้ง หน้าใส่ที่อยู่เว็บของแอป Windows ใช้สีเดียวกันจาก `apps/desktop/src/setup.html`
+แต่ละหน้ามีไฟล์ของตัวเองใน `apps/web/src/components/pages/` องค์ประกอบร่วมอยู่ใน `apps/web/src/components/ui.tsx` และเมนูอยู่ใน `workspace-nav.tsx` ปุ่มมีปุ่มหลัก ปุ่มรอง ปุ่มเงียบ และปุ่มสำหรับการลบหรือเพิกถอน ป้ายสถานะมีไอคอนและคำทุกครั้ง หน้าใส่ที่อยู่เว็บของแอป Windows ใช้สีเดียวกันจาก `apps/desktop/src/pages/setup.html`
 
 ## Do's and Don'ts
 

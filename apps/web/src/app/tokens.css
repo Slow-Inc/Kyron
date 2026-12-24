@@ -1,6 +1,6 @@
 /*
  * Colours are named by role. The desktop app repeats canvas, surface, control, text, muted,
- * action and danger as hex in apps/desktop/src/setup.html, and canvas in src/main.ts.
+ * action and danger as hex in apps/desktop/src/pages/setup.html, and canvas in src/window.ts.
  */
 :root {
   color-scheme: light dark;

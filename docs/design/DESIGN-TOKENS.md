@@ -4,7 +4,7 @@
 
 ## ค่าที่ใช้จริงในเว็บ
 
-ตั้งชื่อสีตามหน้าที่ และปิดชุดสีสำเร็จรูปของ Tailwind ไว้ จึงใช้ได้เฉพาะสีในตารางนี้ แอป Windows ใช้สีเดียวกันแบบ hex ใน `apps/desktop/src/setup.html` และ `apps/desktop/src/main.ts`
+ตั้งชื่อสีตามหน้าที่ และปิดชุดสีสำเร็จรูปของ Tailwind ไว้ จึงใช้ได้เฉพาะสีในตารางนี้ แอป Windows ใช้สีเดียวกันแบบ hex ใน `apps/desktop/src/pages/setup.html` และ `apps/desktop/src/window.ts`
 
 | ชื่อ | Light | Dark | ใช้กับ |
 |---|---|---|---|

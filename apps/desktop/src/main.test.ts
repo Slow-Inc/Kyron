@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const SERVER = "https://kyron.example.com";
 const APP_PATH = join(tmpdir(), "kyron app");
-const SETUP_URL = `${pathToFileURL(join(APP_PATH, "src", "setup.html"))}?address=`;
+const SETUP_URL = `${pathToFileURL(join(APP_PATH, "src", "pages", "setup.html"))}?address=`;
 
 type Connect = (
   event: { sender: unknown; senderFrame: { url: string } | null },
@@ -143,7 +143,7 @@ describe("desktop app", () => {
     const setup = await startApp();
     expect(setup.page).toBe('setup {"address":""}');
     expect(setup.options.webPreferences).toEqual({
-      preload: join(APP_PATH, "dist", "preload.cjs"),
+      preload: join(APP_PATH, "dist", "setup-preload.cjs"),
     });
 
     expect(connect(`${SERVER}/projects`)).toBe(true);
@@ -204,7 +204,7 @@ describe("desktop app", () => {
 
   it("changes the server only for the setup page and a safe address", async () => {
     await startApp();
-    const otherFile = `${pathToFileURL(join(APP_PATH, "src", "other.html"))}`;
+    const otherFile = `${pathToFileURL(join(APP_PATH, "src", "pages", "other.html"))}`;
     for (const sender of [`${SERVER}/setup.html`, otherFile, null])
       expect(connect(SERVER, sender), String(sender)).toBe(false);
     expect(connect("http://kyron.example.com")).toBe(false);

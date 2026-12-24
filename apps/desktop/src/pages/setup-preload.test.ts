@@ -23,7 +23,7 @@ async function openSetupPage(search: string, missing?: string) {
     querySelector: (selector: string) => (selector === missing ? null : parts[selector]),
   });
   vi.stubGlobal("location", { search });
-  await import("./preload");
+  await import("./setup-preload");
   page.dispatchEvent(new Event("DOMContentLoaded"));
   const submit = async (address: string) => {
     input.value = address;

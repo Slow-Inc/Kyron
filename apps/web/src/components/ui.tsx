@@ -65,6 +65,8 @@ export const fieldClass =
   "min-h-11 w-full min-w-0 rounded-control border border-control bg-surface px-3 py-2 text-base text-text transition-colors placeholder:text-muted hover:border-text pointer-fine:min-h-10 pointer-fine:text-sm";
 export const linkClass =
   "rounded text-action-text underline decoration-control underline-offset-4 hover:decoration-current";
+/** A link or button that opens a source. Tall enough to tap when several are in a list. */
+export const sourceClass = `inline-flex min-h-11 items-center gap-1.5 text-left pointer-fine:min-h-7 ${linkClass}`;
 
 const VARIANT = {
   primary: "bg-action text-on-fill hover:bg-action-hover active:bg-action",

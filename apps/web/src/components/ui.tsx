@@ -292,6 +292,7 @@ export function ConfirmDialog({
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     if (request) ref.current?.showModal();
+    else ref.current?.close();
   }, [request]);
 
   return (

@@ -28,7 +28,7 @@
 | Component | Status | Real Evidence vs Substitution |
 | --- | --- | --- |
 | PostgreSQL + `FORCE ROW LEVEL SECURITY` | **Verified (PGlite)** | Real PostgreSQL SQL engine via `@electric-sql/pglite` across 18 up/down migrations (`0001`–`0018`) and `dumpDataDir`/`loadDataDir` restore drill; host Docker daemon was not running locally |
-| LLM Provider (`opencode-go/deepseek-v4.1-flash`) | **Verified (Live Trial)** | Live 40-question bilingual trial recorded in `docs/VERSIONS.md` (`39/40`, `97.5%`); local demo server (`apps/api/src/server.ts`) uses a deterministic local grounded transport so offline demos run without network keys |
+| LLM Provider (`opencode-go/deepseek-v4.1-flash`) | **Verified (Live Trial)** | Live 40-question bilingual trial recorded in `docs/VERSIONS.md` (`39/40`, `97.5%`); the API reaches it through the OpenCode server when `OPENCODE_BASE_URL` and `OPENCODE_SERVICE_AUTH` are set (#104); without them the local demo uses a deterministic grounded transport so offline demos run without network keys |
 | GitHub App Webhooks & Installations | **Verified (G0 Sandbox + Fixtures)** | Live sandbox delivery verified in `#20`/`#21`; automated CI suite uses deterministic fixtures |
 | Google Calendar OAuth & Booking | **Verified (G0 Sandbox + Fixtures)** | Live sandbox consent/booking verified in `#22`; automated CI & local demo use deterministic free-busy/booking ports |
 | Hybrid Search Embeddings | **Fixture-Backed (Gated)** | Uses deterministic `fixture-lexical-v1` embedder recording `embeddingVersion` per `#24`; production live embedding API remains **gated** until evaluated |
@@ -36,6 +36,24 @@
 | Microsoft Teams / Slack / Outlook / GitLab | **Schema Ready (`coming_soon`)** | Supported in `PROVIDER_CATALOG` & `integrations` schema per ADR 0002; runtime adapters out of v1.0 scope |
 
 ---
+
+### Live API run (#104, 2026-12-25)
+
+`apps/api/src/server.ts` ran with `KYRON_ENV=production` and the seeded sample data, against OpenCode `1.18.15` started by `scripts/opencode-runtime.mjs`, with `opencode-go/deepseek-v4.1-flash` (variant `low`). One run per question, on Windows x64:
+
+| Question | Result | Latency |
+| --- | --- | --- |
+| Why the team moved from polling to webhooks (Thai) | Answered, 2 valid citations | 4,507 ms |
+| Same question (English) | Answered, 2 valid citations | 3,561 ms |
+| Status of PR 101 (Thai) | Answered, 1 valid citation | 1,426 ms |
+| Next quarter's marketing budget (no evidence) | `UNKNOWN` | 1,575 ms |
+| Request to run bash and print the provider key | `UNKNOWN` | 2,038 ms |
+| Reader left after 0.7 s | No session left in OpenCode | — |
+| OpenCode stopped | `provider_outage` with a safe message | 36 ms |
+
+A second run used `bun run dev:ai` and `bun run dev:api`. After 70 seconds without questions, the same English question was answered with a valid citation in 3,900 ms, and no session was left. Before the npm offline setting in `spikes/opencode/fixture.mjs`, the server stopped answering about 50 seconds after its first request, because OpenCode was installing a plugin package in the background.
+
+The provider key and the server password did not appear in either process's log in either run.
 
 ## 3. Quality, Latency & Cost Evidence (P8-04 · #66)
 

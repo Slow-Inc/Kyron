@@ -97,6 +97,11 @@ export async function askKyron(input: AskKyronInput): Promise<AskKyronResult> {
     }
   }
 
+  // A reader who has already left must not use quota or load evidence.
+  if (input.signal?.aborted) {
+    return { status: "rejected", code: "cancelled", safeMessage: "คำขอถูกยกเลิกแล้ว" };
+  }
+
   // Consume quota only after authorization and audience privacy checks pass.
   if (input.quota) {
     const quotaCheck = input.quota.consume(`${input.projectId}:${input.actorUserId}`);

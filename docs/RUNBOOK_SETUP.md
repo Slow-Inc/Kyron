@@ -4,7 +4,7 @@
 
 ## 1. Prerequisites
 
-- **Node.js 20+** (`node --version`)
+- **Node.js 20+** (`node --version`); real AI answers with `bun run dev:ai` need **22.18+**
 - **Bun 1.1+** (`bun --version`)
 - Optional (only for live OpenCode Go LLM calls): `.env.opencode.local` containing `OPENCODE_GO_API_KEY` (gitignored; seeded local mode and all automated tests work without external credentials).
 
@@ -58,6 +58,22 @@ bun run dev:web
 
 Sign in with `lead@example.com` (owner of `Atlas Auth` and `Beacon Billing API`) or `dev@example.com` (member of `Atlas Auth` only).
 
+### Real AI answers
+
+The demo uses scripted answers until an OpenCode server is configured. To ask the approved model (`opencode-go/deepseek-v4.1-flash`):
+
+1. Put the provider key in `.env.opencode.local` as `OPENCODE_GO_API_KEY=...`. Only the OpenCode server reads this file.
+2. In `apps/api/.env` (gitignored), set `OPENCODE_BASE_URL=http://127.0.0.1:4096` and `OPENCODE_SERVICE_AUTH` to at least 32 random letters and digits, for example from `openssl rand -hex 32`. Bun and Node.js read characters such as `$` differently. The API does not read the root `.env`, so also copy `KYRON_ENV` and `KYRON_SESSION_SECRET` from `.env.example` unless your shell sets them.
+3. Start the OpenCode server in its own terminal (Node.js 22.18+), then restart the API:
+
+```bash
+bun run dev:ai
+```
+
+The API prints `KYRON answers come from the OpenCode server.` when it uses the real model. Each question sends the project's evidence (progress, GitHub activity, decisions, and matching document passages) to OpenCode Go and uses the plan's quota.
+
+`dev:ai` listens on this computer only. For a hosted server, `OPENCODE_BASE_URL` must use `https://`.
+
 ## 4. Desktop App (Windows)
 
 The app opens the same web app as the browser ([ADR 0003](adr/0003-desktop-app-opens-the-web-app.md)). Electron itself is downloaded the first time you run or package the app, not by `bun install`.
@@ -86,3 +102,4 @@ The installer is not signed, so Windows may warn before running it.
 | `node_modules directory missing` | Dependencies not installed | Run `bun install` at repo root |
 | `EADDRINUSE` on port `3000` or `4000` | Port already occupied | Set `API_PORT=4020`, `WEB_ORIGIN=http://127.0.0.1:3020`, `API_BASE_URL=http://127.0.0.1:4020` and start Next.js with `-p 3020` |
 | Live LLM calls unavailable | `.env.opencode.local` absent | Create gitignored `.env.opencode.local` with `OPENCODE_GO_API_KEY=...` or use seeded local mode |
+| KYRON cannot reach the AI provider | The API log shows `OpenCode ... failed (...)` | `unreachable`: start `bun run dev:ai`. `HTTP 401`: use the same `OPENCODE_SERVICE_AUTH` for both processes. `APIError`: check the provider key. `timed out`: check the plan's quota first, because OpenCode keeps retrying when the provider limits requests |

@@ -12,7 +12,6 @@ describe("@kyron/config", () => {
       API_PORT: 4000,
       WEB_ORIGIN: "http://127.0.0.1:3000",
       DATABASE_URL: undefined,
-      OPENCODE_GO_API_KEY: undefined,
       GITHUB_WEBHOOK_SECRET: undefined,
     });
     expect(parseWebConfig({})).toEqual({
@@ -49,9 +48,16 @@ describe("@kyron/config", () => {
     warn.mockRestore();
   });
 
+  it("does not take in the provider key, which belongs to the OpenCode server", () => {
+    const config = parseApiConfig({
+      KYRON_SESSION_SECRET: TEST_SESSION_SECRET,
+      OPENCODE_GO_API_KEY: "oc_sk_synthetic",
+    });
+    expect(JSON.stringify(config)).not.toContain("oc_sk_synthetic");
+  });
+
   it("rejects invalid config with a safe diagnostic that never leaks secret values", () => {
     const fakeSecret = "super-secret-db-password-9999";
-    const fakeKey = "oc_sk_top_secret_value";
     const shortSessionSecret = "too-short-secret-123";
 
     let caught: unknown;
@@ -60,7 +66,6 @@ describe("@kyron/config", () => {
         KYRON_SESSION_SECRET: shortSessionSecret,
         API_PORT: "not-a-port",
         DATABASE_URL: `mysql://admin:${fakeSecret}@db.internal/prod`,
-        OPENCODE_GO_API_KEY: fakeKey,
       });
     } catch (error) {
       caught = error;
@@ -73,12 +78,56 @@ describe("@kyron/config", () => {
     expect(configError.message).toContain("DATABASE_URL");
     expect(configError.message).not.toContain(shortSessionSecret);
     expect(configError.message).not.toContain(fakeSecret);
-    expect(configError.message).not.toContain(fakeKey);
     expect(configError.issues.map((issue) => issue.field)).toEqual([
       "KYRON_SESSION_SECRET",
       "API_PORT",
       "DATABASE_URL",
     ]);
+  });
+
+  it("accepts an OpenCode runtime only with its password and over a safe address", () => {
+    const password = "synthetic-runtime-password-0123456789";
+    const parse = (env: Record<string, string>) =>
+      parseApiConfig({ KYRON_SESSION_SECRET: TEST_SESSION_SECRET, ...env });
+
+    expect(
+      parse({ OPENCODE_BASE_URL: "http://127.0.0.1:4096", OPENCODE_SERVICE_AUTH: password }),
+    ).toMatchObject({
+      OPENCODE_BASE_URL: "http://127.0.0.1:4096",
+      OPENCODE_SERVICE_AUTH: password,
+    });
+    expect(parse({ OPENCODE_BASE_URL: "", OPENCODE_SERVICE_AUTH: "" })).not.toMatchObject({
+      OPENCODE_BASE_URL: expect.anything(),
+    });
+
+    for (const [env, field] of [
+      [{ OPENCODE_BASE_URL: "http://127.0.0.1:4096" }, "OPENCODE_SERVICE_AUTH"],
+      [{ OPENCODE_SERVICE_AUTH: password }, "OPENCODE_BASE_URL"],
+      [
+        { OPENCODE_BASE_URL: "http://ai.example.com", OPENCODE_SERVICE_AUTH: password },
+        "OPENCODE_BASE_URL",
+      ],
+      [
+        { OPENCODE_BASE_URL: "http://127.0.0.1:4096", OPENCODE_SERVICE_AUTH: "short-password" },
+        "OPENCODE_SERVICE_AUTH",
+      ],
+      // Bun and Node.js would read different passwords from the same line.
+      [
+        { OPENCODE_BASE_URL: "http://127.0.0.1:4096", OPENCODE_SERVICE_AUTH: `${password}$abc` },
+        "OPENCODE_SERVICE_AUTH",
+      ],
+    ] as const) {
+      let caught: unknown;
+      try {
+        parse(env);
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(ConfigError);
+      expect((caught as ConfigError).issues.map((issue) => issue.field)).toEqual([field]);
+      expect((caught as ConfigError).message).not.toContain(password);
+      expect((caught as ConfigError).message).not.toContain("short-password");
+    }
   });
 
   it("rejects non-http API_BASE_URL for web config without leaking the input", () => {

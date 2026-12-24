@@ -6,6 +6,10 @@ export {
   type RunGrantScope,
 } from "./grants.ts";
 export {
+  createOpenCodeHttpTransport,
+  type OpenCodeHttpTransportOptions,
+} from "./http-transport.ts";
+export {
   AssistantCancelledError,
   AssistantTimeoutError,
   DEFAULT_GO_MODEL_ID,

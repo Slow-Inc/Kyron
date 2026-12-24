@@ -1005,6 +1005,14 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
         ? body.decisionKey.trim()
         : undefined;
 
+    // A reader who closes the page should not leave a model run going.
+    const readerLeft = new AbortController();
+    reply.raw.once("close", () => {
+      if (!reply.raw.writableFinished) readerLeft.abort();
+    });
+    // The reader may have left while the sign-in was being checked.
+    if (reply.raw.destroyed) readerLeft.abort();
+
     const result = await askKyron({
       db,
       transport: assistantTransport,
@@ -1017,6 +1025,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       asOf,
       decisionKey,
       audienceUserIds,
+      signal: readerLeft.signal,
     });
 
     if (result.status === "withheld_private") {

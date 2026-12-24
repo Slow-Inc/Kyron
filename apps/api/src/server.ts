@@ -26,6 +26,7 @@ import {
 } from "@kyron/database";
 import { type OpenCodeSessionTransport, UsageQuotaTracker } from "@kyron/opencode-client";
 import { buildApp } from "./app.ts";
+import { selectAssistantTransport } from "./assistant-transport.ts";
 import { createSupabaseAuthVerifier, type SupabaseAuthVerifier } from "./auth.ts";
 
 async function createLocalSeededDb(devCalendarSecret?: string) {
@@ -468,7 +469,7 @@ async function main() {
     freeBusyProvider: isDev ? freeBusyProvider : undefined,
     calendarBookingProvider: isDev ? calendarBookingProvider : undefined,
     schedulingCardTransport: isDev ? schedulingCardTransport : undefined,
-    assistantTransport: isDev ? createLocalGroundedTransport() : undefined,
+    assistantTransport: selectAssistantTransport(config, createLocalGroundedTransport),
     assistantQuota: new UsageQuotaTracker({ maxRuns: 30, windowMs: 60_000 }),
     documentStorage,
     supabaseAuthVerifier,

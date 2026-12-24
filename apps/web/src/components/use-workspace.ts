@@ -31,7 +31,7 @@ import { loadProjectDashboardViews, type ProjectDashboardViews } from "../lib/pr
 import type { ConfirmRequest, ToastMessage } from "./ui";
 
 export interface KyronReply {
-  status: string;
+  status: "answered" | "unknown" | "rejected" | "withheld_private";
   answer?: string;
   citations?: { id: string; label: string; url: string; observedAt: string }[];
   formattedReply?: string;
@@ -326,6 +326,7 @@ export function useWorkspace({
       },
       onRevoked: (sequence, message) => {
         // Clear all revoked content immediately so no previously loaded data remains visible.
+        setOpen(token, null);
         setViews(null);
         setReplies({});
         setProjects((prev) => prev.filter((item) => item.id !== targetProjectId));
@@ -336,7 +337,7 @@ export function useWorkspace({
         setLiveState((prev) => applyRefreshTransientError(prev, sequence, message));
       },
     });
-  }, [apiBaseUrl, githubPage, openProjectId, scope, token]);
+  }, [apiBaseUrl, githubPage, openProjectId, scope, setOpen, token]);
 
   /** Shows the result of a change, unless the reader has left the project or signed out. */
   const reloadAfterChange = async () => {

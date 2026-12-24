@@ -41,6 +41,14 @@ const calls = (key: string) =>
   }).length;
 const click = (target: HTMLElement | undefined) => act(async () => target?.click());
 
+const newRoot = () => createRoot(document.body.appendChild(document.createElement("div")));
+/** Closes the shell and starts again, for a test that opens it more than once. */
+async function resetShell() {
+  await act(async () => root.unmount());
+  document.body.replaceChildren();
+  root = newRoot();
+}
+
 async function signIn(tab: WorkspaceTab = "overview") {
   const shell = createElement(WorkspaceShell, {
     apiBaseUrl: "http://api.test",
@@ -114,7 +122,7 @@ beforeEach(() => {
       return reply ? Response.json(reply) : Response.json({ error: "not found" }, { status: 404 });
     }),
   );
-  root = createRoot(document.body.appendChild(document.createElement("div")));
+  root = newRoot();
 });
 
 afterEach(async () => {
@@ -122,6 +130,75 @@ afterEach(async () => {
   document.body.replaceChildren();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+describe("before sign-in", () => {
+  it("explains a sign-in that failed, next to the field, and clears it on success", async () => {
+    const session = api["POST /auth/session"];
+    for (const [reply, text] of [
+      [() => new Response(null, { status: 401 }), "ไม่พบบัญชีผู้ใช้ตัวอย่างนี้"],
+      [() => Promise.reject(new Error("offline")), "API"],
+    ] as const) {
+      api["POST /auth/session"] = reply;
+      await signIn();
+      const field = main().querySelector("#login-email");
+      expect(field?.getAttribute("aria-invalid")).toBe("true");
+      expect(field?.getAttribute("aria-describedby")).toBe("login-error");
+      expect(main().querySelector("#login-error[role=alert]")?.textContent).toContain(text);
+      expect(button("เข้าสู่ระบบ", main())?.disabled).toBe(false);
+    }
+    api["POST /auth/session"] = session;
+    await signIn();
+    expect(main().querySelector("#login-email")).toBeNull();
+    expect(main().textContent).not.toContain("ไม่พบบัญชี");
+  });
+
+  it("offers a retry when the sample projects did not load", async () => {
+    const reload = vi.spyOn(window.location, "reload").mockImplementation(() => {});
+    api["POST /auth/session"] = () => new Response(null, { status: 401 });
+    await signIn();
+    const notice = [...main().querySelectorAll("[role=alert]")].find((item) =>
+      item.textContent?.includes("โหลดข้อมูลตัวอย่างไม่สำเร็จ"),
+    );
+    expect(notice?.textContent).toContain("API is not running");
+    await click(button("ลองใหม่", notice));
+    expect(reload).toHaveBeenCalledOnce();
+  });
+});
+
+describe("menu on phones", () => {
+  const sheet = () => document.querySelector<HTMLDialogElement>("dialog[aria-label=เมนูทั้งหมด]");
+  const bar = () => document.querySelector<HTMLElement>("nav[aria-label=เมนูหลัก]") ?? undefined;
+
+  it("opens from the bar and closes from its button and from the area outside it", async () => {
+    await signIn();
+    expect(sheet()?.open).toBe(false);
+    for (const closer of [
+      () => document.querySelector<HTMLElement>("[aria-label=ปิดเมนู]"),
+      () => sheet(),
+    ]) {
+      await click(button("เมนู", bar()));
+      expect(sheet()?.open).toBe(true);
+      await click(sheet()?.querySelector("p") ?? undefined);
+      expect(sheet()?.open, "a tap inside the sheet").toBe(true);
+      await click(closer() ?? undefined);
+      expect(sheet()?.open).toBe(false);
+    }
+  });
+
+  it("opens the chosen page from the sheet, closes it and marks the page", async () => {
+    await signIn();
+    await click(button("เมนู", bar()));
+    await click(button("ความพร้อมของ API", sheet() ?? undefined));
+    expect(sheet()?.open).toBe(false);
+    expect(main().querySelector("h1")?.textContent).toBe("ความพร้อมของ API");
+    expect(button("ความพร้อมของ API", sheet() ?? undefined)?.getAttribute("aria-current")).toBe(
+      "page",
+    );
+    expect(bar()?.querySelector("[aria-current=page]")).toBeNull();
+    await click(bar()?.querySelector("button") ?? undefined);
+    expect(bar()?.querySelectorAll("[aria-current=page]")).toHaveLength(1);
+  });
 });
 
 describe("project data states", () => {
@@ -297,8 +374,7 @@ describe("leaving a project", () => {
       await click(button("ออกจากระบบ"));
       await release();
       expect(calls("GET /progress"), tab).toBe(loads);
-      await act(async () => root.unmount());
-      root = createRoot(document.body.appendChild(document.createElement("div")));
+      await resetShell();
     }
   });
 
@@ -312,8 +388,7 @@ describe("leaving a project", () => {
       await release();
       expect(document.querySelector<HTMLSelectElement>("aside select")?.value).toBe("p2");
       expect(document.body.textContent).toBe(before);
-      await act(async () => root.unmount());
-      root = createRoot(document.body.appendChild(document.createElement("div")));
+      await resetShell();
     }
   });
 
@@ -410,6 +485,28 @@ describe("leaving a project", () => {
     expect(button("เชื่อมบัญชี", main())?.disabled).toBe(false);
   });
 
+  it("drops a change and a question that end after access was removed", async () => {
+    const endChange = hold("PUT /integrations", {});
+    const endQuestion = hold("POST /kyron/ask", { status: "answered", answer: "LATE" });
+    await signIn("kyron");
+    await fill("#kyron-question", "status?");
+    await act(async () => {
+      const form = main().querySelector("#kyron-question")?.closest("form");
+      form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await click(button("เชื่อมต่อแอป", document.querySelector("aside") ?? undefined));
+    await click(button("เชื่อมต่อ", main()));
+    expect(calls("PUT /integrations")).toBe(1);
+    api["GET /progress"] = () => new Response(null, { status: 403 });
+    await click(button("รีเฟรชข้อมูล", main()));
+    const before = document.body.textContent;
+    const loads = calls("GET /projects/p1");
+    await endChange();
+    await endQuestion();
+    expect(calls("GET /projects/p1")).toBe(loads);
+    expect(document.body.textContent).toBe(before);
+  });
+
   it("takes a message off the screen when another project opens", async () => {
     api["PUT /integrations"] = () => new Response(null, { status: 500 });
     await signIn("integrations");
@@ -486,8 +583,7 @@ describe("leaving a project", () => {
       const before = document.body.textContent;
       await release();
       expect(document.body.textContent).toBe(before);
-      await act(async () => root.unmount());
-      root = createRoot(document.body.appendChild(document.createElement("div")));
+      await resetShell();
     }
   });
 

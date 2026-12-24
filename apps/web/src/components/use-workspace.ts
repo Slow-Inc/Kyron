@@ -184,6 +184,9 @@ export function useWorkspace({
     // Nobody waits for these questions any more, even if the reader comes back.
     questionsRef.current = {};
     setQuestions({});
+    // Neither belongs to what is open now.
+    setActionMessage(null);
+    setConfirmRequest(null);
   }, []);
   const isStillOpen = () =>
     openRef.current.token === token && openRef.current.projectId === openProjectId;
@@ -274,7 +277,10 @@ export function useWorkspace({
         dispatch: setSwitcher,
         fetchProject: async () => {
           const res = await callApi(apiBaseUrl, authToken, `/api/v1/projects/${projectId}`);
-          if (res.status === 401 || res.status === 403) return { kind: "denied" };
+          if (res.status === 401 || res.status === 403) {
+            if (switchRequestSeqRef.current === requestId) setOpen(authToken, null);
+            return { kind: "denied" };
+          }
           if (!res.ok) return { kind: "error" };
           const data = (await res.json()) as { project: AccessibleProject };
           loaded = true;
@@ -452,7 +458,6 @@ export function useWorkspace({
     setViewsError(null);
     setSwitcher(createInitialSwitcherState(null));
     setReplies({});
-    setActionMessage(null);
     mainRef.current?.focus({ preventScroll: true });
     window.scrollTo(0, 0);
   };
@@ -504,8 +509,6 @@ export function useWorkspace({
     return { ...state, onClick: () => setConfirmRequest({ ...question, onConfirm }) };
   };
   const selectProject = (projectId: string) => {
-    // A message about the project that was open does not belong to this one.
-    closeToast();
     if (token) void loadSingleProject(token, projectId);
   };
   const reloadProject = (

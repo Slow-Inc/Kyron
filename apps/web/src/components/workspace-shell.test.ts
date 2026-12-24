@@ -403,7 +403,10 @@ describe("leaving a project", () => {
     let release = () => {};
     api[key] = () =>
       new Promise<Response>((resolve, reject) => {
-        release = () => (body instanceof Error ? reject(body) : resolve(Response.json(body)));
+        release = () => {
+          if (body instanceof Error) reject(body);
+          else resolve(body instanceof Response ? body : Response.json(body));
+        };
       });
     return () => act(async () => release());
   };
@@ -548,6 +551,48 @@ describe("leaving a project", () => {
     await endChange();
     expect(calls("GET /projects/p1")).toBe(loads);
     expect(document.body.textContent).toBe(before);
+  });
+
+  it("takes a message about the project off the screen when access was removed", async () => {
+    api["PUT /integrations"] = () => Response.json({ error: "PROJECT ERROR" }, { status: 400 });
+    await signIn("integrations");
+    await click(button("เชื่อมต่อ", main()));
+    expect(document.body.textContent).toContain("PROJECT ERROR");
+    api["GET /progress"] = () => new Response(null, { status: 403 });
+    await click(button("รีเฟรชข้อมูล", main()));
+    expect(main().textContent).toContain("ไม่มีสิทธิ์");
+    expect(document.body.textContent).not.toContain("PROJECT ERROR");
+  });
+
+  it("takes the message off the screen when the project cannot be loaded again", async () => {
+    const release = hold("PUT /integrations", {});
+    await signIn("integrations");
+    await click(button("เชื่อมต่อ", main()));
+    api["GET /projects/p1"] = () => new Response(null, { status: 403 });
+    await release();
+    expect(main().textContent).toContain("ไม่มีสิทธิ์");
+    expect(document.querySelector("[aria-label=ปิดข้อความ]")).toBeNull();
+  });
+
+  it("keeps the open project working when another one is refused late", async () => {
+    api["PUT /integrations"] = {};
+    const release = hold("GET /projects/p2", new Response(null, { status: 403 }));
+    await signIn("integrations");
+    await openOther();
+    await openProject("p1");
+    await release();
+    await click(button("เชื่อมต่อ", main()));
+    expect(document.querySelector("[aria-label=ปิดข้อความ]")).not.toBeNull();
+  });
+
+  it("closes a question about the project when access was removed", async () => {
+    await signIn("team");
+    await click(button("เพิกถอนสิทธิ์"));
+    expect(document.querySelector("dialog[open]")?.textContent).toContain("Dev");
+    api["GET /progress"] = () => new Response(null, { status: 403 });
+    await act(async () => window.dispatchEvent(new Event("online")));
+    expect(main().textContent).toContain("ไม่มีสิทธิ์");
+    expect(document.querySelector("dialog[open]")).toBeNull();
   });
 
   it("keeps what the next account typed when an old link ends", async () => {

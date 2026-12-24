@@ -35,7 +35,8 @@ export function createShutdown(exit: (code: number) => void) {
           try {
             await cleanup();
           } catch (error) {
-            console.error(`Cleanup failed: ${(error as Error).message}`);
+            const reason = error instanceof Error ? error.message : String(error);
+            console.error(`Cleanup failed: ${reason}`);
           }
         }
         exit(code);

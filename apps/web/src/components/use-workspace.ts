@@ -1,5 +1,6 @@
 import type {
   AccessibleProject,
+  DiscordLinkCode,
   DocumentSearchResponse,
   ProgressScope,
   ProviderCatalogEntry,
@@ -96,7 +97,7 @@ const refreshResult = (views: ProjectDashboardViews) => ({
 });
 
 interface RequestOptions {
-  method?: "GET" | "POST" | "PUT";
+  method?: "GET" | "POST" | "PUT" | "DELETE";
   body?: unknown;
 }
 
@@ -164,6 +165,12 @@ export function useWorkspace({
   /** Empties the account ID after it was sent, unless the reader has typed something else since. */
   const clearLinkExternalId = (sent: string) =>
     setDrafts((prev) => (prev.linkExternalId === sent ? { ...prev, linkExternalId: "" } : prev));
+  // Kept with its sign-in, so the code of one account is never shown to the next one.
+  const [linkCode, setLinkCode] = useState<{ token: string; code: DiscordLinkCode } | null>(null);
+  const discordLinkCode = linkCode && linkCode.token === token ? linkCode.code : null;
+  const showDiscordLinkCode = (code: DiscordLinkCode) => {
+    if (token && openRef.current.token === token) setLinkCode({ token, code });
+  };
   const [replies, setReplies] = useState<Replies>({});
   const setReply = (reply: Replies) => setReplies((prev) => ({ ...prev, ...reply }));
   const switchRequestSeqRef = useRef(0);
@@ -566,6 +573,8 @@ export function useWorkspace({
     drafts,
     setDraft,
     clearLinkExternalId,
+    discordLinkCode,
+    showDiscordLinkCode,
     inspectSource,
     highlightRef,
     message: actionMessage,

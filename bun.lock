@@ -30,6 +30,7 @@
         "@kyron/database": "workspace:*",
         "@kyron/mcp-tools": "workspace:*",
         "@kyron/opencode-client": "workspace:*",
+        "discord.js": "14.28.1",
         "fastify": "^5.3.2",
       },
     },

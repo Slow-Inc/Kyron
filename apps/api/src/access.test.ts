@@ -1,6 +1,6 @@
 import { PGlite } from "@electric-sql/pglite";
 import { parseApiConfig } from "@kyron/config";
-import { applyMigrations } from "@kyron/database";
+import { applyMigrations, redeemDiscordLinkCode } from "@kyron/database";
 import { describe, expect, it } from "vitest";
 import { buildApp } from "./app.ts";
 import { signProviderIdentity } from "./auth.ts";
@@ -32,7 +32,11 @@ describe("P1-03 (#27): Auth, multi-provider identity linking, integrations, and 
   it("reveals granted projects after login + Discord link, manages integrations, and blocks both channels immediately on revoke", async () => {
     const db = await createSeededDb();
     const sessionSecret = "test-session-secret-0123456789abcdef";
-    const config = parseApiConfig({ KYRON_ENV: "test", KYRON_SESSION_SECRET: sessionSecret });
+    const config = parseApiConfig({
+      KYRON_ENV: "test",
+      KYRON_SESSION_SECRET: sessionSecret,
+      DISCORD_BOT_TOKEN: "synthetic-token",
+    });
     const app = buildApp(config, { db });
     const discordHeaders = {
       "x-kyron-provider": "discord",
@@ -80,20 +84,26 @@ describe("P1-03 (#27): Auth, multi-provider identity linking, integrations, and 
       // 4. Arun links Discord identity via authenticated Web session.
       const linkRes = await app.inject({
         method: "POST",
-        url: "/api/v1/identities/link",
+        url: "/api/v1/identities/discord/code",
         headers: { authorization: `Bearer ${devToken}` },
-        payload: { provider: "discord", externalId: "discord-arun-123" },
       });
       expect(linkRes.statusCode).toBe(201);
+      expect(await redeemDiscordLinkCode(db, linkRes.json().code, "discord-arun-123")).toBe(
+        "Arun Dev",
+      );
 
       // Linking an already-linked external identity to another user returns 409.
-      const dupLinkRes = await app.inject({
-        method: "POST",
-        url: "/api/v1/identities/link",
-        headers: { authorization: `Bearer ${leadToken}` },
-        payload: { provider: "discord", externalId: "discord-arun-123" },
-      });
-      expect(dupLinkRes.statusCode).toBe(409);
+      const linkStatuses = [];
+      for (const token of [devToken, leadToken]) {
+        const res = await app.inject({
+          method: "POST",
+          url: "/api/v1/identities/link",
+          headers: { authorization: `Bearer ${token}` },
+          payload: { provider: "github", externalId: "arun" },
+        });
+        linkStatuses.push(res.statusCode);
+      }
+      expect(linkStatuses).toEqual([201, 409]);
 
       // 5. Lead connects and updates Discord integration on proj-alpha; Dev (member) cannot mutate.
       const leadConnect = await app.inject({

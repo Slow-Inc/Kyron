@@ -112,6 +112,7 @@ beforeEach(() => {
       items: [{ requestId: "r1", ...SLOT, needsAction: true, deliveries: [] }],
     },
     "GET /meetings": { history: [] },
+    "GET /discord/channels": { channels: [] },
     "GET /team/admin": {
       projectId: "p1",
       integrationHealth: [],
@@ -388,6 +389,98 @@ const fill = (selector: string, value: string) =>
     );
   });
 
+describe("connecting Discord", () => {
+  const CODE = { code: "ABCDE12345", expiresAt: "2026-12-25T09:10:00.000Z" };
+  const CHANNEL = { guildId: "g1", channelId: "c1", channelName: "atlas-dev" };
+
+  it("shows a code and the command to use, and asks for no Discord ID", async () => {
+    api["POST /identities/discord/code"] = CODE;
+    await signIn("onboarding");
+    expect(main().querySelector("#link-external-id")).toBeNull();
+    await click(button("ขอรหัสเชื่อม Discord", main()));
+    expect(main().textContent).toContain("/kyron-link");
+    expect(main().textContent).toContain(CODE.code);
+    expect(main().querySelector(`time[datetime="${CODE.expiresAt}"]`)).not.toBeNull();
+    expect(calls("POST /identities/link")).toBe(0);
+  });
+
+  it("never shows one account's code to the next account", async () => {
+    let send = () => {};
+    const reply = () =>
+      new Promise<Response>((resolve) => {
+        send = () => resolve(Response.json(CODE));
+      });
+    for (const late of [false, true]) {
+      api["POST /identities/discord/code"] = late ? reply : CODE;
+      api["POST /auth/session"] = { token: "t", user: { id: "u1", displayName: "A", email: "a" } };
+      await signIn("onboarding");
+      await click(button("ขอรหัสเชื่อม Discord", main()));
+      if (!late) expect(main().textContent).toContain(CODE.code);
+      await click(button("ออกจากระบบ"));
+      expect(main().textContent).not.toContain(CODE.code);
+      api["POST /auth/session"] = { token: "t2", user: { id: "u2", displayName: "B", email: "b" } };
+      await signIn("onboarding");
+      await act(async () => send());
+      expect(main().textContent).not.toContain(CODE.code);
+      await resetShell();
+    }
+  });
+
+  it("keeps the open account's code when an older account's reply arrives", async () => {
+    let send = () => {};
+    api["POST /identities/discord/code"] = () =>
+      new Promise<Response>((resolve) => {
+        send = () => resolve(Response.json({ ...CODE, code: "OLDACCOUNT" }));
+      });
+    await signIn("onboarding");
+    await click(button("ขอรหัสเชื่อม Discord", main()));
+    const sendOld = send;
+    await click(button("ออกจากระบบ"));
+    api["POST /auth/session"] = { token: "t2", user: { id: "u2", displayName: "B", email: "b" } };
+    api["POST /identities/discord/code"] = CODE;
+    await signIn("onboarding");
+    await click(button("ขอรหัสเชื่อม Discord", main()));
+    expect(main().textContent).toContain(CODE.code);
+    await act(async () => sendOld());
+    expect(main().textContent).toContain(CODE.code);
+  });
+
+  it("explains why there is no code", async () => {
+    api["POST /identities/discord/code"] = () => Response.json({ error: "x" }, { status: 503 });
+    await signIn("onboarding");
+    await click(button("ขอรหัสเชื่อม Discord", main()));
+    expect(document.body.textContent).toContain("ยังไม่ได้ตั้งค่า Discord bot");
+  });
+
+  it("lists the project's channels and removes one after a confirmation", async () => {
+    api["GET /discord/channels"] = { channels: [CHANNEL] };
+    api["DELETE /discord/channels/c1"] = { disconnected: true };
+    await signIn("integrations");
+    expect(main().textContent).toContain("#atlas-dev");
+    await click(button("เลิกผูก", main()));
+    expect(calls("DELETE /discord/channels/c1")).toBe(0);
+    const dialog = document.querySelector("dialog[open]") as HTMLElement;
+    expect(dialog.textContent).toContain("#atlas-dev");
+    api["GET /discord/channels"] = { channels: [] };
+    await click(button("เลิกผูก", dialog));
+    expect(calls("DELETE /discord/channels/c1")).toBe(1);
+    expect(main().textContent).not.toContain("#atlas-dev");
+    expect(main().textContent).toContain("/kyron-channel connect");
+  });
+
+  it("does not offer removal to a member, and says when the list did not load", async () => {
+    api["GET /projects/p1"] = { project: { ...PROJECT, role: "member" } };
+    api["GET /discord/channels"] = { channels: [CHANNEL] };
+    await signIn("integrations");
+    expect(main().textContent).toContain("#atlas-dev");
+    expect(button("เลิกผูก", main())).toBeUndefined();
+    await resetShell();
+    api["GET /discord/channels"] = () => new Response(null, { status: 500 });
+    await signIn("integrations");
+    expect(main().textContent).toContain("โหลดรายชื่อห้องไม่สำเร็จ");
+  });
+});
+
 describe("leaving a project", () => {
   const OTHER = { ...PROJECT, id: "p2", slug: "beacon", name: "Beacon" };
   const openProject = (id: string) =>
@@ -527,6 +620,7 @@ describe("leaving a project", () => {
   it("links an account once, whichever project is open", async () => {
     const release = hold("POST /identities/link", {});
     await signIn("onboarding");
+    await fill("#link-provider", "github");
     await fill("#link-external-id", "abc");
     await click(button("เชื่อมบัญชี", main()));
     await openOther();
@@ -598,6 +692,7 @@ describe("leaving a project", () => {
   it("keeps what the next account typed when an old link ends", async () => {
     const release = hold("POST /identities/link", {});
     await signIn("onboarding");
+    await fill("#link-provider", "github");
     await fill("#link-external-id", "abc");
     await click(button("เชื่อมบัญชี", main()));
     await click(button("ออกจากระบบ"));
@@ -677,7 +772,10 @@ describe("leaving a project", () => {
   ] as const)("shows no message for $key after sign-out", async ({ tab, key, label }) => {
     const release = hold(key, {});
     await signIn(tab);
-    if (tab === "onboarding") await fill("#link-external-id", "abc");
+    if (tab === "onboarding") {
+      await fill("#link-provider", "github");
+      await fill("#link-external-id", "abc");
+    }
     await click(button(label, main()));
     await click(button("ออกจากระบบ"));
     const before = document.body.textContent;
@@ -688,6 +786,7 @@ describe("leaving a project", () => {
   it("still tells the result of linking an account, which belongs to no project", async () => {
     const release = hold("POST /identities/link", {});
     await signIn("onboarding");
+    await fill("#link-provider", "github");
     await fill("#link-external-id", "abc");
     await click(button("เชื่อมบัญชี", main()));
     await openOther();

@@ -48,8 +48,8 @@ describe("apps/api auth token & provider signature verification", () => {
     await applyMigrations(db);
     await db.exec(`
       INSERT INTO users (id, email, display_name) VALUES ('user-1', 'u1@example.com', 'User One');
-      INSERT INTO user_identities (id, user_id, provider, external_id)
-      VALUES ('ident-1', 'user-1', 'discord', 'disc-42');
+      INSERT INTO user_identities (id, user_id, provider, external_id, verified_at)
+      VALUES ('ident-1', 'user-1', 'discord', 'disc-42', now());
     `);
 
     try {

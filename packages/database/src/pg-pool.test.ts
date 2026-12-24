@@ -25,7 +25,7 @@ describe("Supabase PostgreSQL pool & idempotent migrations", () => {
     const db = new PGlite();
     try {
       const firstRun = await applyMigrations(db);
-      expect(firstRun.length).toBe(20);
+      expect(firstRun.length).toBe(21);
       const secondRun = await applyMigrations(db);
       expect(secondRun).toEqual([]);
 
@@ -37,15 +37,18 @@ describe("Supabase PostgreSQL pool & idempotent migrations", () => {
       };
 
       // Simulate a pre-PR database that already has tables from 0001-0018 but no tracking table.
-      const undoApproval = new URL(
-        "../migrations/0020_decision_approval.down.sql",
-        import.meta.url,
-      );
-      await db.exec(await readFile(undoApproval, "utf8"));
+      for (const name of ["0021_discord_links", "0020_decision_approval"]) {
+        const undo = new URL(`../migrations/${name}.down.sql`, import.meta.url);
+        await db.exec(await readFile(undo, "utf8"));
+      }
       expect(await decisionPolicies()).toContain("decisions_editor_write");
       await db.exec("DROP TABLE kyron_schema_migrations");
       const upgradeRun = await applyMigrations(db);
-      expect(upgradeRun).toEqual(["0019_supabase_role_grant", "0020_decision_approval"]);
+      expect(upgradeRun).toEqual([
+        "0019_supabase_role_grant",
+        "0020_decision_approval",
+        "0021_discord_links",
+      ]);
       expect(await decisionPolicies()).toEqual([
         "decisions_insert",
         "decisions_manager_update",

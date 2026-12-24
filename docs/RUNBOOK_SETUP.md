@@ -74,6 +74,18 @@ The API prints `KYRON answers come from the OpenCode server.` when it uses the r
 
 `dev:ai` listens on this computer only. For a hosted server, `OPENCODE_BASE_URL` must use `https://`.
 
+### Discord bot
+
+The bot links Discord accounts to KYRON accounts and connects channels to projects. It does not answer questions yet ([#107](https://github.com/Slow-Inc/Kyron/issues/107)).
+
+1. In the [Discord Developer Portal](https://discord.com/developers/applications), create an application and copy its bot token. The bot needs no privileged intents.
+2. Add the bot to a test server with the scopes `bot` and `applications.commands` and the permission View Channels. Do not give it Administrator.
+3. Set `DISCORD_BOT_TOKEN` in `apps/api/.env` (gitignored) and start the API. It logs `Discord bot is ready` after it has registered the commands. Without the token KYRON runs without the bot. Run one API process per token.
+4. Link your account: on the web page เริ่มต้นใช้งาน choose Discord and ask for a code, then type `/kyron-link` in Discord, pick the command from the list and paste the code. A code works once, within 10 minutes. A new code cancels the old one. Each person has one linked Discord account: linking again replaces it, which also removes an account that used a leaked code.
+5. Connect a channel: send `/kyron-channel connect` in it. You must be Owner or Maintainer of the project and have Manage Channels in that channel. `/kyron-channel disconnect` or the web page เชื่อมต่อแอป removes the connection.
+
+Links made before migration `0021_discord_links` are not trusted, because anyone could type any Discord ID. Their owners must link again with a code.
+
 ## 4. Desktop App (Windows)
 
 The app opens the same web app as the browser ([ADR 0003](adr/0003-desktop-app-opens-the-web-app.md)). Electron itself is downloaded the first time you run or package the app, not by `bun install`.
@@ -102,4 +114,5 @@ The installer is not signed, so Windows may warn before running it.
 | `node_modules directory missing` | Dependencies not installed | Run `bun install` at repo root |
 | `EADDRINUSE` on port `3000` or `4000` | Port already occupied | Set `API_PORT=4020`, `WEB_ORIGIN=http://127.0.0.1:3020`, `API_BASE_URL=http://127.0.0.1:4020` and start Next.js with `-p 3020` |
 | Live LLM calls unavailable | `.env.opencode.local` absent | Create gitignored `.env.opencode.local` with `OPENCODE_GO_API_KEY=...` or use seeded local mode |
+| Discord commands do not appear or answer | The API log shows `Discord ... failed` or `Discord bot stopped` | `login failed: ... [TokenInvalid]` or close code 4004: set the current `DISCORD_BOT_TOKEN`. Any other login error: check that the API can reach Discord. Then restart the API. If only a private channel is refused, let the bot view it |
 | KYRON cannot reach the AI provider | The API log shows `OpenCode ... failed (...)` | `unreachable`: start `bun run dev:ai`. `HTTP 401`: use the same `OPENCODE_SERVICE_AUTH` for both processes. `APIError`: check the provider key. `timed out`: check the plan's quota first, because OpenCode keeps retrying when the provider limits requests |

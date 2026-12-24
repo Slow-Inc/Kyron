@@ -48,6 +48,14 @@ export {
   supersedeDecision,
 } from "./decisions.ts";
 export {
+  connectDiscordChannel,
+  createDiscordLinkCode,
+  disconnectDiscordChannel,
+  disconnectProjectDiscordChannel,
+  listProjectDiscordChannels,
+  redeemDiscordLinkCode,
+} from "./discord.ts";
+export {
   chunkDocumentContent,
   createFixtureLexicalEmbedder,
   type EmbeddingProvider,

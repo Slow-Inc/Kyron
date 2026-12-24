@@ -219,6 +219,34 @@ describe("@kyron/database PostgreSQL RLS & migrations (#26)", () => {
     }
   });
 
+  it("keeps the public Supabase roles from proving or looking up an identity (#107)", async () => {
+    const db = new PGlite();
+    try {
+      // Supabase grants every new function in the schema to these roles, not through PUBLIC.
+      await db.exec(`
+        CREATE ROLE anon;
+        CREATE ROLE authenticated;
+        ALTER DEFAULT PRIVILEGES IN SCHEMA public
+          GRANT EXECUTE ON FUNCTIONS TO anon, authenticated;
+      `);
+      await applyMigrations(db);
+      for (const role of ["anon", "authenticated"]) {
+        for (const sig of [
+          "kyron_redeem_discord_link_code(text, text)",
+          "kyron_resolve_user_by_identity(text, text)",
+        ]) {
+          const result = await db.query<{ allowed: boolean }>(
+            `SELECT has_function_privilege($1, $2, 'EXECUTE') AS allowed`,
+            [role, sig],
+          );
+          expect(result.rows[0]?.allowed, `${role} on ${sig}`).toBe(false);
+        }
+      }
+    } finally {
+      await db.close();
+    }
+  });
+
   it("revokes PUBLIC execute on all SECURITY DEFINER functions and grants only to kyron_app", async () => {
     const db = new PGlite();
     try {
@@ -227,6 +255,7 @@ describe("@kyron/database PostgreSQL RLS & migrations (#26)", () => {
         "kyron_is_project_member(text)",
         "kyron_is_project_manager(text)",
         "kyron_resolve_user_by_identity(text, text)",
+        "kyron_redeem_discord_link_code(text, text)",
         "kyron_is_project_editor(text)",
         "kyron_claim_pending_outbox(integer)",
         "kyron_mark_outbox_delivered(text)",

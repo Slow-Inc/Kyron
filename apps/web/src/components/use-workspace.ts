@@ -149,6 +149,8 @@ export function useWorkspace({
   const [viewsError, setViewsError] = useState<string | null>(null);
   const [scope, setScope] = useState<ProgressScope>("all_tasks");
   const [githubPage, setGithubPage] = useState(1);
+  // What the reader looks at now. A change may end after they chose another scope or page.
+  const shownRef = useRef({ scope, githubPage });
   const [actionMessage, setActionMessage] = useState<ToastMessage | null>(null);
   const [pendingChanges, setPendingChanges] = useState<PendingChange[]>([]);
   const pendingChangesRef = useRef(pendingChanges);
@@ -159,6 +161,9 @@ export function useWorkspace({
   const closeConfirm = useCallback(() => setConfirmRequest(null), []);
   const [drafts, setDrafts] = useState(FIRST_DRAFTS);
   const setDraft = (draft: Partial<Drafts>) => setDrafts((prev) => ({ ...prev, ...draft }));
+  /** Empties a field after its text was sent, unless the reader has typed something else since. */
+  const clearDraft = (key: "linkExternalId", sent: string) =>
+    setDrafts((prev) => (prev[key] === sent ? { ...prev, [key]: "" } : prev));
   const [replies, setReplies] = useState<Replies>({});
   const setReply = (reply: Replies) => setReplies((prev) => ({ ...prev, ...reply }));
   const switchRequestSeqRef = useRef(0);
@@ -248,7 +253,7 @@ export function useWorkspace({
     async (
       authToken: string,
       projectId: string,
-      nextScope: ProgressScope = scope,
+      nextScope: ProgressScope = shownRef.current.scope,
       nextGithubPage = 1,
     ) => {
       switchRequestSeqRef.current += 1;
@@ -257,9 +262,10 @@ export function useWorkspace({
       setViews(null);
       setViewsError(null);
       setReplies({});
+      shownRef.current = { scope: nextScope, githubPage: nextGithubPage };
+      setScope(nextScope);
       setGithubPage(nextGithubPage);
       setLiveState(createInitialLiveState());
-      syncUrl(tab, projectId);
 
       let loaded = false;
       await executeProjectSwitch({
@@ -292,7 +298,7 @@ export function useWorkspace({
         setViewsError(viewsResult.message);
       }
     },
-    [apiBaseUrl, scope, setOpen, syncUrl, tab],
+    [apiBaseUrl, setOpen],
   );
 
   const refresh = useCallback(async () => {
@@ -309,10 +315,7 @@ export function useWorkspace({
       switchSequenceAtStart: switchSeq,
       getCurrentSwitchSequence: () => switchRequestSeqRef.current,
       fetchViews: () =>
-        loadProjectDashboardViews(apiBaseUrl, token, targetProjectId, {
-          scope,
-          githubPage,
-        }),
+        loadProjectDashboardViews(apiBaseUrl, token, targetProjectId, shownRef.current),
       onBegin: (sequence) => {
         setLiveState((prev) => ({
           ...beginReconnectRefresh(prev),
@@ -337,7 +340,7 @@ export function useWorkspace({
         setLiveState((prev) => applyRefreshTransientError(prev, sequence, message));
       },
     });
-  }, [apiBaseUrl, githubPage, openProjectId, scope, setOpen, token]);
+  }, [apiBaseUrl, openProjectId, setOpen, token]);
 
   /** Shows the result of a change, unless the reader has left the project or signed out. */
   const reloadAfterChange = async () => {
@@ -510,10 +513,7 @@ export function useWorkspace({
       void loadSingleProject(token, switcher.selectedProjectId, nextScope, nextGithubPage);
     }
   };
-  const changeScope = (nextScope: ProgressScope) => {
-    setScope(nextScope);
-    reloadProject(nextScope, 1);
-  };
+  const changeScope = (nextScope: ProgressScope) => reloadProject(nextScope, 1);
 
   return {
     tab,
@@ -559,6 +559,7 @@ export function useWorkspace({
     setReply,
     drafts,
     setDraft,
+    clearDraft,
     inspectSource,
     highlightRef,
     message: actionMessage,

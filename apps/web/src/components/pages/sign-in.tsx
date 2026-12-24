@@ -18,7 +18,7 @@ export function SignIn({ workspace, installerUrl }: PageProps & { installerUrl: 
   };
 
   return (
-    <Panel className="grid gap-6 p-4 sm:p-6 md:grid-cols-2">
+    <Panel className={`grid gap-6 p-4 sm:p-6 ${installerUrl ? "md:grid-cols-2" : "max-w-xl"}`}>
       <form onSubmit={handleSubmit} className="space-y-4">
         <h2 className="text-lg font-semibold">เข้าสู่ระบบตัวอย่าง</h2>
         <Field id="login-email" label="อีเมล">

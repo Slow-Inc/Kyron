@@ -507,6 +507,50 @@ describe("leaving a project", () => {
     expect(document.body.textContent).toBe(before);
   });
 
+  it("keeps what the next account typed when an old link ends", async () => {
+    const release = hold("POST /identities/link", {});
+    await signIn("onboarding");
+    await fill("#link-external-id", "abc");
+    await click(button("เชื่อมบัญชี", main()));
+    await click(button("ออกจากระบบ"));
+    await signIn("onboarding");
+    await fill("#link-external-id", "def");
+    await release();
+    expect(main().querySelector<HTMLInputElement>("#link-external-id")?.value).toBe("def");
+  });
+
+  it("stays on the page that was opened while a change was being saved", async () => {
+    const release = hold("PUT /integrations", {});
+    await signIn("integrations");
+    await click(button("เชื่อมต่อ", main()));
+    await click(button("ถาม KYRON"));
+    expect(window.location.search).toContain("tab=kyron");
+    await release();
+    expect(window.location.search).toContain("tab=kyron");
+  });
+
+  it.each([
+    { tab: "integrations", key: "PUT /integrations", label: "เชื่อมต่อ" },
+    { tab: "scheduling", key: "POST /respond", label: "ตอบรับ" },
+  ] as const)("keeps the scope that was chosen while $key was running", async (change) => {
+    const release = hold(change.key, {});
+    await signIn(change.tab);
+    await click(button(change.label, main()));
+    await click(button("ภาพรวมและงาน"));
+    await fill("#progress-scope", "top_level_only");
+    const loads = calls("GET /progress");
+    await release();
+    expect(calls("GET /progress")).toBe(loads + 1);
+    const last = vi
+      .mocked(fetch)
+      .mock.calls.filter(([url]) => String(url).includes("/progress"))
+      .at(-1);
+    expect(String(last?.[0])).toContain("scope=top_level_only");
+    expect(main().querySelector<HTMLSelectElement>("#progress-scope")?.value).toBe(
+      "top_level_only",
+    );
+  });
+
   it("takes a message off the screen when another project opens", async () => {
     api["PUT /integrations"] = () => new Response(null, { status: 500 });
     await signIn("integrations");

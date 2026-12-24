@@ -96,6 +96,9 @@ describe("@kyron/config", () => {
       OPENCODE_BASE_URL: "http://127.0.0.1:4096",
       OPENCODE_SERVICE_AUTH: password,
     });
+    expect(() =>
+      parse({ OPENCODE_BASE_URL: "https://ai.example.com/", OPENCODE_SERVICE_AUTH: password }),
+    ).not.toThrow();
     expect(parse({ OPENCODE_BASE_URL: "", OPENCODE_SERVICE_AUTH: "" })).not.toMatchObject({
       OPENCODE_BASE_URL: expect.anything(),
     });
@@ -105,6 +108,24 @@ describe("@kyron/config", () => {
       [{ OPENCODE_SERVICE_AUTH: password }, "OPENCODE_BASE_URL"],
       [
         { OPENCODE_BASE_URL: "http://ai.example.com", OPENCODE_SERVICE_AUTH: password },
+        "OPENCODE_BASE_URL",
+      ],
+      // The API adds its own path, so anything after the port would break every question.
+      ...["/api", "?x=1", "/?", "#x"].map(
+        (extra) =>
+          [
+            {
+              OPENCODE_BASE_URL: `http://127.0.0.1:4096${extra}`,
+              OPENCODE_SERVICE_AUTH: password,
+            },
+            "OPENCODE_BASE_URL",
+          ] as const,
+      ),
+      [
+        {
+          OPENCODE_BASE_URL: `http://user:${password}@127.0.0.1:4096`,
+          OPENCODE_SERVICE_AUTH: password,
+        },
         "OPENCODE_BASE_URL",
       ],
       [

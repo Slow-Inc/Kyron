@@ -69,12 +69,13 @@ async function startFakeOpenCode(overrides: Record<string, Reply> = {}) {
     server.closeAllConnections();
   });
   const failures: string[] = [];
+  const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const transport = createOpenCodeHttpTransport({
-    baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    baseUrl,
     password: PASSWORD,
     onFailure: (message) => failures.push(message),
   });
-  return { calls, failures, transport, routes: () => calls.map((call) => call.route) };
+  return { baseUrl, calls, failures, transport, routes: () => calls.map((call) => call.route) };
 }
 
 const ask = (
@@ -208,6 +209,11 @@ describe("#104: OpenCode server transport", () => {
       "OpenCode prompt failed (invalid response)",
     ],
     [
+      "answer without a list of parts",
+      { "POST /session/ses_1/message": json({ info: {}, parts: PROVIDER_DETAIL }) },
+      "OpenCode prompt failed (invalid response)",
+    ],
+    [
       "answer that is not JSON",
       { "POST /session/ses_1/message": (res) => res.end(PROVIDER_DETAIL) },
       "OpenCode prompt failed (invalid response)",
@@ -238,6 +244,22 @@ describe("#104: OpenCode server transport", () => {
     expect(fake.failures).toEqual([message]);
     expect(outcome).toBe(message.includes("delete") ? "answered" : message);
     if (!message.includes("create")) expect(fake.routes()).toContain("DELETE /session/ses_1");
+  });
+
+  it("accepts an address that ends with a slash", async () => {
+    const fake = await startFakeOpenCode();
+    const transport = createOpenCodeHttpTransport({
+      baseUrl: `${fake.baseUrl}/`,
+      password: PASSWORD,
+    });
+    await ask(transport);
+    expect(fake.routes()[0]).toBe("POST /session");
+  });
+
+  it("fails the same way when nobody listens for failures", async () => {
+    const fake = await startFakeOpenCode({ "POST /session": json({}, 500) });
+    const transport = createOpenCodeHttpTransport({ baseUrl: fake.baseUrl, password: PASSWORD });
+    await expect(ask(transport)).rejects.toThrow("OpenCode create session failed (HTTP 500)");
   });
 
   it("gives up on a server that never creates the session", async () => {

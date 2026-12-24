@@ -4,7 +4,7 @@
 
 ## 1. Prerequisites
 
-- **Node.js 20+** (`node --version`)
+- **Node.js 20+** (`node --version`); real AI answers with `bun run dev:ai` need **22.18+**
 - **Bun 1.1+** (`bun --version`)
 - Optional (only for live OpenCode Go LLM calls): `.env.opencode.local` containing `OPENCODE_GO_API_KEY` (gitignored; seeded local mode and all automated tests work without external credentials).
 

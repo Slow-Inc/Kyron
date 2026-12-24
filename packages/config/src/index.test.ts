@@ -12,7 +12,6 @@ describe("@kyron/config", () => {
       API_PORT: 4000,
       WEB_ORIGIN: "http://127.0.0.1:3000",
       DATABASE_URL: undefined,
-      OPENCODE_GO_API_KEY: undefined,
       GITHUB_WEBHOOK_SECRET: undefined,
     });
     expect(parseWebConfig({})).toEqual({
@@ -49,9 +48,16 @@ describe("@kyron/config", () => {
     warn.mockRestore();
   });
 
+  it("does not take in the provider key, which belongs to the OpenCode server", () => {
+    const config = parseApiConfig({
+      KYRON_SESSION_SECRET: TEST_SESSION_SECRET,
+      OPENCODE_GO_API_KEY: "oc_sk_synthetic",
+    });
+    expect(JSON.stringify(config)).not.toContain("oc_sk_synthetic");
+  });
+
   it("rejects invalid config with a safe diagnostic that never leaks secret values", () => {
     const fakeSecret = "super-secret-db-password-9999";
-    const fakeKey = "oc_sk_top_secret_value";
     const shortSessionSecret = "too-short-secret-123";
 
     let caught: unknown;
@@ -60,7 +66,6 @@ describe("@kyron/config", () => {
         KYRON_SESSION_SECRET: shortSessionSecret,
         API_PORT: "not-a-port",
         DATABASE_URL: `mysql://admin:${fakeSecret}@db.internal/prod`,
-        OPENCODE_GO_API_KEY: fakeKey,
       });
     } catch (error) {
       caught = error;
@@ -73,7 +78,6 @@ describe("@kyron/config", () => {
     expect(configError.message).toContain("DATABASE_URL");
     expect(configError.message).not.toContain(shortSessionSecret);
     expect(configError.message).not.toContain(fakeSecret);
-    expect(configError.message).not.toContain(fakeKey);
     expect(configError.issues.map((issue) => issue.field)).toEqual([
       "KYRON_SESSION_SECRET",
       "API_PORT",

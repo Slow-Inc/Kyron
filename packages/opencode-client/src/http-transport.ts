@@ -11,6 +11,18 @@ export interface OpenCodeHttpTransportOptions {
 
 const CREATE_TIMEOUT_MS = 10_000;
 
+/** The error names an OpenCode answer can carry. Any other text could be provider detail. */
+const ERROR_NAMES = new Set<unknown>([
+  "APIError",
+  "ContentFilterError",
+  "ContextOverflowError",
+  "MessageAbortedError",
+  "MessageOutputLengthError",
+  "ProviderAuthError",
+  "StructuredOutputError",
+  "UnknownError",
+]);
+
 type Operation = "create session" | "prompt" | "abort session" | "delete session";
 
 /** Talks to the session API of OpenCode 1.18.15, the version pinned in docs/VERSIONS.md. */
@@ -94,8 +106,7 @@ export function createOpenCodeHttpTransport(
       // OpenCode answers 200 even when the provider failed.
       const error = message?.info?.error;
       if (error) {
-        const name = String(error.name);
-        throw fail("prompt", /^\w{1,64}$/.test(name) ? name : "provider error");
+        throw fail("prompt", ERROR_NAMES.has(error.name) ? String(error.name) : "provider error");
       }
       if (!message?.info || !Array.isArray(message.parts)) throw fail("prompt", "invalid response");
       const parts = message.parts as { type?: unknown; text?: unknown }[];

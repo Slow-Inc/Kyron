@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { GrantStore } from "./grants.ts";
 import { createOpenCodeHttpTransport } from "./http-transport.ts";
 import { AssistantCancelledError, AssistantTimeoutError, runScopedAssistant } from "./runner.ts";
@@ -31,6 +31,7 @@ const json =
 
 const closers: (() => void)[] = [];
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const close of closers.splice(0)) close();
 });
 
@@ -182,6 +183,21 @@ describe("#104: OpenCode server transport", () => {
       "OpenCode prompt failed (provider error)",
     ],
     [
+      "provider error named like a key",
+      {
+        "POST /session/ses_1/message": json({
+          info: { error: { name: "oc_sk_synthetic" } },
+          parts: [],
+        }),
+      },
+      "OpenCode prompt failed (provider error)",
+    ],
+    [
+      "provider error without a name",
+      { "POST /session/ses_1/message": json({ info: { error: {} }, parts: [] }) },
+      "OpenCode prompt failed (provider error)",
+    ],
+    [
       "HTTP error",
       { "POST /session/ses_1/message": json({ message: PROVIDER_DETAIL }, 500) },
       "OpenCode prompt failed (HTTP 500)",
@@ -222,6 +238,25 @@ describe("#104: OpenCode server transport", () => {
     expect(fake.failures).toEqual([message]);
     expect(outcome).toBe(message.includes("delete") ? "answered" : message);
     if (!message.includes("create")) expect(fake.routes()).toContain("DELETE /session/ses_1");
+  });
+
+  it("gives up on a server that never creates the session", async () => {
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => timeout(ms === 10_000 ? 50 : ms));
+    const fake = await startFakeOpenCode({ "POST /session": () => {} });
+
+    await expect(ask(fake.transport)).rejects.toThrow();
+
+    expect(fake.failures).toEqual(["OpenCode create session failed (timed out)"]);
+    expect(fake.routes()).toEqual(["POST /session"]);
+  });
+
+  it("tells whether the server stopped the session", async () => {
+    const stopped = await startFakeOpenCode();
+    const refused = await startFakeOpenCode({ "POST /session/ses_1/abort": json(false) });
+    const signal = AbortSignal.timeout(5_000);
+    expect(await stopped.transport.abortSession("ses_1", signal)).toBe(true);
+    expect(await refused.transport.abortSession("ses_1", signal)).toBe(false);
   });
 
   it("does not follow a redirect with project evidence", async () => {

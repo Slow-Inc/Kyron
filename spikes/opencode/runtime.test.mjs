@@ -39,10 +39,15 @@ test('OpenCode server and SDK', { timeout: 60000 }, async t => {
     assert.ok(!requests.some(body => markers.every(marker => body.includes(marker))))
     assert.deepEqual((await client.session.list()).data, [])
   })
-  await t.test('downloads no packages', { timeout: 15000 }, async () => {
+  await t.test('downloads no packages', async () => {
     // OpenCode logs this once its background install has ended, with or without a network.
     const log = join(home, 'data', 'opencode', 'log', 'opencode.log')
-    while (!(await readFile(log, 'utf8')).includes('background dependency install failed')) await sleep(100)
+    const installEnded = async () =>
+      (await readFile(log, 'utf8').catch(() => '')).includes('background dependency install failed')
+    for (const end = Date.now() + 15000; !(await installEnded());) {
+      assert.ok(Date.now() < end, 'OpenCode did not log the end of its install')
+      await sleep(100)
+    }
     assert.deepEqual(registryRequests, [])
   })
   await t.test('rejects provider errors', async () => {

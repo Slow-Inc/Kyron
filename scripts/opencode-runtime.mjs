@@ -26,29 +26,37 @@ export function runtimeSettings(env) {
   return { key, password, port: Number(url.port) };
 }
 
+export function createShutdown(exit) {
+  const cleanups = [];
+  let stopping;
+  return {
+    onCleanup: (cleanup) => cleanups.push(cleanup),
+    isStopping: () => Boolean(stopping),
+    // Runs once: a second call must not exit before the first has deleted the temporary folder.
+    stop(code) {
+      stopping ??= (async () => {
+        for (const cleanup of cleanups) await cleanup();
+        exit(code);
+      })();
+      return stopping;
+    },
+  };
+}
+
 async function main() {
   const { key, password, port } = runtimeSettings(process.env);
-  const cleanups = [];
-  // Runs once: a second call must not exit before the first has deleted the temporary folder.
-  let stopping;
-  const stop = (code) => {
-    stopping ??= (async () => {
-      for (const cleanup of cleanups.splice(0)) await cleanup();
-      process.exit(code);
-    })();
-    return stopping;
-  };
+  const { onCleanup, isStopping, stop } = createShutdown((code) => process.exit(code));
   process.once("SIGINT", () => stop(0));
   process.once("SIGTERM", () => stop(0));
   try {
     const model = await fetchGoModel(MODEL_ID, key);
-    const { baseUrl, child } = await startRuntime(
-      goConfig(MODEL_ID, key, model),
-      (cleanup) => cleanups.push(cleanup),
-      { ...goRuntimeOptions, password, port },
-    );
+    const { baseUrl, child } = await startRuntime(goConfig(MODEL_ID, key, model), onCleanup, {
+      ...goRuntimeOptions,
+      password,
+      port,
+    });
     child.once("exit", () => {
-      if (cleanups.length === 0) return;
+      if (isStopping()) return;
       console.error("OpenCode stopped.");
       void stop(1);
     });

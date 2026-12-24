@@ -1,7 +1,6 @@
 import { listAccessibleProjects, type SqlExecutor } from "@kyron/database";
 import { KyronMcpGateway, type ToolCitation } from "@kyron/mcp-tools";
 import {
-  AssistantCancelledError,
   GrantStore,
   mapOutageToSafeFailure,
   type OpenCodeSessionTransport,
@@ -100,10 +99,7 @@ export async function askKyron(input: AskKyronInput): Promise<AskKyronResult> {
 
   // A reader who has already left must not use quota or load evidence.
   if (input.signal?.aborted) {
-    const failure = mapOutageToSafeFailure(new AssistantCancelledError());
-    if (!failure.ok) {
-      return { status: "rejected", code: failure.code, safeMessage: failure.safeMessage };
-    }
+    return { status: "rejected", code: "cancelled", safeMessage: "คำขอถูกยกเลิกแล้ว" };
   }
 
   // Consume quota only after authorization and audience privacy checks pass.

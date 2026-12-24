@@ -38,7 +38,9 @@ describe("#104: who answers KYRON questions", () => {
             OPENCODE_BASE_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
             OPENCODE_SERVICE_AUTH: "synthetic-runtime-password-0123456789",
           },
-          () => scripted,
+          () => {
+            throw new Error("Scripted answers must not be used");
+          },
         );
         const session = await transport?.createSession(
           { title: "t", allowTools: [], grantToken: "g" },

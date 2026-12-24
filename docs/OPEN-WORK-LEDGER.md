@@ -45,7 +45,7 @@ credential หรือ layer อื่นก่อน) · 🔴 **UNTRACKED** (�
 | **[#107](https://github.com/Slow-Inc/Kyron/issues/107) Discord bot ที่ทำงานจริง** | 🟡 | รอ #104 | เริ่มหลัง #104 merge |
 | **[#108](https://github.com/Slow-Inc/Kyron/issues/108) Worker ส่งงานจาก outbox** | 🟢 | การซิงก์ตามเวลารอ #105 | เริ่มจาก issue |
 | **[#109](https://github.com/Slow-Inc/Kyron/issues/109) Google Calendar จริง** | 🟢 | ต้องมี Google OAuth client ตอนลองจริง | เริ่มจาก issue |
-| **[#110](https://github.com/Slow-Inc/Kyron/issues/110) Deploy ขึ้น staging** | 🟡 | รอ developer เลือก host และรอ #106 สำหรับทดสอบล็อกอิน | developer เลือก host |
+| **[#110](https://github.com/Slow-Inc/Kyron/issues/110) Deploy ขึ้น staging** | 🟡 | รอ developer เลือก host และรอ #106 สำหรับทดสอบล็อกอิน | developer เลือก host · ย้าย `startRuntime` ออกจาก `spikes/opencode/fixture.mjs` ไปไว้กับ agent runtime ก่อนใช้บน host |
 | **เผยแพร่แอป Windows** — `apps/desktop` build ตัวติดตั้งได้แล้ว แต่ยังไม่มีไฟล์เผยแพร่ ปุ่มดาวน์โหลดบนเว็บจึงซ่อนอยู่ | 🟡 | รอ host จริง ([#110](https://github.com/Slow-Inc/Kyron/issues/110)) และ developer: ต้องอนุมัติการเผยแพร่ไฟล์ ใบรับรองสำหรับเซ็นชื่อ และโลโก้ (ไอคอนตอนนี้เป็นตัวชั่วคราว) | ทำตาม [RUNBOOK_SETUP.md](RUNBOOK_SETUP.md) §4 แล้วตั้ง `DESKTOP_DOWNLOAD_URL` |
 
 ---

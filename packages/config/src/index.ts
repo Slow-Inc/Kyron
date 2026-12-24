@@ -67,11 +67,6 @@ const ApiConfigFields = z.object({
     .optional()
     .transform((value) => (value === "" ? undefined : value))
     .pipe(z.string().trim().min(1, "must not be blank").optional()),
-  OPENCODE_GO_API_KEY: z
-    .string()
-    .optional()
-    .transform((value) => (value === "" ? undefined : value))
-    .pipe(z.string().trim().min(1, "must not be blank").optional()),
   OPENCODE_BASE_URL: z
     .string()
     .optional()

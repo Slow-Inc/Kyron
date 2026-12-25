@@ -22,6 +22,8 @@
 | 2 คน | 42 | 33 |
 | 302 คน | 3,342 | 33 |
 
+ตัวเลขมาจากการวัดเมื่อ 2026-12-25 ด้วย `vi.spyOn(db, "query")` ใน test `uses the same number of queries for many readers as for two, …` โดยรันกับโค้ดก่อนแก้ (`40996f8`) และหลังแก้ (`86bc130`) ด้วย `bunx vitest run apps/api/src/discord-answers.test.ts` test บังคับเฉพาะว่าสองกรณีต้องใช้ query เท่ากัน ไม่ได้บังคับว่าต้องเป็น 33 เพราะค่านี้รวม query ของส่วนอื่นด้วย
+
 ยังไม่ได้วัดเวลาที่ใช้ตอบ
 
 ## สาเหตุ
@@ -55,7 +57,7 @@ OpenCode review รอบที่สองของ #132 ชี้ทั้ง�
 ทุกข้ออยู่ใน `apps/api/src/discord-answers.test.ts`:
 
 - `asks for a question when there is only space, without using the quota` ล้มก่อนแก้
-- `checks many readers with as few queries as two, and still finds the one without access` ล้มก่อนแก้
+- `uses the same number of queries for many readers as for two, and still finds the one without access` ล้มก่อนแก้
 - `reads a channel again after its type changed while the answer was made` ล้มเมื่อเอาการตรวจชนิดออก หรือเมื่อกลับไปใช้ object เดิม
 - `tells who is in a project only to its members` ล้มเมื่อ query ไม่ได้รันภายใต้ RLS ของผู้ถาม
 

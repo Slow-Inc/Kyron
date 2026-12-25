@@ -394,7 +394,7 @@ describe("keeping project data from people without access (#107)", () => {
     expect(prompt).not.toHaveBeenCalled();
   });
 
-  it("checks many readers with as few queries as two, and still finds the one without access", async () => {
+  it("uses the same number of queries for many readers as for two, and still finds the one without access", async () => {
     const team = members;
     const query = vi.spyOn(db, "query");
     await say(messageFrom(DEV));

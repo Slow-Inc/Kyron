@@ -39,9 +39,11 @@ const ACTIONS = SchedulingResponseActionSchema.options;
 export function readCardId(
   customId: string,
 ): { action: SchedulingResponseAction; deliveryId: string } | null {
-  const [prefix, name, deliveryId] = customId.split(":");
+  const [prefix, name, deliveryId, ...rest] = customId.split(":");
   const action = ACTIONS.find((known) => known === name);
-  return prefix === "kyron-card" && action && deliveryId ? { action, deliveryId } : null;
+  return prefix === "kyron-card" && action && deliveryId && !rest.length
+    ? { action, deliveryId }
+    : null;
 }
 
 /** The card as it is now. It has buttons only while this person can still answer. */

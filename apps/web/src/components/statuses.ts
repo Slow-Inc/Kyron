@@ -1,18 +1,18 @@
-import type {
-  ApiEnvironment,
-  DecisionRecord,
-  FeatureStatus,
-  IntegrationCapability,
-  IntegrationHealthItem,
-  MeetingMinutes,
-  MeetingSession,
-  ProgressScope,
-  ProjectProgressProjection,
-  ReadinessState,
-  SchedulingRequestRecord,
-  TaskStatus,
+import {
+  type ApiEnvironment,
+  type DecisionRecord,
+  type FeatureStatus,
+  type IntegrationCapability,
+  type IntegrationHealthItem,
+  type MeetingMinutes,
+  type MeetingSession,
+  type ProgressScope,
+  type ProjectProgressProjection,
+  type ReadinessState,
+  SCHEDULING_STATUS_LABELS,
+  type SchedulingRequestRecord,
+  type TaskStatus,
 } from "@kyron/contracts";
-import { SCHEDULING_STATUS_LABELS } from "@kyron/contracts";
 import type { LiveConnectionState } from "../lib/live-refresh";
 import { CheckCircleIcon, ClockIcon, WarningCircleIcon } from "./icons";
 import type { StatusMeta } from "./ui";

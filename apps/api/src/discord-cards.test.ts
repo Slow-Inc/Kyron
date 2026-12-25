@@ -339,12 +339,14 @@ describe("sending a scheduling card (#107)", () => {
     });
   });
 
-  it("does not let a title hide a link or add a line", async () => {
-    const { id } = await propose({
-      title: `[free gift](https://evil.example)\nสถานะ: จองแล้ว @everyone ${"ก".repeat(3000)}`,
-    });
+  it("does not let a title or a name hide a link or add a line", async () => {
+    const trick = `[free gift](https://evil.example)\nสถานะ: จองแล้ว @everyone ${"ก".repeat(3000)}`;
+    await db.query(`UPDATE projects SET name = $1`, [trick]);
+    await db.query(`UPDATE users SET display_name = $1`, [trick]);
+    const { id } = await propose({ title: trick });
     await deliver(id);
     const content = cards()[0]?.body.content ?? "";
+    expect(content.match(/free gift/g)).toHaveLength(3);
     expect(content).not.toMatch(/(?<!\\)\]\(/);
     expect(content.split("\n").filter((line) => line.startsWith("สถานะ:"))).toEqual([
       "สถานะ: รอตอบรับ",
@@ -465,7 +467,7 @@ describe("answering a scheduling card (#107)", () => {
     expect(await requestNow(id)).toMatchObject({ status: "pending", version: 1 });
   });
 
-  it("changes nothing when the card is clicked again, also at the same time", async () => {
+  it("changes nothing when the card is clicked again, also before the first answer is back", async () => {
     const { id } = await propose({ participantIds: ["user-dev", "user-lead"] });
     await deliver(id);
     const card = cardOf(DEV);
@@ -542,10 +544,29 @@ describe("answering a scheduling card (#107)", () => {
     const { result } = await click(card, "ตอบรับ", { account });
     await vi.waitFor(() => expect(result().note).toBeDefined());
     expect(result().note?.flags).toBe(64);
-    expect(result().note?.content).toMatch(/ใช้กับบัญชีของคุณไม่ได้|ยังไม่ได้เชื่อม/);
+    // An account without a link can do something about it, so it gets another text.
+    expect(result().note?.content).toContain(
+      account === OTHER ? "ยังไม่ได้เชื่อมกับ KYRON" : "ใช้กับบัญชีของคุณไม่ได้",
+    );
     expect(result().note?.content).not.toMatch(/Security review|Atlas/);
     expect(result().card).toBeUndefined();
     expect(await requestNow(id)).toMatchObject({ status: "pending", responses: [] });
+  });
+
+  it("shows no card when access ends just after the answer", async () => {
+    const { id } = await propose();
+    await deliver(id);
+    await db.exec(`
+      CREATE FUNCTION turn_discord_off() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
+      BEGIN UPDATE integrations SET status = 'disconnected'; RETURN NULL; END $$;
+      CREATE TRIGGER turn_discord_off AFTER INSERT ON scheduling_responses
+        EXECUTE FUNCTION turn_discord_off();
+    `);
+    const { result } = await click(cardOf(DEV), "ตอบรับ");
+    await vi.waitFor(() => expect(result().note).toBeDefined());
+    expect(result().note?.content).toContain("ใช้กับบัญชีของคุณไม่ได้");
+    expect(result().card).toBeUndefined();
+    expect(await requestNow(id)).toMatchObject({ status: "approved" });
   });
 
   it("answers safely and logs no detail when something fails", async () => {
@@ -567,6 +588,7 @@ describe("answering a scheduling card (#107)", () => {
       "other",
       "kyron-card:book:sdel-1",
       "kyron-card:accept",
+      "kyron-card:accept:sdel-1:extra",
       "x:accept:1",
     ]) {
       const { result } = await interact({ type: 3, data: { component_type: 2, custom_id } });

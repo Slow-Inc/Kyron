@@ -86,7 +86,34 @@ The bot links Discord accounts to KYRON accounts and connects channels to projec
 
 Links made before migration `0021_discord_links` are not trusted, because anyone could type any Discord ID. Their owners must link again with a code.
 
-## 4. Desktop App (Windows)
+## 4. Hosted Database (Supabase)
+
+Use a Supabase project that only KYRON uses. Set `DATABASE_URL` in the shell, then run:
+
+```bash
+bun run db:migrate
+```
+
+KYRON does not use Supabase's Data API. Migration `0022_supabase_public_roles` removes the rights of `anon` and `authenticated` on every table, sequence and function that the migration user owns in `public`, so another app that reads the same schema through the Data API would stop working. You can also turn the Data API off in the project's settings.
+
+To check a project, run this in the SQL Editor. It should list no KYRON tables or functions:
+
+```sql
+SELECT oid::regclass::text AS object, relowner::regrole AS owner
+FROM pg_class, aclexplode(relacl) AS acl
+WHERE relnamespace = 'public'::regnamespace AND acl.grantee::regrole::text IN ('anon', 'authenticated')
+UNION
+SELECT oid::regprocedure::text, proowner::regrole
+FROM pg_proc, aclexplode(proacl) AS acl
+WHERE pronamespace = 'public'::regnamespace AND acl.grantee::regrole::text IN ('anon', 'authenticated');
+```
+
+If it lists a KYRON object, look at the owner:
+
+- **The user in `DATABASE_URL`:** migration `0022` has not run on this database, or someone granted the rights again later. Run `bun run db:migrate`. If the object is still listed, revoke the rights by hand.
+- **Another user:** the migration skips objects of other users. Sign in as the owner and revoke the rights.
+
+## 5. Desktop App (Windows)
 
 The app opens the same web app as the browser ([ADR 0003](adr/0003-desktop-app-opens-the-web-app.md)). Electron itself is downloaded the first time you run or package the app, not by `bun install`.
 
@@ -106,7 +133,7 @@ To offer it for download, raise `version` in `apps/desktop/package.json`, publis
 
 The installer is not signed, so Windows may warn before running it.
 
-## 5. Recovery for Common Issues
+## 6. Recovery for Common Issues
 
 | Symptom | Cause | Recovery |
 | --- | --- | --- |

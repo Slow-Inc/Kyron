@@ -74,21 +74,6 @@ $$;
 REVOKE ALL ON FUNCTION kyron_redeem_discord_link_code(text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION kyron_redeem_discord_link_code(text, text) TO kyron_app;
 
--- Supabase can grant new functions straight to its public API roles, which REVOKE FROM PUBLIC leaves.
-DO $$
-DECLARE
-  v_role text;
-BEGIN
-  FOR v_role IN SELECT rolname FROM pg_roles WHERE rolname IN ('anon', 'authenticated') LOOP
-    EXECUTE format(
-      'REVOKE ALL ON FUNCTION kyron_redeem_discord_link_code(text, text),
-         kyron_resolve_user_by_identity(text, text) FROM %I',
-      v_role
-    );
-  END LOOP;
-END;
-$$;
-
 CREATE TABLE discord_channel_bindings (
   channel_id text PRIMARY KEY,
   guild_id text NOT NULL,

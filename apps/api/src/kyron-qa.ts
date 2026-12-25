@@ -1,4 +1,4 @@
-import { listAccessibleProjects, type SqlExecutor } from "@kyron/database";
+import { areProjectMembers, listAccessibleProjects, type SqlExecutor } from "@kyron/database";
 import { KyronMcpGateway, type ToolCitation } from "@kyron/mcp-tools";
 import {
   GrantStore,
@@ -84,16 +84,13 @@ export async function askKyron(input: AskKyronInput): Promise<AskKyronResult> {
         safeMessage: "ไม่สามารถยืนยันรายชื่อผู้รับชมในห้องแชตนี้ได้ กรุณาถามในห้องที่ได้รับอนุญาตหรือบนเว็บ KYRON",
       };
     }
-    for (const viewerId of input.audienceUserIds) {
-      if (viewerId === input.actorUserId) continue;
-      const viewerProjects = await listAccessibleProjects(input.db, viewerId);
-      if (!viewerProjects.some((item) => item.id === input.projectId)) {
-        return {
-          status: "withheld_private",
-          safeMessage:
-            "งดตอบข้อมูลโครงการส่วนตัวในห้องที่มีผู้ที่ไม่มีสิทธิ์เข้าถึง กรุณาถามในห้องที่ได้รับอนุญาตหรือบนเว็บ KYRON",
-        };
-      }
+    const { db, actorUserId, projectId, audienceUserIds } = input;
+    if (!(await areProjectMembers(db, actorUserId, projectId, audienceUserIds))) {
+      return {
+        status: "withheld_private",
+        safeMessage:
+          "งดตอบข้อมูลโครงการส่วนตัวในห้องที่มีผู้ที่ไม่มีสิทธิ์เข้าถึง กรุณาถามในห้องที่ได้รับอนุญาตหรือบนเว็บ KYRON",
+      };
     }
   }
 

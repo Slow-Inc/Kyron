@@ -198,7 +198,7 @@ function startApp(client: Client | undefined) {
   return buildApp(parseApiConfig({ KYRON_ENV: "test", KYRON_SESSION_SECRET: SECRET }), {
     db,
     sessionSecret: SECRET,
-    schedulingCardTransport: createSchedulingCardTransport(db, client),
+    schedulingCardTransport: client && createSchedulingCardTransport(db, client),
   });
 }
 
@@ -471,6 +471,7 @@ describe("answering a scheduling card (#107)", () => {
     const { id } = await propose({ participantIds: ["user-dev", "user-lead"] });
     await deliver(id);
     const card = cardOf(DEV);
+    // PGlite runs one transaction at a time, so this does not test the lock on the request.
     const clicks = await Promise.all([click(card, "ตอบรับ"), click(card, "ตอบรับ")]);
     for (const { result } of clicks) await vi.waitFor(() => expect(result().card).toBeDefined());
     const before = await requestNow(id);
@@ -584,6 +585,9 @@ describe("answering a scheduling card (#107)", () => {
   });
 
   it("leaves buttons that are not a card's alone", async () => {
+    const { id } = await propose();
+    await deliver(id);
+    const others = [];
     for (const custom_id of [
       "other",
       "kyron-card:book:sdel-1",
@@ -591,9 +595,13 @@ describe("answering a scheduling card (#107)", () => {
       "kyron-card:accept:sdel-1:extra",
       "x:accept:1",
     ]) {
-      const { result } = await interact({ type: 3, data: { component_type: 2, custom_id } });
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      expect(result()).toEqual({ first: undefined, card: undefined, note: undefined });
+      others.push(await interact({ type: 3, data: { component_type: 2, custom_id } }));
+    }
+    // This click comes last, so the bot is done with the others when its card is back.
+    const { result } = await click(cardOf(DEV), "ตอบรับ");
+    await vi.waitFor(() => expect(result().card).toBeDefined());
+    for (const other of others) {
+      expect(other.result()).toEqual({ first: undefined, card: undefined, note: undefined });
     }
   });
 });

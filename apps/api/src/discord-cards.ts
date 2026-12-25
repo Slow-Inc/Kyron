@@ -108,7 +108,7 @@ export async function answerSchedulingCard(
       reason,
     });
   } catch (error) {
-    if (error instanceof ValidationError) return NEEDS_REASON;
+    if (error instanceof ValidationError && action === "decline") return NEEDS_REASON;
     if (error instanceof AccessDeniedError) return NOT_YOURS;
     // Answered before, too late or changed by someone else. The card below shows which.
     if (!(error instanceof ConflictError)) throw error;

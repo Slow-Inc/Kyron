@@ -117,6 +117,7 @@ import {
 import { type OpenCodeSessionTransport, UsageQuotaTracker } from "@kyron/opencode-client";
 import Fastify, { type FastifyInstance } from "fastify";
 import { issueSessionToken, resolveRequestActor, type SupabaseAuthVerifier } from "./auth.ts";
+import { createSchedulingCardTransport } from "./discord-bot.ts";
 import { askKyron } from "./kyron-qa.ts";
 import { getSeededWorkspace } from "./seed.ts";
 
@@ -153,7 +154,9 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     options.calendarEncryptionSecret ?? config.KYRON_CALENDAR_ENCRYPTION_SECRET;
   const freeBusyProvider = options.freeBusyProvider;
   const calendarBookingProvider = options.calendarBookingProvider;
-  const schedulingCardTransport = options.schedulingCardTransport;
+  // Without the Discord bot, cards still reach the inbox on the web.
+  const schedulingCardTransport =
+    options.schedulingCardTransport ?? (db && createSchedulingCardTransport(db, undefined));
   const clock = options.clock;
   const verifyGitHubInstallation = options.verifyGitHubInstallation;
   const githubSyncSource = options.githubSyncSource;
@@ -1628,9 +1631,8 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
   app.post(
     "/api/v1/projects/:projectId/scheduling/requests/:requestId/deliver",
     async (request, reply) => {
-      if (!db) return reply.code(503).send({ error: "Database not configured" });
-      if (!schedulingCardTransport) {
-        return reply.code(503).send({ error: "Scheduling card transport not configured" });
+      if (!db || !schedulingCardTransport) {
+        return reply.code(503).send({ error: "Database not configured" });
       }
       const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
       if (!actor) return reply.code(401).send({ error: "Authentication required" });

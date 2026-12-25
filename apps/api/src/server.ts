@@ -473,7 +473,7 @@ async function main() {
     githubSyncSource: isDev ? createLocalGitHubSyncSource() : undefined,
     freeBusyProvider: isDev ? freeBusyProvider : undefined,
     calendarBookingProvider: isDev ? calendarBookingProvider : undefined,
-    schedulingCardTransport: createSchedulingCardTransport(db, discord?.bot),
+    schedulingCardTransport: discord && createSchedulingCardTransport(db, discord.bot),
     assistantTransport,
     assistantQuota,
     documentStorage,

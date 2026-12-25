@@ -395,7 +395,7 @@ export function createSchedulingCardTransport(
   return {
     async sendCard({ channel, deliveryId, recipientUserId }) {
       // The inbox on the web reads the request itself, so there is nothing to send.
-      if (channel === "web_inbox") return { externalMessageId: deliveryId };
+      if (channel === "web_inbox") return { externalMessageId: null };
       if (channel !== "discord_card") throw new Error("This delivery channel is not supported");
       if (!bot) throw new Error("The Discord bot is not set up");
       const card = await findDiscordSchedulingCard(db, recipientUserId, deliveryId).catch(

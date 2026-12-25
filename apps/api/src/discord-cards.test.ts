@@ -276,14 +276,26 @@ describe("sending a scheduling card (#107)", () => {
     expect(nonces[0]).toMatch(/^.{20,25}$/);
   });
 
-  it("says when the recipient does not accept messages from the bot", async () => {
+  it.each([
+    [50007, "The recipient does not accept direct messages from the bot"],
+    [50013, "The bot could not send the card through Discord"],
+  ])("explains the Discord error %i", async (code, reason) => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const { id } = await propose();
     refuse = (route) => {
-      const error = { code: 50007, message: "Cannot send messages to this user" };
-      if (route.endsWith("/messages")) throw new DiscordAPIError(error, 50007, 403, "POST", "", {});
+      const error = { code, message: "Refused" };
+      if (route.endsWith("/messages")) throw new DiscordAPIError(error, code, 403, "POST", "", {});
     };
-    expect((await deliver(id)).deliveries[0]?.lastError).toContain("does not accept");
+    expect((await deliver(id)).deliveries[0]?.lastError).toBe(reason);
+  });
+
+  it("does not take an account of another service for a Discord account", async () => {
+    await db.exec(`UPDATE user_identities SET provider = 'slack' WHERE user_id = 'user-dev'`);
+    const { id } = await propose();
+    expect((await deliver(id)).deliveries[0]?.lastError).toBe(
+      "The recipient has not linked a Discord account",
+    );
+    expect(cards()).toEqual([]);
   });
 
   it("shows no detail of a database error", async () => {
@@ -554,6 +566,19 @@ describe("answering a scheduling card (#107)", () => {
     expect(await requestNow(id)).toMatchObject({ status: "pending", responses: [] });
   });
 
+  it("does not take a delivery to the web inbox for a card", async () => {
+    const { id } = await propose();
+    const inbox = (await deliver(id, ["web_inbox"])).deliveries[0];
+    expect(inbox).toMatchObject({ status: "delivered", externalMessageId: null });
+    const { result } = await interact({
+      type: 3,
+      data: { component_type: 2, custom_id: `kyron-card:accept:${inbox?.id}` },
+    });
+    await vi.waitFor(() => expect(result().note).toBeDefined());
+    expect(result().note?.content).toContain("ใช้กับบัญชีของคุณไม่ได้");
+    expect(await requestNow(id)).toMatchObject({ status: "pending", responses: [] });
+  });
+
   it("shows no card when access ends just after the answer", async () => {
     const { id } = await propose();
     await deliver(id);
@@ -582,6 +607,24 @@ describe("answering a scheduling card (#107)", () => {
     expect(result().card).toBeUndefined();
     expect(JSON.stringify(log.mock.calls)).toContain("scheduling card");
     expect(JSON.stringify([result().note, log.mock.calls])).not.toMatch(/secret-detail|token/);
+  });
+
+  it("does not hide an error while it records the answer", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { id } = await propose();
+    await deliver(id);
+    const query = db.query.bind(db);
+    const failing = vi.spyOn(db, "query").mockImplementation((sql, ...rest) => {
+      if (sql.includes("FOR UPDATE")) throw new Error("secret-detail");
+      return query(sql, ...rest) as never;
+    });
+    const { result } = await click(cardOf(DEV), "ตอบรับ");
+    await vi.waitFor(() => expect(result().note ?? result().card).toBeDefined());
+    failing.mockRestore();
+    expect(result().note?.content).toContain("ลองใหม่");
+    expect(result().card).toBeUndefined();
+    expect(JSON.stringify(log.mock.calls)).not.toContain("secret-detail");
+    expect(await requestNow(id)).toMatchObject({ status: "pending", responses: [] });
   });
 
   it("leaves buttons that are not a card's alone", async () => {

@@ -21,7 +21,7 @@ export interface CardDeliveryTransport {
     requestVersion: number;
     title: string;
     status: string;
-  }): Promise<{ externalMessageId: string }>;
+  }): Promise<{ externalMessageId: string | null }>;
 }
 
 interface DeliveryRow {
@@ -237,7 +237,7 @@ async function deliverPendingSchedulingCardsUnlocked(
       continue;
     }
 
-    let sent: { externalMessageId: string };
+    let sent: { externalMessageId: string | null };
     try {
       sent = await transport.sendCard({
         deliveryId: row.id,

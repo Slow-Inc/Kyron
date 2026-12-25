@@ -46,7 +46,7 @@ Test ของ #126 ตรวจที่อยู่ที่ผิด host, pr
 ## การยืนยัน
 
 - `accepts an OpenCode runtime only with its password and over a safe address` ใน `packages/config/src/index.test.ts` เพิ่ม path, query, `/?`, fragment และข้อมูลล็อกอิน
-- `refuses a path / a query / a sign-in in the address without printing the value` ใน `tests/opencode-runtime.test.ts`
+- `refuses a path without printing the value`, `refuses a query without printing the value` และ `refuses a sign-in in the address without printing the value` ใน `tests/opencode-runtime.test.ts`
 - `runs every cleanup and still exits when one fails` ใน `tests/opencode-runtime.test.ts`
 
 Test ทั้ง 5 ข้อ fail ก่อนแก้ และ fail อีกครั้งเมื่อเอา `isBareUrl` หรือการจับ error ออก หลังแก้ ถามโมเดลจริงผ่าน `dev:ai` และ `dev:api` บน Windows ได้คำตอบพร้อมแหล่งอ้างอิง 2 ข้อ ได้ `UNKNOWN` 1 ข้อ และไม่มี session ค้างหลังยกเลิก 4 ครั้ง

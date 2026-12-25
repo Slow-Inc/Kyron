@@ -73,7 +73,7 @@ const ApiConfigFields = z.object({
     .transform((value) => (value === "" ? undefined : value))
     .pipe(
       SecureUrlSchema.refine((value) => !URL.canParse(value) || isBareUrl(new URL(value)), {
-        message: "must have no path, query or sign-in",
+        message: "must have no path, query, fragment or sign-in",
       }).optional(),
     ),
   OPENCODE_SERVICE_AUTH: z
@@ -81,6 +81,11 @@ const ApiConfigFields = z.object({
     .optional()
     .transform((value) => (value === "" ? undefined : value))
     .pipe(z.string().trim().regex(SERVICE_AUTH_PATTERN, SERVICE_AUTH_RULE).optional()),
+  DISCORD_BOT_TOKEN: z
+    .string()
+    .optional()
+    .transform((value) => (value === "" ? undefined : value))
+    .pipe(z.string().trim().min(1, "must not be blank").optional()),
   GITHUB_WEBHOOK_SECRET: z
     .string()
     .optional()

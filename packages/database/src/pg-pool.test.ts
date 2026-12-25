@@ -1,7 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import { describe, expect, it } from "vitest";
-import { applyMigrations } from "./migrate.ts";
+import { resolveUserByIdentity } from "./access.ts";
+import { applyMigrations, withUserContext } from "./migrate.ts";
 import { requiresRemoteSsl, resolveSslConfig } from "./pg-pool.ts";
 
 describe("Supabase PostgreSQL pool & idempotent migrations", () => {
@@ -25,7 +26,7 @@ describe("Supabase PostgreSQL pool & idempotent migrations", () => {
     const db = new PGlite();
     try {
       const firstRun = await applyMigrations(db);
-      expect(firstRun.length).toBe(21);
+      expect(firstRun.length).toBe(22);
       const secondRun = await applyMigrations(db);
       expect(secondRun).toEqual([]);
 
@@ -37,17 +38,26 @@ describe("Supabase PostgreSQL pool & idempotent migrations", () => {
       };
 
       // Simulate a pre-PR database that already has tables from 0001-0018 but no tracking table.
-      const undoApproval = new URL(
-        "../migrations/0020_decision_approval.down.sql",
-        import.meta.url,
-      );
-      await db.exec(await readFile(undoApproval, "utf8"));
+      for (const name of ["0021_discord_links", "0020_decision_approval"]) {
+        const undo = new URL(`../migrations/${name}.down.sql`, import.meta.url);
+        await db.exec(await readFile(undo, "utf8"));
+      }
       expect(await decisionPolicies()).toContain("decisions_editor_write");
+      // The version before 0021 links an account from its ID alone, and must still work.
+      await db.exec(
+        "INSERT INTO users (id, email, display_name) VALUES ('u', 'u@example.com', 'U')",
+      );
+      await withUserContext(db, "u", (tx) =>
+        tx.query(`INSERT INTO user_identities (id, user_id, provider, external_id)
+                  VALUES ('i', 'u', 'discord', 'typed-id')`),
+      );
+      expect((await resolveUserByIdentity(db, "discord", "typed-id"))?.id).toBe("u");
       await db.exec("DROP TABLE kyron_schema_migrations");
       const upgradeRun = await applyMigrations(db);
       expect(upgradeRun).toEqual([
         "0019_supabase_role_grant",
         "0020_decision_approval",
+        "0021_discord_links",
         "0022_supabase_public_roles",
       ]);
       expect(await decisionPolicies()).toEqual([
@@ -55,6 +65,7 @@ describe("Supabase PostgreSQL pool & idempotent migrations", () => {
         "decisions_manager_update",
         "decisions_member_select",
       ]);
+      expect(await resolveUserByIdentity(db, "discord", "typed-id")).toBeNull();
       expect(await applyMigrations(db)).toEqual([]);
     } finally {
       await db.close();

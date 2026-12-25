@@ -37,7 +37,7 @@ describe("#104: settings of `bun run dev:ai`", () => {
     ["text that is not an address", "OPENCODE_BASE_URL", "not an address"],
     ["a path", "OPENCODE_BASE_URL", "http://127.0.0.1:4096/api"],
     ["a query", "OPENCODE_BASE_URL", "http://127.0.0.1:4096?x=1"],
-    ["a sign-in in the address", "OPENCODE_BASE_URL", "http://user:secret@127.0.0.1:4096"],
+    ["a sign-in in the address", "OPENCODE_BASE_URL", "http://user:embedded-secret@127.0.0.1:4096"],
   ])("refuses %s without printing the value", (_name, field, value) => {
     let message = "";
     try {
@@ -47,6 +47,7 @@ describe("#104: settings of `bun run dev:ai`", () => {
     }
     expect(message).toContain(field);
     if (value) expect(message).not.toContain(value);
+    expect(message).not.toContain("embedded-secret");
   });
 });
 
@@ -62,14 +63,23 @@ describe("#104: stopping `bun run dev:ai`", () => {
     shutdown.onCleanup(async () => {
       throw new Error("folder is locked");
     });
+    // A program can reject with anything, even with nothing.
+    for (const reason of [undefined, null, "text"]) {
+      shutdown.onCleanup(() => Promise.reject(reason));
+    }
     shutdown.onCleanup(async () => {
-      events.push("second cleanup");
+      events.push("last cleanup");
     });
 
     await shutdown.stop(0);
 
-    expect(events).toEqual(["second cleanup", "exit 0"]);
-    expect(report.mock.calls).toEqual([["Cleanup failed: folder is locked"]]);
+    expect(events).toEqual(["last cleanup", "exit 0"]);
+    expect(report.mock.calls.flat()).toEqual([
+      "Cleanup failed: folder is locked",
+      "Cleanup failed: undefined",
+      "Cleanup failed: null",
+      "Cleanup failed: text",
+    ]);
   });
 
   it("cleans up once and exits only after that, however often it is asked", async () => {

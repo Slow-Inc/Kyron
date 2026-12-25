@@ -243,14 +243,41 @@ describe("@kyron/database PostgreSQL RLS & migrations (#26)", () => {
         ALTER SCHEMA public OWNER TO runner;
         SET ROLE runner;
         ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;
-        ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated;
-        ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon, authenticated;
+        ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated, service_role;
+        ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon, authenticated, service_role;
         CREATE SEQUENCE existing_sequence;
+        CREATE FUNCTION existing_function() RETURNS int LANGUAGE sql AS 'SELECT 1';
         CREATE VIEW existing_view AS SELECT 1 AS id;
         CREATE MATERIALIZED VIEW existing_materialized_view AS SELECT 1 AS id;
         CREATE TABLE existing_partitioned_table (id int) PARTITION BY LIST (id);
         CREATE FOREIGN TABLE existing_foreign_table (id int) SERVER elsewhere;
       `);
+      const reachableBy = async (...roles: string[]) => {
+        const result = await db.query<{ object: string }>(
+          `SELECT DISTINCT object FROM (
+             SELECT oid::regclass::text AS object, relacl AS acl
+             FROM pg_class WHERE relnamespace = 'public'::regnamespace
+             UNION ALL
+             SELECT oid::regprocedure::text, proacl
+             FROM pg_proc WHERE pronamespace = 'public'::regnamespace
+           ) objects, aclexplode(acl) grants
+           WHERE grants.grantee::regrole::text = ANY($1)
+           ORDER BY object`,
+          [roles],
+        );
+        return result.rows.map((row) => row.object);
+      };
+      const platform = ["platform_function()", "platform_table"];
+      const existing = [
+        "existing_foreign_table",
+        "existing_function()",
+        "existing_materialized_view",
+        "existing_partitioned_table",
+        "existing_sequence",
+        "existing_view",
+      ];
+      expect(await reachableBy("anon", "authenticated")).toEqual([...existing, ...platform]);
+
       await applyMigrations(db);
       await db.exec(`
         CREATE TABLE later_table (id text);
@@ -258,25 +285,16 @@ describe("@kyron/database PostgreSQL RLS & migrations (#26)", () => {
         CREATE FUNCTION later_function() RETURNS int LANGUAGE sql AS 'SELECT 1';
       `);
 
-      const reachable = await db.query<{ object: string }>(`
-        SELECT DISTINCT object FROM (
-          SELECT oid::regclass::text AS object, relacl AS acl
-          FROM pg_class WHERE relnamespace = 'public'::regnamespace
-          UNION ALL
-          SELECT oid::regprocedure::text, proacl
-          FROM pg_proc WHERE pronamespace = 'public'::regnamespace
-        ) objects, aclexplode(acl) grants
-        WHERE grants.grantee IN ('anon'::regrole, 'authenticated'::regrole)
-        ORDER BY object
-      `);
-      expect(reachable.rows.map((row) => row.object)).toEqual([
-        "platform_function()",
-        "platform_table",
-      ]);
-      const service = await db.query<{ allowed: boolean }>(
-        `SELECT has_table_privilege('service_role', 'projects', 'SELECT') AS allowed`,
+      expect(await reachableBy("anon", "authenticated")).toEqual(platform);
+      expect(await reachableBy("service_role")).toEqual(
+        expect.arrayContaining([
+          ...existing,
+          "projects",
+          "later_function()",
+          "later_sequence",
+          "later_table",
+        ]),
       );
-      expect(service.rows[0]?.allowed).toBe(true);
 
       await seedTwoProjects(db);
       await assertTwoProjectIsolation(db);
@@ -285,20 +303,27 @@ describe("@kyron/database PostgreSQL RLS & migrations (#26)", () => {
     }
   });
 
-  it("revokes PUBLIC execute on all SECURITY DEFINER functions and grants only to kyron_app", async () => {
+  it("gives every SECURITY DEFINER function a fixed search path, and only kyron_app may run it", async () => {
     const db = new PGlite();
     try {
       await applyMigrations(db);
       // Read from the database, so a function that a later migration adds is checked too.
-      const functions = await db.query<{ sig: string; pub: boolean; app: boolean }>(`
+      const functions = await db.query<{
+        sig: string;
+        pub: boolean;
+        app: boolean;
+        config: string[] | null;
+      }>(`
         SELECT oid::regprocedure::text AS sig,
                has_function_privilege('public', oid, 'EXECUTE') AS pub,
-               has_function_privilege('kyron_app', oid, 'EXECUTE') AS app
+               has_function_privilege('kyron_app', oid, 'EXECUTE') AS app,
+               proconfig AS config
         FROM pg_proc
         WHERE pronamespace = 'public'::regnamespace AND prosecdef
       `);
       expect(functions.rows.length).toBeGreaterThanOrEqual(9);
-      for (const { sig, pub, app } of functions.rows) {
+      for (const { sig, pub, app, config } of functions.rows) {
+        expect(config?.join(), `search path of ${sig}`).toMatch(/search_path=/);
         expect({ pub, app }, `privilege check for ${sig}`).toEqual({ pub: false, app: true });
       }
     } finally {

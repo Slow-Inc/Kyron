@@ -49,6 +49,7 @@ import {
   correctTranscriptSegment,
   createApiPlan,
   createDecisionDraft,
+  createDiscordLinkCode,
   createFeature,
   createMeetingSession,
   createSchedulingRequest,
@@ -58,6 +59,7 @@ import {
   deleteFeature,
   deleteTask,
   deliverPendingSchedulingCards,
+  disconnectProjectDiscordChannel,
   draftMeetingMinutes,
   enqueueSchedulingDeliveries,
   type FreeBusyProvider,
@@ -82,6 +84,7 @@ import {
   listProjectApiPlans,
   listProjectAuditEvents,
   listProjectDecisions,
+  listProjectDiscordChannels,
   listProjectFeatures,
   listProjectMeetingHistory,
   listProjectTasks,
@@ -282,6 +285,18 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
       throw error;
     }
+  });
+
+  app.post("/api/v1/identities/discord/code", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
+    if (actor?.channel !== "web") {
+      return reply.code(401).send({ error: "Web session required" });
+    }
+    if (!config.DISCORD_BOT_TOKEN) {
+      return reply.code(503).send({ error: "Discord bot is not configured" });
+    }
+    return reply.code(201).send(await createDiscordLinkCode(db, actor.userId));
   });
 
   app.delete("/api/v1/identities/:provider/:externalId", async (request, reply) => {
@@ -626,6 +641,34 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     try {
       const repositories = await listApprovedGitHubRepositories(db, actor.userId, projectId);
       return { repositories };
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.get("/api/v1/projects/:projectId/discord/channels", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId: string };
+    try {
+      return { channels: await listProjectDiscordChannels(db, actor.userId, projectId) };
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.delete("/api/v1/projects/:projectId/discord/channels/:channelId", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId, channelId } = request.params as { projectId: string; channelId: string };
+    try {
+      const removed = await disconnectProjectDiscordChannel(db, actor.userId, projectId, channelId);
+      if (!removed) return reply.code(404).send({ error: "Channel is not connected" });
+      return { disconnected: true };
     } catch (error) {
       if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
       throw error;

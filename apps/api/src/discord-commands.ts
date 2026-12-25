@@ -1,0 +1,80 @@
+import {
+  AccessDeniedError,
+  ConflictError,
+  connectDiscordChannel,
+  disconnectDiscordChannel,
+  listAccessibleProjects,
+  redeemDiscordLinkCode,
+  resolveUserByIdentity,
+  type SqlExecutor,
+} from "@kyron/database";
+
+export type DiscordCommand =
+  { name: "link"; code: string } | { name: "connect"; projectId: string } | { name: "disconnect" };
+
+/** What Discord itself reported about a command. Nothing here is typed by the person but `command`. */
+export interface DiscordCommandEvent {
+  discordUserId: string;
+  /** The server text channel where the command was sent, or null anywhere else. */
+  channel: { guildId: string; channelId: string; name: string } | null;
+  canManageChannel: boolean;
+  command: DiscordCommand;
+}
+
+const LINK_FIRST = "บัญชี Discord นี้ยังไม่ได้เชื่อมกับ KYRON ขอรหัสที่หน้าเริ่มต้นใช้งานบนเว็บ แล้วใช้คำสั่ง /kyron-link";
+
+/** Runs one command and returns the reply, which only the sender may see. */
+export async function runDiscordCommand(
+  db: SqlExecutor,
+  { discordUserId, channel, canManageChannel, command }: DiscordCommandEvent,
+): Promise<string> {
+  if (command.name === "link") {
+    const displayName = await redeemDiscordLinkCode(db, command.code, discordUserId);
+    return displayName === null
+      ? "รหัสไม่ถูกต้องหรือหมดอายุแล้ว ขอรหัสใหม่ที่หน้าเริ่มต้นใช้งานบนเว็บ KYRON"
+      : `เชื่อมบัญชี Discord นี้กับบัญชี KYRON ของ ${displayName} แล้ว ถ้าไม่ใช่บัญชีของคุณ ให้ขอรหัสจากบัญชีของคุณเองแล้วเชื่อมใหม่`;
+  }
+
+  if (!channel) return "ใช้คำสั่งนี้ได้เฉพาะในห้องข้อความของ server ที่ KYRON bot มองเห็น";
+  if (!canManageChannel) return "ต้องมีสิทธิ์ Manage Channels ในห้องนี้";
+  const user = await resolveUserByIdentity(db, "discord", discordUserId);
+  if (!user) return LINK_FIRST;
+
+  if (command.name === "disconnect") {
+    return (await disconnectDiscordChannel(db, user.id, channel.channelId))
+      ? "ยกเลิกการผูกห้องนี้กับโครงการแล้ว"
+      : "ห้องนี้ไม่ได้ผูกกับโครงการที่คุณเป็น Owner หรือ Maintainer";
+  }
+
+  try {
+    const project = await connectDiscordChannel(db, user.id, command.projectId, channel);
+    return `ผูกห้องนี้กับโครงการ ${project} แล้ว`;
+  } catch (error) {
+    if (error instanceof AccessDeniedError) {
+      return "เลือกโครงการจากรายการ คุณต้องเป็น Owner หรือ Maintainer ของโครงการนั้น";
+    }
+    if (error instanceof ConflictError) {
+      return "ห้องนี้ผูกกับโครงการอื่นอยู่แล้ว ต้องยกเลิกการผูกเดิมก่อน";
+    }
+    throw error;
+  }
+}
+
+/** The projects that a person may connect, for the list that Discord shows while they type. */
+export async function suggestProjects(
+  db: SqlExecutor,
+  discordUserId: string,
+  typed: string,
+): Promise<{ name: string; value: string }[]> {
+  const user = await resolveUserByIdentity(db, "discord", discordUserId);
+  if (!user) return [];
+  const search = typed.trim().toLowerCase();
+  return (
+    (await listAccessibleProjects(db, user.id))
+      .filter((project) => project.role === "owner" || project.role === "maintainer")
+      .filter((project) => project.name.toLowerCase().includes(search))
+      // Discord accepts at most 25 choices, with names of at most 100 characters.
+      .slice(0, 25)
+      .map((project) => ({ name: project.name.slice(0, 100), value: project.id }))
+  );
+}

@@ -1,6 +1,7 @@
 import type {
   ApiEndpointPlan,
   DecisionRecord,
+  DiscordChannelBinding,
   DocumentRevision,
   GitHubActivityItem,
   GitHubRepoBinding,
@@ -49,6 +50,8 @@ export interface ProjectDashboardViews {
   schedulingInbox: SchedulingInboxItem[];
   meetings: MeetingHistoryEntry[];
   teamAdmin: TeamAdminOverview | null;
+  /** Null when the list could not be loaded. */
+  discordChannels: DiscordChannelBinding[] | null;
   viewState: {
     work: ViewStateKind;
     api: ViewStateKind;
@@ -112,6 +115,7 @@ export async function loadProjectDashboardViews(
       inboxRes,
       meetingsRes,
       teamAdminRes,
+      channelsRes,
     ] = await Promise.all([
       fetchImpl(new URL(`/api/v1/projects/${projectId}/progress?scope=${scope}`, apiBaseUrl), {
         headers,
@@ -157,6 +161,10 @@ export async function loadProjectDashboardViews(
         cache: "no-store",
       }),
       fetchImpl(new URL(`/api/v1/projects/${projectId}/team/admin`, apiBaseUrl), {
+        headers,
+        cache: "no-store",
+      }),
+      fetchImpl(new URL(`/api/v1/projects/${projectId}/discord/channels`, apiBaseUrl), {
         headers,
         cache: "no-store",
       }),
@@ -222,6 +230,9 @@ export async function loadProjectDashboardViews(
       : [];
     // team/admin returns 403 for ordinary members — treat gracefully as null.
     const teamAdmin = teamAdminRes.ok ? ((await teamAdminRes.json()) as TeamAdminOverview) : null;
+    const discordChannels = channelsRes.ok
+      ? ((await channelsRes.json()) as { channels: DiscordChannelBinding[] }).channels
+      : null;
 
     return {
       ok: true,
@@ -237,6 +248,7 @@ export async function loadProjectDashboardViews(
         schedulingInbox,
         meetings,
         teamAdmin,
+        discordChannels,
         viewState: classifyViewStates({
           progress,
           apiPlans,

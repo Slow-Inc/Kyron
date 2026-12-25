@@ -37,6 +37,7 @@ const MIGRATIONS = [
   "0018_meeting_transcripts_minutes",
   "0019_supabase_role_grant",
   "0020_decision_approval",
+  "0021_discord_links",
   "0022_supabase_public_roles",
 ] as const;
 
@@ -61,6 +62,7 @@ const PREEXISTING_SENTINEL_TABLE: Partial<Record<(typeof MIGRATIONS)[number], st
   "0014_scheduling_deliveries": "public.scheduling_deliveries",
   "0017_meetings_consent": "public.meetings",
   "0018_meeting_transcripts_minutes": "public.meeting_minutes",
+  "0021_discord_links": "public.discord_link_codes",
 };
 
 export async function applyMigrations(executor: SqlExecutor): Promise<string[]> {

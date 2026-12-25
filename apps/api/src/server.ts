@@ -28,6 +28,7 @@ import { type OpenCodeSessionTransport, UsageQuotaTracker } from "@kyron/opencod
 import { buildApp } from "./app.ts";
 import { selectAssistantTransport } from "./assistant-transport.ts";
 import { createSupabaseAuthVerifier, type SupabaseAuthVerifier } from "./auth.ts";
+import { createDiscordBot, loginDiscordBot } from "./discord-bot.ts";
 
 async function createLocalSeededDb(devCalendarSecret?: string) {
   const db = new PGlite();
@@ -39,9 +40,9 @@ async function createLocalSeededDb(devCalendarSecret?: string) {
       ('user-lead', 'lead@example.com', 'Mina Lead'),
       ('user-dev', 'dev@example.com', 'Arun Dev');
 
-    INSERT INTO user_identities (id, user_id, provider, external_id) VALUES
-      ('id-1', 'user-lead', 'discord', 'disc-lead-1'),
-      ('id-2', 'user-dev', 'discord', 'disc-dev-2');
+    INSERT INTO user_identities (id, user_id, provider, external_id, verified_at) VALUES
+      ('id-1', 'user-lead', 'discord', 'disc-lead-1', now()),
+      ('id-2', 'user-dev', 'discord', 'disc-dev-2', now());
 
     INSERT INTO projects (id, workspace_id, slug, name, summary) VALUES
       ('proj-alpha', 'ws-1', 'alpha', 'Atlas Auth', 'ปรับระบบล็อกอินและแยกสิทธิ์ session ตามโครงการ'),
@@ -476,14 +477,19 @@ async function main() {
   });
   await app.listen({ host: config.API_HOST, port: config.API_PORT });
   console.log(`kyron-api listening on http://${config.API_HOST}:${config.API_PORT}`);
-  if (pgExecutor) {
+  const discordBot = config.DISCORD_BOT_TOKEN ? createDiscordBot(db) : undefined;
+  if (pgExecutor || discordBot) {
     const shutdown = async () => {
+      await discordBot?.destroy();
       await app.close();
-      await pgExecutor.close();
+      await pgExecutor?.close();
       process.exit(0);
     };
     process.once("SIGINT", shutdown);
     process.once("SIGTERM", shutdown);
+  }
+  if (discordBot && config.DISCORD_BOT_TOKEN) {
+    await loginDiscordBot(discordBot, config.DISCORD_BOT_TOKEN);
   }
 }
 

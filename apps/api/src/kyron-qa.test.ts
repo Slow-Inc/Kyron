@@ -17,10 +17,10 @@ async function createSeededDb() {
       ('user-dev', 'dev@example.com', 'Arun Dev'),
       ('user-other', 'other@example.com', 'Jane Other');
 
-    INSERT INTO user_identities (id, user_id, provider, external_id) VALUES
-      ('id-1', 'user-lead', 'discord', 'disc-lead-1'),
-      ('id-2', 'user-dev', 'discord', 'disc-dev-2'),
-      ('id-3', 'user-other', 'discord', 'disc-other-3');
+    INSERT INTO user_identities (id, user_id, provider, external_id, verified_at) VALUES
+      ('id-1', 'user-lead', 'discord', 'disc-lead-1', now()),
+      ('id-2', 'user-dev', 'discord', 'disc-dev-2', now()),
+      ('id-3', 'user-other', 'discord', 'disc-other-3', now());
 
     INSERT INTO projects (id, workspace_id, slug, name, summary) VALUES
       ('proj-alpha', 'ws-1', 'alpha', 'Atlas Auth', 'Core auth project'),

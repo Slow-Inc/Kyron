@@ -77,9 +77,21 @@ export const PROVIDER_CATALOG: readonly z.infer<typeof ProviderCatalogEntrySchem
   },
 ] as const;
 
+/** A Discord account is linked with a code instead, which proves who owns it. */
 export const LinkIdentityRequestSchema = z.object({
-  provider: ProviderIdSchema,
+  provider: ProviderIdSchema.exclude(["discord"]),
   externalId: z.string().trim().min(1),
+});
+
+export const DiscordLinkCodeSchema = z.object({
+  code: z.string().min(1),
+  expiresAt: z.string().datetime(),
+});
+
+export const DiscordChannelBindingSchema = z.object({
+  guildId: z.string().min(1),
+  channelId: z.string().min(1),
+  channelName: z.string().min(1),
 });
 
 export const UpsertIntegrationRequestSchema = z.object({
@@ -875,6 +887,8 @@ export type ProjectRole = z.infer<typeof ProjectRoleSchema>;
 export type AdapterStatus = z.infer<typeof AdapterStatusSchema>;
 export type ProviderCatalogEntry = z.infer<typeof ProviderCatalogEntrySchema>;
 export type LinkIdentityRequest = z.infer<typeof LinkIdentityRequestSchema>;
+export type DiscordLinkCode = z.infer<typeof DiscordLinkCodeSchema>;
+export type DiscordChannelBinding = z.infer<typeof DiscordChannelBindingSchema>;
 export type UpsertIntegrationRequest = z.infer<typeof UpsertIntegrationRequestSchema>;
 export type ProjectIntegration = z.infer<typeof ProjectIntegrationSchema>;
 export type AccessibleProject = z.infer<typeof AccessibleProjectSchema>;

@@ -222,24 +222,34 @@ describe("@kyron/database PostgreSQL RLS & migrations (#26)", () => {
   it("gives the public Supabase roles no access to KYRON tables or functions", async () => {
     const db = new PGlite();
     try {
-      // Like a Supabase project: a runner without superuser rights, default grants to the public
-      // roles, and a table and a function in the same schema that belong to someone else.
+      // Like a Supabase project: a runner without superuser rights, default grants to the API roles,
+      // and objects of the platform in the same schema. The runner could revoke on those, because it
+      // is a member of the role that owns them.
       await db.exec(`
         CREATE ROLE anon;
         CREATE ROLE authenticated;
-        CREATE ROLE runner CREATEROLE BYPASSRLS;
-        CREATE TABLE owned_by_platform (id text);
+        CREATE ROLE service_role;
+        CREATE ROLE platform;
+        CREATE ROLE runner CREATEROLE BYPASSRLS IN ROLE platform;
+        CREATE TABLE platform_table (id text);
+        ALTER TABLE platform_table OWNER TO platform;
+        GRANT SELECT ON platform_table TO anon;
         CREATE FUNCTION platform_function() RETURNS int LANGUAGE sql AS 'SELECT 1';
-        REVOKE ALL ON FUNCTION platform_function() FROM PUBLIC;
+        ALTER FUNCTION platform_function() OWNER TO platform;
+        GRANT EXECUTE ON FUNCTION platform_function() TO anon;
+        CREATE FOREIGN DATA WRAPPER elsewhere;
+        CREATE SERVER elsewhere FOREIGN DATA WRAPPER elsewhere;
+        GRANT USAGE ON FOREIGN SERVER elsewhere TO runner;
         ALTER SCHEMA public OWNER TO runner;
         SET ROLE runner;
-        ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated;
+        ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;
         ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated;
         ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon, authenticated;
         CREATE SEQUENCE existing_sequence;
         CREATE VIEW existing_view AS SELECT 1 AS id;
         CREATE MATERIALIZED VIEW existing_materialized_view AS SELECT 1 AS id;
         CREATE TABLE existing_partitioned_table (id int) PARTITION BY LIST (id);
+        CREATE FOREIGN TABLE existing_foreign_table (id int) SERVER elsewhere;
       `);
       await applyMigrations(db);
       await db.exec(`
@@ -259,7 +269,14 @@ describe("@kyron/database PostgreSQL RLS & migrations (#26)", () => {
         WHERE grants.grantee IN ('anon'::regrole, 'authenticated'::regrole)
         ORDER BY object
       `);
-      expect(reachable.rows.map((row) => row.object)).toEqual([]);
+      expect(reachable.rows.map((row) => row.object)).toEqual([
+        "platform_function()",
+        "platform_table",
+      ]);
+      const service = await db.query<{ allowed: boolean }>(
+        `SELECT has_table_privilege('service_role', 'projects', 'SELECT') AS allowed`,
+      );
+      expect(service.rows[0]?.allowed).toBe(true);
 
       await seedTwoProjects(db);
       await assertTwoProjectIsolation(db);

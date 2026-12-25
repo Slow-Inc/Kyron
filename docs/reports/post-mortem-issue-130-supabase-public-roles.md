@@ -21,10 +21,10 @@ migration ของ KYRON ถอนสิทธิ์จาก `PUBLIC` แต�
 
 ## การแก้
 
-- ถอนสิทธิ์ของสอง role บนตาราง view sequence และฟังก์ชันใน `public` ที่ผู้รัน migration เป็นเจ้าของ ถ้ารวมของที่แพลตฟอร์มเป็นเจ้าของ migration จะล้มด้วย `permission denied`
+- ถอนสิทธิ์ของสอง role บนตาราง view sequence และฟังก์ชันใน `public` ที่ผู้รัน migration เป็นเจ้าของเองเท่านั้น สิทธิ์บนของที่แพลตฟอร์มเป็นเจ้าของจึงอยู่ครบ แม้ผู้รันจะเป็น superuser หรือเป็นสมาชิกของ role เจ้าของ
 - เปลี่ยนสิทธิ์เริ่มต้นของผู้รัน migration เพื่อให้สิ่งที่ migration รุ่นต่อไปสร้างไม่ให้สิทธิ์กับสอง role นี้อีก
 - PostgreSQL ยังให้ `PUBLIC` เรียกฟังก์ชันใหม่ได้เสมอ migration ที่เพิ่มฟังก์ชันจึงต้องถอนสิทธิ์จาก `PUBLIC` เอง ตอนนี้ test ตรวจฟังก์ชัน `SECURITY DEFINER` ทุกตัวจากฐานข้อมูล แทนรายชื่อที่เขียนไว้
-- migration ข้ามสิ่งที่ผู้ใช้ฐานข้อมูลคนอื่นเป็นเจ้าของ คำสั่งตรวจในคู่มือจะแสดงรายการที่ยังมีสิทธิ์เหลืออยู่
+- migration ข้ามสิ่งที่ผู้ใช้ฐานข้อมูลคนอื่นเป็นเจ้าของ คำสั่งตรวจในคู่มือจะแสดงรายการที่ยังมีสิทธิ์เหลืออยู่พร้อมชื่อเจ้าของ
 - `service_role` คงเดิม เพราะ key ของ role นี้เป็นความลับที่ใช้ฝั่ง server เท่านั้น
 - down migration ไม่คืนสิทธิ์ เพราะจะเปิดช่องทางเดิมอีกครั้ง
 
@@ -38,9 +38,9 @@ test เดิมตรวจเฉพาะสิทธิ์ของ `PUBLIC`
 
 ## การยืนยัน
 
-- `gives the public Supabase roles no access to KYRON tables or functions` รัน migration ด้วยผู้ใช้ที่ไม่ใช่ superuser ตรวจทั้งของเดิมและของที่สร้างหลัง migration แล้วตรวจว่า `kyron_app` ยังแยกข้อมูลสองโครงการได้
+- `gives the public Supabase roles no access to KYRON tables or functions` รัน migration ด้วยผู้ใช้ที่ไม่ใช่ superuser ตรวจทั้งของเดิมและของที่สร้างหลัง migration แล้วตรวจว่าสิทธิ์ของ `service_role` และสิทธิ์บนของแพลตฟอร์มยังอยู่ และ `kyron_app` ยังแยกข้อมูลสองโครงการได้
 - ลองเอาการถอนสิทธิ์ของเดิม การเปลี่ยนสิทธิ์เริ่มต้น และเงื่อนไขเจ้าของออกทีละส่วน test นี้ fail ทุกครั้ง
 
 ## งานต่อเนื่อง
 
-- รัน migration กับโปรเจกต์ Supabase จริง แล้วตรวจด้วยคำสั่งใน หัวข้อ "Hosted database (Supabase)" ของ `docs/RUNBOOK_SETUP.md` ก่อนเริ่ม #106 (อยู่ใน ledger)
+- รัน migration กับโปรเจกต์ Supabase จริง แล้วตรวจด้วยคำสั่งในหัวข้อ "Hosted Database (Supabase)" ของ `docs/RUNBOOK_SETUP.md` ก่อนเริ่ม #106 (อยู่ใน ledger)

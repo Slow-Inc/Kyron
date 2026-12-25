@@ -4,7 +4,6 @@ import { ConfigError, parseApiConfig } from "@kyron/config";
 import {
   applyMigrations,
   type CalendarBookingProvider,
-  type CardDeliveryTransport,
   confirmDecisionDraft,
   connectGoogleCalendar,
   createDecisionDraft,
@@ -28,7 +27,7 @@ import { type OpenCodeSessionTransport, UsageQuotaTracker } from "@kyron/opencod
 import { buildApp } from "./app.ts";
 import { selectAssistantTransport } from "./assistant-transport.ts";
 import { createSupabaseAuthVerifier, type SupabaseAuthVerifier } from "./auth.ts";
-import { createDiscordBot, loginDiscordBot } from "./discord-bot.ts";
+import { createDiscordBot, createSchedulingCardTransport, loginDiscordBot } from "./discord-bot.ts";
 
 async function createLocalSeededDb(devCalendarSecret?: string) {
   const db = new PGlite();
@@ -434,11 +433,6 @@ async function main() {
       return { eventId };
     },
   };
-  const schedulingCardTransport: CardDeliveryTransport = {
-    async sendCard({ deliveryKey }) {
-      return { externalMessageId: `demo-card-${deliveryKey}` };
-    },
-  };
 
   let documentStorage: DocumentBlobStorage | undefined;
   if (config.SUPABASE_URL && config.SUPABASE_SERVICE_ROLE_KEY) {
@@ -463,6 +457,13 @@ async function main() {
   // The web app and the Discord bot share one AI runtime and one quota for each person.
   const assistantTransport = selectAssistantTransport(config, createLocalGroundedTransport);
   const assistantQuota = new UsageQuotaTracker({ maxRuns: 30, windowMs: 60_000 });
+  const token = config.DISCORD_BOT_TOKEN;
+  const discord = token
+    ? {
+        token,
+        bot: createDiscordBot({ db, transport: assistantTransport, quota: assistantQuota }),
+      }
+    : undefined;
   const app = buildApp(config, {
     db,
     sessionSecret: config.KYRON_SESSION_SECRET,
@@ -472,7 +473,7 @@ async function main() {
     githubSyncSource: isDev ? createLocalGitHubSyncSource() : undefined,
     freeBusyProvider: isDev ? freeBusyProvider : undefined,
     calendarBookingProvider: isDev ? calendarBookingProvider : undefined,
-    schedulingCardTransport: isDev ? schedulingCardTransport : undefined,
+    schedulingCardTransport: createSchedulingCardTransport(db, discord?.bot),
     assistantTransport,
     assistantQuota,
     documentStorage,
@@ -480,13 +481,6 @@ async function main() {
   });
   await app.listen({ host: config.API_HOST, port: config.API_PORT });
   console.log(`kyron-api listening on http://${config.API_HOST}:${config.API_PORT}`);
-  const token = config.DISCORD_BOT_TOKEN;
-  const discord = token
-    ? {
-        token,
-        bot: createDiscordBot({ db, transport: assistantTransport, quota: assistantQuota }),
-      }
-    : undefined;
   if (pgExecutor || discord) {
     const shutdown = async () => {
       await discord?.bot.destroy();

@@ -51,9 +51,11 @@ export {
 export {
   connectDiscordChannel,
   createDiscordLinkCode,
+  type DiscordSchedulingCard,
   disconnectDiscordChannel,
   disconnectProjectDiscordChannel,
   findDiscordChannelProject,
+  findDiscordSchedulingCard,
   listProjectDiscordChannels,
   redeemDiscordLinkCode,
   resolveDiscordUsers,

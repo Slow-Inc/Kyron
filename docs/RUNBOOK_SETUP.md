@@ -76,7 +76,7 @@ The API prints `KYRON answers come from the OpenCode server.` when it uses the r
 
 ### Discord bot
 
-The bot links Discord accounts to KYRON accounts, connects channels to projects, and answers questions about the project of a channel. It does not send scheduling cards yet ([#107](https://github.com/Slow-Inc/Kyron/issues/107)).
+The bot links Discord accounts to KYRON accounts, connects channels to projects, answers questions about the project of a channel, and sends scheduling cards.
 
 1. In the [Discord Developer Portal](https://discord.com/developers/applications), create an application and copy its bot token. To let the bot answer mentions, turn on **Server Members Intent** on the Bot page: without it Discord does not tell the bot who can read a channel. Everything else works without it. The bot does not need the other two privileged intents.
 2. Add the bot to a test server with the scopes `bot` and `applications.commands` and the permissions View Channels, Send Messages and Read Message History. Do not give it Administrator.
@@ -86,6 +86,13 @@ The bot links Discord accounts to KYRON accounts, connects channels to projects,
 6. Ask a question in a connected channel. Answers need an AI runtime, the same one as the web app.
    - `/kyron` answers only you. Nobody else sees the answer.
    - A message that mentions the bot gets a reply that the whole channel sees. The bot withholds it unless everyone who can read the channel has a linked account and access to the project. The server's owner, administrators and other bots count as readers, so use a private channel. It also withholds it when it cannot list the readers, for example in a server with 1,000 members or more.
+
+7. Send a scheduling card: `POST /api/v1/projects/:projectId/scheduling/requests/:requestId/deliver` with `{"channels":["web_inbox","discord_card"]}`, as the organizer or as an Owner or Maintainer. The web page นัดหมาย has no button for it yet.
+   - Each participant gets the card as a direct message from the bot, because in a channel other people would see it. The project must have a connected Discord (step 5), and the participant a linked account (step 4) and a server in common with the bot. Disconnecting a channel does not stop the cards. Disconnecting Discord on the web page เชื่อมต่อแอป does, and it also stops the buttons of cards that were sent.
+   - The buttons work only from the account that is linked now. After linking another account, answer on the web.
+   - ตอบรับ answers at once. ขอคุยเพิ่ม and ปฏิเสธ open a form for the reason, which only ปฏิเสธ requires. KYRON checks the person, the version and the time limit when ตอบรับ is clicked or the form is sent, not when the form opens. A second click changes nothing.
+   - A card shows the status at the time it was sent or last clicked. It does not change by itself when someone else answers.
+   - A card that could not be sent has the status `failed` and a reason in `lastError`. Call the same route again to retry: while the request is still open, cards that were sent are not sent again. After it closed (everyone accepted, or someone declined or asked to talk), the same call sends every participant its final status, without buttons. Discord recognises a retry only for a few minutes, so if its answer was lost, a later retry can give a second card. Both cards then work, and only the first answer counts.
 
 An answer stays in the channel. People who get access to the channel later can read it there, so check who is added.
 

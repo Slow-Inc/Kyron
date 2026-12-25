@@ -1,20 +1,37 @@
-import type { SqlExecutor } from "@kyron/database";
+import { createHash } from "node:crypto";
+import {
+  type CardDeliveryTransport,
+  findDiscordSchedulingCard,
+  type SqlExecutor,
+} from "@kyron/database";
 import type { OpenCodeSessionTransport, UsageQuotaTracker } from "@kyron/opencode-client";
 import {
   ApplicationCommandOptionType,
+  type ButtonInteraction,
   ChannelType,
   type ChatInputApplicationCommandData,
   type ChatInputCommandInteraction,
   Client,
+  ComponentType,
+  DiscordAPIError,
   Events,
   GatewayIntentBits,
   type Interaction,
   InteractionContextType,
   type Message,
   MessageFlags,
+  type ModalSubmitInteraction,
   PermissionFlagsBits,
+  RESTJSONErrorCodes,
   type TextChannel,
+  TextInputStyle,
 } from "discord.js";
+import {
+  answerSchedulingCard,
+  CARD_ACTIONS,
+  formatSchedulingCard,
+  readCardId,
+} from "./discord-cards.ts";
 import {
   type DiscordCommand,
   type DiscordCommandEvent,
@@ -205,6 +222,59 @@ async function handleMessage(deps: DiscordBotDeps, message: Message): Promise<vo
   }
 }
 
+/** Answers a scheduling card. Every check uses the account that Discord reports for the click. */
+async function handleCard(
+  db: SqlExecutor,
+  interaction: ButtonInteraction | ModalSubmitInteraction,
+): Promise<void> {
+  const { customId } = interaction;
+  const card = readCardId(customId);
+  if (!card) return;
+  const { action, deliveryId } = card;
+  if (interaction.isButton() && action !== "accept") {
+    // Discord takes a form only as the first answer, within three seconds.
+    await interaction.showModal({
+      custom_id: customId,
+      title: CARD_ACTIONS[action],
+      components: [
+        {
+          type: ComponentType.Label,
+          label: "เหตุผล",
+          component: {
+            type: ComponentType.TextInput,
+            custom_id: "reason",
+            style: TextInputStyle.Paragraph,
+            required: action === "decline",
+            max_length: 500,
+          },
+        },
+      ],
+    });
+    return;
+  }
+  await interaction.deferUpdate();
+  let result: Awaited<ReturnType<typeof answerSchedulingCard>>;
+  try {
+    result = await answerSchedulingCard(db, {
+      discordUserId: interaction.user.id,
+      deliveryId,
+      action,
+      reason: interaction.isModalSubmit()
+        ? interaction.fields.getTextInputValue("reason")
+        : undefined,
+    });
+  } catch (error) {
+    logDiscordError("scheduling card", error);
+    result = FAILED;
+  }
+  if (typeof result === "string") {
+    // The card stays as it is, so that its owner can still use it.
+    await interaction.followUp({ content: result, flags: MessageFlags.Ephemeral });
+    return;
+  }
+  await interaction.editReply(formatSchedulingCard(result));
+}
+
 export async function handleInteraction(
   deps: DiscordBotDeps,
   interaction: Interaction,
@@ -217,7 +287,10 @@ export async function handleInteraction(
       await interaction.respond(await suggestProjects(db, interaction.user.id, typed));
       return;
     }
-    if (!interaction.isChatInputCommand()) return;
+    if (!interaction.isChatInputCommand()) {
+      if (interaction.isButton() || interaction.isModalSubmit()) await handleCard(db, interaction);
+      return;
+    }
     const command = readCommand(interaction);
     if (!command) return;
 
@@ -312,4 +385,48 @@ export function createDiscordBot(deps: DiscordBotDeps): Client {
 /** The web app works without the bot, so a login that fails is logged and does not stop the API. */
 export async function loginDiscordBot(bot: Client, token: string): Promise<void> {
   await bot.login(token).catch((error: unknown) => logDiscordError("login", error));
+}
+
+/** Sends scheduling cards. The reasons it throws are shown to the people of the project. */
+export function createSchedulingCardTransport(
+  db: SqlExecutor,
+  bot: Client | undefined,
+): CardDeliveryTransport {
+  return {
+    async sendCard({ channel, deliveryId, recipientUserId }) {
+      // The inbox on the web reads the request itself, so there is nothing to send.
+      if (channel === "web_inbox") return { externalMessageId: null };
+      if (channel !== "discord_card") throw new Error("This delivery channel is not supported");
+      if (!bot) throw new Error("The Discord bot is not set up");
+      const card = await findDiscordSchedulingCard(db, recipientUserId, deliveryId).catch(
+        (error: unknown) => {
+          logDiscordError("scheduling card", error);
+          throw new Error("KYRON could not read the card");
+        },
+      );
+      if (!card) {
+        throw new Error("The project has no connected Discord, or the recipient left the project");
+      }
+      if (!card.discordUserId) throw new Error("The recipient has not linked a Discord account");
+      try {
+        // Only this person can read their direct messages with the bot.
+        const message = await bot.users.send(card.discordUserId, {
+          ...formatSchedulingCard(card),
+          // A retry after a lost answer gives the message that Discord already has. Its nonce can
+          // have at most 25 characters.
+          nonce: createHash("sha256").update(deliveryId).digest("hex").slice(0, 25),
+          enforceNonce: true,
+        });
+        return { externalMessageId: message.id };
+      } catch (error) {
+        logDiscordError("scheduling card", error);
+        throw new Error(
+          error instanceof DiscordAPIError &&
+            error.code === RESTJSONErrorCodes.CannotSendMessagesToThisUser
+            ? "The recipient does not accept direct messages from the bot"
+            : "The bot could not send the card through Discord",
+        );
+      }
+    },
+  };
 }

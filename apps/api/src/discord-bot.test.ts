@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { PGlite } from "@electric-sql/pglite";
 import { applyMigrations, createDiscordLinkCode, resolveUserByIdentity } from "@kyron/database";
 import {
@@ -40,20 +41,20 @@ function command(
     isAutocomplete: () => false,
     isChatInputCommand: () => true,
     deferReply: vi.fn(async () => {}),
-    editReply: vi.fn(async (_reply: string) => {}),
+    editReply: vi.fn(async (_reply: { content: string }) => {}),
     respond: vi.fn(async () => {}),
     ...rest,
   };
   return {
     ...interaction,
-    send: () => handleInteraction(db, interaction as unknown as Interaction),
+    send: () => handleInteraction({ db }, interaction as unknown as Interaction),
   };
 }
 const replyTo = async (interaction: ReturnType<typeof command>) => {
   await interaction.send();
   // Discord hides the reply from everyone else only when the first answer asks for it.
   expect(interaction.deferReply).toHaveBeenCalledWith({ flags: 64 });
-  return interaction.editReply.mock.calls[0]?.[0];
+  return interaction.editReply.mock.calls[0]?.[0].content;
 };
 const connect = (rest: Record<string, unknown> = {}) =>
   command("kyron-channel", {
@@ -156,13 +157,13 @@ describe("Discord commands from Discord to KYRON (#107)", () => {
   it("registers the commands, answers them and reports a lost connection", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     vi.spyOn(console, "log").mockImplementation(() => {});
-    const bot = createDiscordBot(db);
+    const bot = createDiscordBot({ db });
     try {
       const create = vi.fn(async (_command: { name: string }) => {});
       bot.emit(Events.ClientReady, { application: { commands: { create } } } as never);
-      await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(3));
       const names = create.mock.calls.map(([item]) => item.name);
-      expect(names).toEqual(["kyron-link", "kyron-channel"]);
+      expect(names).toEqual(["kyron", "kyron-link", "kyron-channel"]);
 
       const wrongCode = command("kyron-link", { options: { code: "nope" } });
       bot.emit(Events.InteractionCreate, wrongCode as unknown as Interaction);
@@ -182,9 +183,34 @@ describe("Discord commands from Discord to KYRON (#107)", () => {
     }
   });
 
+  it("says that it stopped only when discord.js will not connect again", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const bot = createDiscordBot({ db });
+    // The library's own handling of a closed connection, on a connection that is not real.
+    const connection = Object.assign(new EventEmitter(), { destroy: async () => {} });
+    const manager = bot.ws as unknown as {
+      _ws: EventEmitter;
+      attachEvents: () => void;
+      shards: Map<number, object>;
+    };
+    manager._ws = connection;
+    manager.attachEvents();
+    manager.shards.set(0, new EventEmitter());
+    try {
+      // 1001 and 4009 are short drops.
+      for (const code of [1001, 4009]) connection.emit("closed", { code, shardId: 0 });
+      expect(log).not.toHaveBeenCalled();
+      connection.emit("closed", { code: 4004, shardId: 0 });
+      expect(log).toHaveBeenCalledOnce();
+      expect(log.mock.calls[0]?.[0]).toContain("bot stopped (close code 4004)");
+    } finally {
+      await bot.destroy();
+    }
+  });
+
   it("logs that the commands could not be registered, whatever was thrown", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
-    const bot = createDiscordBot(db);
+    const bot = createDiscordBot({ db });
     try {
       const create = vi.fn().mockRejectedValue("401 for secret-token");
       bot.emit(Events.ClientReady, { application: { commands: { create } } } as never);
@@ -197,7 +223,7 @@ describe("Discord commands from Discord to KYRON (#107)", () => {
 
   it("logs a refused login without the token and carries on", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
-    const bot = createDiscordBot(db);
+    const bot = createDiscordBot({ db });
     try {
       vi.spyOn(bot, "login").mockRejectedValue(new Error("Refused: secret-token"));
       await expect(loginDiscordBot(bot, "secret-token")).resolves.toBeUndefined();
@@ -218,15 +244,18 @@ describe("Discord commands from Discord to KYRON (#107)", () => {
     // The interactions in these tests are made by hand, so check the names that Discord gets.
     const project = { name: "project", required: true, autocomplete: true };
     expect(DISCORD_COMMANDS).toMatchObject([
+      { name: "kyron", contexts: [0], options: [{ name: "question", required: true }] },
       { name: "kyron-link", options: [{ name: "code", required: true }] },
       {
         name: "kyron-channel",
         options: [{ name: "connect", options: [project] }, { name: "disconnect" }],
       },
     ]);
-    const bot = createDiscordBot(db);
-    // The bot needs the server list to know the channel of a command.
-    expect(bot.options.intents.bitfield).toBe(GatewayIntentBits.Guilds);
+    const bot = createDiscordBot({ db });
+    // The server list tells it the channel of a command, and the messages who mentions it.
+    expect(bot.options.intents.bitfield).toBe(
+      GatewayIntentBits.Guilds | GatewayIntentBits.GuildMessages,
+    );
     await bot.destroy();
   });
 

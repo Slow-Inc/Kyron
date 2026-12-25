@@ -20,6 +20,15 @@ export function runtimeSettings(env: Record<string, string | undefined>) {
   return { key, password, port: Number(url.port) };
 }
 
+/** A program can throw a value that has no text form, and that must not stop the cleanup. */
+function describe(error: unknown): string {
+  try {
+    return error instanceof Error ? error.message : String(error);
+  } catch {
+    return "unknown reason";
+  }
+}
+
 export function createShutdown(exit: (code: number) => void) {
   const cleanups: (() => Promise<void>)[] = [];
   let stopping: Promise<void> | undefined;
@@ -35,8 +44,7 @@ export function createShutdown(exit: (code: number) => void) {
           try {
             await cleanup();
           } catch (error) {
-            const reason = error instanceof Error ? error.message : String(error);
-            console.error(`Cleanup failed: ${reason}`);
+            console.error(`Cleanup failed: ${describe(error)}`);
           }
         }
         exit(code);

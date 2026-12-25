@@ -21,7 +21,10 @@ export interface DiscordCommandEvent {
   command: DiscordCommand;
 }
 
-const LINK_FIRST = "บัญชี Discord นี้ยังไม่ได้เชื่อมกับ KYRON ขอรหัสที่หน้าเริ่มต้นใช้งานบนเว็บ แล้วใช้คำสั่ง /kyron-link";
+export const LINK_FIRST =
+  "บัญชี Discord นี้ยังไม่ได้เชื่อมกับ KYRON ขอรหัสที่หน้าเริ่มต้นใช้งานบนเว็บ แล้วใช้คำสั่ง /kyron-link";
+
+export const TEXT_CHANNEL_ONLY = "ใช้คำสั่งนี้ได้เฉพาะในห้องข้อความของ server ที่ KYRON bot มองเห็น";
 
 /** Runs one command and returns the reply, which only the sender may see. */
 export async function runDiscordCommand(
@@ -35,7 +38,7 @@ export async function runDiscordCommand(
       : `เชื่อมบัญชี Discord นี้กับบัญชี KYRON ของ ${displayName} แล้ว ถ้าไม่ใช่บัญชีของคุณ ให้ขอรหัสจากบัญชีของคุณเองแล้วเชื่อมใหม่`;
   }
 
-  if (!channel) return "ใช้คำสั่งนี้ได้เฉพาะในห้องข้อความของ server ที่ KYRON bot มองเห็น";
+  if (!channel) return TEXT_CHANNEL_ONLY;
   if (!canManageChannel) return "ต้องมีสิทธิ์ Manage Channels ในห้องนี้";
   const user = await resolveUserByIdentity(db, "discord", discordUserId);
   if (!user) return LINK_FIRST;

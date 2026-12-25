@@ -4,7 +4,6 @@ import { applyMigrations } from "@kyron/database";
 import { type OpenCodeSessionTransport, UsageQuotaTracker } from "@kyron/opencode-client";
 import { describe, expect, it } from "vitest";
 import { buildApp } from "./app.ts";
-import { handleDiscordMessage, handleDiscordSlashCommand } from "./discord-handler.ts";
 
 async function createSeededDb() {
   const db = new PGlite();
@@ -49,8 +48,8 @@ async function createSeededDb() {
   return db;
 }
 
-describe("P3-03 (#40): Discord & Web KYRON Q&A with dated citations, audience checks & ignore rules", () => {
-  it("ignores unrelated chat, returns dated cited replies on mention/command, and withholds private or unknown facts", async () => {
+describe("P3-03 (#40): Web KYRON Q&A with citations and a quota", () => {
+  it("returns a cited reply, and refuses more questions than the quota allows", async () => {
     const db = await createSeededDb();
     let promptCalls = 0;
 
@@ -81,111 +80,7 @@ describe("P3-03 (#40): Discord & Web KYRON Q&A with dated citations, audience ch
     });
 
     try {
-      // 1. Unrelated Discord chat without bot mention is ignored (0 LLM calls).
-      const ignored = await handleDiscordMessage(
-        {
-          botUserId: "bot-kyron",
-          authorExternalId: "disc-lead-1",
-          channelId: "ch-1",
-          projectId: "proj-alpha",
-          content: "เที่ยงนี้กินอะไรกันดี",
-        },
-        { db, transport },
-      );
-      expect(ignored).toEqual({ ignored: true });
-      expect(promptCalls).toBe(0);
-
-      // 2. Direct mention from permitted member returns dated cited reply.
-      const mentioned = await handleDiscordMessage(
-        {
-          botUserId: "bot-kyron",
-          authorExternalId: "disc-lead-1",
-          channelId: "ch-1",
-          projectId: "proj-alpha",
-          content: "<@bot-kyron> สถานะ PR 101 เป็นอย่างไร",
-          audienceExternalIds: ["disc-lead-1", "disc-dev-2"],
-        },
-        { db, transport },
-      );
-      expect(mentioned.ignored).toBe(false);
-      if (!mentioned.ignored) {
-        expect(mentioned.result.status).toBe("answered");
-        expect(mentioned.reply).toContain("https://github.com/Slow-Inc/Kyron/pull/101");
-        expect(mentioned.reply).toContain("Observed:");
-      }
-
-      // 3. Slash command /kyron returns identical dated cited reply.
-      const slashed = await handleDiscordSlashCommand(
-        {
-          commandName: "kyron",
-          authorExternalId: "disc-dev-2",
-          channelId: "ch-1",
-          projectId: "proj-alpha",
-          question: "สถานะ PR 101",
-          audienceExternalIds: ["disc-lead-1", "disc-dev-2"],
-        },
-        { db, transport },
-      );
-      expect(slashed.ignored).toBe(false);
-      if (!slashed.ignored) {
-        expect(slashed.result.status).toBe("answered");
-        expect(slashed.reply).toContain("https://github.com/Slow-Inc/Kyron/pull/101");
-      }
-
-      // 4. Shared channel containing an unauthorized viewer (disc-other-3) withholds private facts!
-      const leakedChannel = await handleDiscordMessage(
-        {
-          botUserId: "bot-kyron",
-          authorExternalId: "disc-lead-1",
-          channelId: "ch-public",
-          projectId: "proj-alpha",
-          content: "<@bot-kyron> สถานะ PR 101",
-          audienceExternalIds: ["disc-lead-1", "disc-other-3"],
-        },
-        { db, transport },
-      );
-      expect(leakedChannel.ignored).toBe(false);
-      if (!leakedChannel.ignored) {
-        expect(leakedChannel.result.status).toBe("withheld_private");
-        expect(leakedChannel.reply).not.toContain("pr-101");
-      }
-
-      // 5. Unknown fact returns UNKNOWN cleanly without fabrication.
-      const unknownRes = await handleDiscordSlashCommand(
-        {
-          commandName: "kyron",
-          authorExternalId: "disc-lead-1",
-          channelId: "ch-1",
-          projectId: "proj-alpha",
-          question: "Is it production ready?",
-          audienceExternalIds: ["disc-lead-1"],
-        },
-        { db, transport },
-      );
-      expect(unknownRes.ignored).toBe(false);
-      if (!unknownRes.ignored) {
-        expect(unknownRes.result.status).toBe("unknown");
-        expect(unknownRes.reply).toContain("UNKNOWN");
-      }
-
-      // 5b. Shared Discord channel with omitted audience fails closed (withheld_private).
-      const missingAudience = await handleDiscordSlashCommand(
-        {
-          commandName: "kyron",
-          authorExternalId: "disc-lead-1",
-          channelId: "ch-unknown",
-          projectId: "proj-alpha",
-          question: "สถานะ PR 101",
-        },
-        { db, transport },
-      );
-      expect(missingAudience.ignored).toBe(false);
-      if (!missingAudience.ignored) {
-        expect(missingAudience.result.status).toBe("withheld_private");
-        expect(missingAudience.reply).not.toContain("pr-101");
-      }
-
-      // 6. Web API /kyron/ask shares the exact same facts & citations as Discord!
+      // The Discord bot gives the same facts: see discord-answers.test.ts.
       const loginRes = await app.inject({
         method: "POST",
         url: "/api/v1/auth/session",
@@ -205,25 +100,8 @@ describe("P3-03 (#40): Discord & Web KYRON Q&A with dated citations, audience ch
         citations: [{ id: "github:pr-101", url: "https://github.com/Slow-Inc/Kyron/pull/101" }],
       });
 
-      // 7. Enforced UsageQuotaTracker returns HTTP 429 quota_exceeded when limit is reached,
-      //    and withheld_private requests do not burn quota before authorization checks.
+      // Enforced UsageQuotaTracker returns HTTP 429 quota_exceeded when limit is reached.
       const sharedQuota = new UsageQuotaTracker({ maxRuns: 1, windowMs: 60_000 });
-      const withheldBeforeQuota = await handleDiscordMessage(
-        {
-          botUserId: "bot-kyron",
-          authorExternalId: "disc-lead-1",
-          channelId: "ch-public",
-          projectId: "proj-alpha",
-          content: "<@bot-kyron> สถานะ PR 101",
-          audienceExternalIds: ["disc-lead-1", "disc-other-3"],
-        },
-        { db, transport, quota: sharedQuota },
-      );
-      expect(withheldBeforeQuota.ignored).toBe(false);
-      if (!withheldBeforeQuota.ignored) {
-        expect(withheldBeforeQuota.result.status).toBe("withheld_private");
-      }
-
       const tightApp = buildApp(config, {
         db,
         assistantTransport: transport,

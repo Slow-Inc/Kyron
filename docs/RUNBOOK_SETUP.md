@@ -76,13 +76,18 @@ The API prints `KYRON answers come from the OpenCode server.` when it uses the r
 
 ### Discord bot
 
-The bot links Discord accounts to KYRON accounts and connects channels to projects. It does not answer questions yet ([#107](https://github.com/Slow-Inc/Kyron/issues/107)).
+The bot links Discord accounts to KYRON accounts, connects channels to projects, and answers questions about the project of a channel. It does not send scheduling cards yet ([#107](https://github.com/Slow-Inc/Kyron/issues/107)).
 
-1. In the [Discord Developer Portal](https://discord.com/developers/applications), create an application and copy its bot token. The bot needs no privileged intents.
-2. Add the bot to a test server with the scopes `bot` and `applications.commands` and the permission View Channels. Do not give it Administrator.
+1. In the [Discord Developer Portal](https://discord.com/developers/applications), create an application and copy its bot token. To let the bot answer mentions, turn on **Server Members Intent** on the Bot page: without it Discord does not tell the bot who can read a channel. Everything else works without it. The bot does not need the other two privileged intents.
+2. Add the bot to a test server with the scopes `bot` and `applications.commands` and the permissions View Channels, Send Messages and Read Message History. Do not give it Administrator.
 3. Set `DISCORD_BOT_TOKEN` in `apps/api/.env` (gitignored) and start the API. It logs `Discord bot is ready` after it has registered the commands. Without the token KYRON runs without the bot. Run one API process per token.
 4. Link your account: on the web page เริ่มต้นใช้งาน choose Discord and ask for a code, then type `/kyron-link` in Discord, pick the command from the list and paste the code. A code works once, within 10 minutes. A new code cancels the old one. Each person has one linked Discord account: linking again replaces it, which also removes an account that used a leaked code.
 5. Connect a channel: send `/kyron-channel connect` in it. You must be Owner or Maintainer of the project and have Manage Channels in that channel. `/kyron-channel disconnect` or the web page เชื่อมต่อแอป removes the connection.
+6. Ask a question in a connected channel. Answers need an AI runtime, the same one as the web app.
+   - `/kyron` answers only you. Nobody else sees the answer.
+   - A message that mentions the bot gets a reply that the whole channel sees. The bot withholds it unless everyone who can read the channel has a linked account and access to the project. The server's owner, administrators and other bots count as readers, so use a private channel. It also withholds it when it cannot list the readers, for example in a server with 1,000 members or more.
+
+An answer stays in the channel. People who get access to the channel later can read it there, so check who is added.
 
 Links made before migration `0021_discord_links` are not trusted, because anyone could type any Discord ID. Their owners must link again with a code.
 

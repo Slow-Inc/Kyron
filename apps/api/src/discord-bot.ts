@@ -71,9 +71,11 @@ function readCommand({ commandName, options }: ChatInputCommandInteraction): Dis
     return { name: "link", code: options.getString("code", true) };
   }
   if (commandName !== "kyron-channel") return null;
-  return options.getSubcommand() === "connect"
-    ? { name: "connect", projectId: options.getString("project", true) }
-    : { name: "disconnect" };
+  const subcommand = options.getSubcommand();
+  if (subcommand === "connect") {
+    return { name: "connect", projectId: options.getString("project", true) };
+  }
+  return subcommand === "disconnect" ? { name: "disconnect" } : null;
 }
 
 function readChannel(interaction: ChatInputCommandInteraction): DiscordCommandEvent["channel"] {
@@ -87,6 +89,7 @@ function readChannel(interaction: ChatInputCommandInteraction): DiscordCommandEv
 export async function handleInteraction(db: SqlExecutor, interaction: Interaction): Promise<void> {
   try {
     if (interaction.isAutocomplete()) {
+      if (interaction.commandName !== "kyron-channel") return;
       const typed = interaction.options.getFocused();
       await interaction.respond(await suggestProjects(db, interaction.user.id, typed));
       return;

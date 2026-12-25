@@ -303,20 +303,27 @@ describe("@kyron/database PostgreSQL RLS & migrations (#26)", () => {
     }
   });
 
-  it("revokes PUBLIC execute on all SECURITY DEFINER functions and grants only to kyron_app", async () => {
+  it("gives every SECURITY DEFINER function a fixed search path, and only kyron_app may run it", async () => {
     const db = new PGlite();
     try {
       await applyMigrations(db);
       // Read from the database, so a function that a later migration adds is checked too.
-      const functions = await db.query<{ sig: string; pub: boolean; app: boolean }>(`
+      const functions = await db.query<{
+        sig: string;
+        pub: boolean;
+        app: boolean;
+        config: string[] | null;
+      }>(`
         SELECT oid::regprocedure::text AS sig,
                has_function_privilege('public', oid, 'EXECUTE') AS pub,
-               has_function_privilege('kyron_app', oid, 'EXECUTE') AS app
+               has_function_privilege('kyron_app', oid, 'EXECUTE') AS app,
+               proconfig AS config
         FROM pg_proc
         WHERE pronamespace = 'public'::regnamespace AND prosecdef
       `);
       expect(functions.rows.length).toBeGreaterThanOrEqual(9);
-      for (const { sig, pub, app } of functions.rows) {
+      for (const { sig, pub, app, config } of functions.rows) {
+        expect(config?.join(), `search path of ${sig}`).toMatch(/search_path=/);
         expect({ pub, app }, `privilege check for ${sig}`).toEqual({ pub: false, app: true });
       }
     } finally {

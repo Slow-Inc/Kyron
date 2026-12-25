@@ -78,6 +78,7 @@ afterEach(async () => {
 describe("proving a Discord account (#107)", () => {
   it("links the account that sent the code, and names the KYRON account", async () => {
     const { code, expiresAt } = await requestCode("user-dev");
+    expect(code).toMatch(/^[0-9A-HJKMNP-TV-Z]{10}$/);
     const minutes = (Date.parse(expiresAt) - Date.now()) / 60_000;
     expect(minutes).toBeGreaterThan(8);
     expect(minutes).toBeLessThan(11);
@@ -109,6 +110,11 @@ describe("proving a Discord account (#107)", () => {
   it("refuses a code that was used, replaced, expired or made up", async () => {
     const used = (await requestCode("user-dev")).code;
     await run({ name: "link", code: used }, { discordUserId: "disc-dev" });
+    // Before a newer code replaces it, so only the first use can be the reason.
+    expect(await run({ name: "link", code: used }, { discordUserId: "disc-attacker" })).toContain(
+      "รหัสไม่ถูกต้องหรือหมดอายุ",
+    );
+    expect(await linkedUser("disc-dev")).toBe("user-dev");
     const replaced = (await requestCode("user-dev")).code;
     const expired = (await requestCode("user-dev")).code;
     // Before anything expires, so only the newer code can be the reason.
@@ -120,6 +126,13 @@ describe("proving a Discord account (#107)", () => {
       expect(reply).toContain("รหัสไม่ถูกต้องหรือหมดอายุ");
     }
     expect(await linkedUser("disc-attacker")).toBeUndefined();
+    expect(await linkedUser("disc-dev")).toBe("user-dev");
+  });
+
+  it("gives a new code its full time after the earlier one expired", async () => {
+    await requestCode("user-dev");
+    await db.exec(`UPDATE discord_link_codes SET expires_at = now() - interval '1 second'`);
+    await link("user-dev", "disc-dev");
     expect(await linkedUser("disc-dev")).toBe("user-dev");
   });
 
@@ -261,6 +274,66 @@ describe("mapping a Discord channel to a project (#107)", () => {
     expect(await connect("proj-beta")).toContain("Beacon Billing");
   });
 
+  it("leaves the other channels alone when one is connected or disconnected", async () => {
+    await link("user-lead", "disc-lead");
+    const channel = (channelId: string) => ({
+      channel: { guildId: "guild-1", channelId, name: channelId },
+    });
+    const ids = async (projectId: string) =>
+      (await channelsOf(projectId)).map((item: { channelId: string }) => item.channelId);
+    await connect("proj-alpha", channel("chan-1"));
+    await connect("proj-alpha", channel("chan-2"));
+    await connect("proj-beta", channel("chan-3"));
+    expect(await ids("proj-alpha")).toEqual(["chan-1", "chan-2"]);
+    expect(await ids("proj-beta")).toEqual(["chan-3"]);
+
+    await run({ name: "disconnect" }, channel("chan-1"));
+    expect(await ids("proj-alpha")).toEqual(["chan-2"]);
+    expect(await ids("proj-beta")).toEqual(["chan-3"]);
+    await connect("proj-alpha", channel("chan-1"));
+    await call("DELETE", "/projects/proj-alpha/discord/channels/chan-1", "user-lead");
+    expect(await ids("proj-alpha")).toEqual(["chan-2"]);
+  });
+
+  it("marks the project's Discord integration as connected again", async () => {
+    await link("user-lead", "disc-lead");
+    await connect("proj-alpha");
+    await db.exec(`UPDATE integrations SET status = 'disconnected'`);
+    await connect("proj-alpha");
+    const { rows } = await db.query(`SELECT status FROM integrations`);
+    expect(rows).toEqual([{ status: "connected" }]);
+  });
+
+  it("protects the channels in the database too, and removes them with their project", async () => {
+    await link("user-lead", "disc-lead");
+    await connect("proj-alpha");
+    const seenBy = (userId: string) =>
+      withUserContext(
+        db,
+        userId,
+        async (tx) => (await tx.query(`SELECT channel_id FROM discord_channel_bindings`)).rows,
+      );
+    expect(await seenBy("user-dev")).toEqual([{ channel_id: "chan-1" }]);
+    expect(await seenBy("user-other")).toEqual([]);
+    await expect(
+      withUserContext(db, "user-dev", (tx) =>
+        tx.query(
+          `INSERT INTO discord_channel_bindings
+             (channel_id, guild_id, channel_name, workspace_id, project_id)
+           VALUES ('chan-2', 'guild-1', 'forged', 'ws-1', 'proj-alpha')`,
+        ),
+      ),
+    ).rejects.toThrow(/row-level security/);
+
+    await requestCode("user-dev");
+    await db.exec(`
+      DELETE FROM projects WHERE id = 'proj-alpha';
+      DELETE FROM users WHERE id = 'user-dev';
+    `);
+    expect((await db.query(`SELECT * FROM discord_channel_bindings`)).rows).toEqual([]);
+    expect((await db.query(`SELECT * FROM discord_link_codes`)).rows).toEqual([]);
+  });
+
   it("refuses people who do not lead the project or do not manage the channel", async () => {
     await link("user-lead", "disc-lead");
     await link("user-dev", "disc-dev");
@@ -319,5 +392,8 @@ describe("mapping a Discord channel to a project (#107)", () => {
     const res = await call("GET", "/projects/proj-alpha/discord/channels", "user-other");
     expect(res.statusCode).toBe(403);
     expect(res.body).not.toContain("chan-1");
+    const url = "/api/v1/projects/proj-alpha/discord/channels";
+    expect((await app.inject({ method: "GET", url })).statusCode).toBe(401);
+    expect((await app.inject({ method: "DELETE", url: `${url}/chan-1` })).statusCode).toBe(401);
   });
 });

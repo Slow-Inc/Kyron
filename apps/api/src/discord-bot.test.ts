@@ -3,6 +3,7 @@ import { applyMigrations, createDiscordLinkCode, resolveUserByIdentity } from "@
 import {
   ChannelType,
   Events,
+  GatewayIntentBits,
   type Interaction,
   PermissionFlagsBits,
   PermissionsBitField,
@@ -119,6 +120,25 @@ describe("Discord commands from Discord to KYRON (#107)", () => {
     }
   });
 
+  it("leaves commands that it does not know alone", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { code } = await createDiscordLinkCode(db, "user-lead");
+    await command("kyron-link", { options: { code } }).send();
+    await connect().send();
+    const typing = { isAutocomplete: () => true, isChatInputCommand: () => false };
+    for (const unknown of [
+      command("other"),
+      command("other", typing),
+      command("kyron-channel", { subcommand: "other" }),
+    ]) {
+      await unknown.send();
+      expect(unknown.deferReply).not.toHaveBeenCalled();
+      expect(unknown.respond).not.toHaveBeenCalled();
+    }
+    expect(await channels()).toHaveLength(1);
+    expect(log).not.toHaveBeenCalled();
+  });
+
   it("answers safely and logs no detail when a command fails", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     const failing = connect({ user: undefined });
@@ -192,6 +212,22 @@ describe("Discord commands from Discord to KYRON (#107)", () => {
     } finally {
       await bot.destroy();
     }
+  });
+
+  it("registers the same options that it reads, and asks for no privileged intent", async () => {
+    // The interactions in these tests are made by hand, so check the names that Discord gets.
+    const project = { name: "project", required: true, autocomplete: true };
+    expect(DISCORD_COMMANDS).toMatchObject([
+      { name: "kyron-link", options: [{ name: "code", required: true }] },
+      {
+        name: "kyron-channel",
+        options: [{ name: "connect", options: [project] }, { name: "disconnect" }],
+      },
+    ]);
+    const bot = createDiscordBot(db);
+    // The bot needs the server list to know the channel of a command.
+    expect(bot.options.intents.bitfield).toBe(GatewayIntentBits.Guilds);
+    await bot.destroy();
   });
 
   it("offers the channel command only in servers, to people who manage channels", () => {

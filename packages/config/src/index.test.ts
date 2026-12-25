@@ -164,4 +164,12 @@ describe("@kyron/config", () => {
     expect(configError.message).toContain("API_BASE_URL");
     expect(configError.message).not.toContain("secret-host");
   });
+
+  it("reads an empty Discord bot token as no bot, and refuses a blank one", () => {
+    const parse = (DISCORD_BOT_TOKEN: string) =>
+      parseApiConfig({ KYRON_SESSION_SECRET: TEST_SESSION_SECRET, DISCORD_BOT_TOKEN });
+    expect(parse("").DISCORD_BOT_TOKEN).toBeUndefined();
+    expect(parse(" synthetic-token ").DISCORD_BOT_TOKEN).toBe("synthetic-token");
+    expect(() => parse("   ")).toThrow(ConfigError);
+  });
 });

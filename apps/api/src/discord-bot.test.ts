@@ -162,6 +162,19 @@ describe("Discord commands from Discord to KYRON (#107)", () => {
     }
   });
 
+  it("logs that the commands could not be registered, whatever was thrown", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const bot = createDiscordBot(db);
+    try {
+      const create = vi.fn().mockRejectedValue("401 for secret-token");
+      bot.emit(Events.ClientReady, { application: { commands: { create } } } as never);
+      await vi.waitFor(() => expect(log).toHaveBeenCalledOnce());
+      expect(log).toHaveBeenCalledWith("Discord command registration failed: unknown");
+    } finally {
+      await bot.destroy();
+    }
+  });
+
   it("logs a refused login without the token and carries on", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     const bot = createDiscordBot(db);

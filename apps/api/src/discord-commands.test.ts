@@ -113,6 +113,27 @@ describe("proving a Discord account (#107)", () => {
     expect(await linkedUser("disc-dev")).toBe("user-dev");
   });
 
+  it("lets a person reach only their own code in the database", async () => {
+    const { code } = await requestCode("user-lead");
+    await withUserContext(db, "user-dev", async (tx) => {
+      expect((await tx.query(`SELECT * FROM discord_link_codes`)).rows).toEqual([]);
+      const changed = await tx.query(
+        `UPDATE discord_link_codes SET expires_at = now() RETURNING user_id`,
+      );
+      expect(changed.rows).toEqual([]);
+    });
+    await expect(
+      withUserContext(db, "user-dev", (tx) =>
+        tx.query(
+          `INSERT INTO discord_link_codes (user_id, code_hash, expires_at)
+           VALUES ('user-other', 'chosen-hash', now() + interval '1 minute')`,
+        ),
+      ),
+    ).rejects.toThrow(/row-level security/);
+    await run({ name: "link", code }, { discordUserId: "disc-lead" });
+    expect(await linkedUser("disc-lead")).toBe("user-lead");
+  });
+
   it("does not keep the code itself in the database", async () => {
     const { code } = await requestCode("user-dev");
     const stored = await db.query(`SELECT * FROM discord_link_codes`);
@@ -262,6 +283,24 @@ describe("mapping a Discord channel to a project (#107)", () => {
     ]);
     expect(await suggestProjects(db, "disc-dev", "")).toEqual([]);
     expect(await suggestProjects(db, "disc-nobody", "")).toEqual([]);
+  });
+
+  it("stays within Discord's limits of 25 choices and 100 characters", async () => {
+    await link("user-lead", "disc-lead");
+    await db.exec(`
+      INSERT INTO projects (id, workspace_id, slug, name)
+        SELECT 'many-' || n, 'ws-1', 'many-' || n, 'Many ' || n || repeat('x', 120)
+        FROM generate_series(1, 30) AS n;
+      INSERT INTO project_memberships (id, workspace_id, project_id, user_id, role)
+        SELECT 'many-mem-' || n, 'ws-1', 'many-' || n, 'user-lead', 'owner'
+        FROM generate_series(1, 30) AS n;
+    `);
+    const choices = await suggestProjects(db, "disc-lead", "many");
+    expect(choices).toHaveLength(25);
+    for (const { name, value } of choices) {
+      expect(name).toHaveLength(100);
+      expect(value).toMatch(/^many-/);
+    }
   });
 
   it("shows the channels only to people in the project", async () => {

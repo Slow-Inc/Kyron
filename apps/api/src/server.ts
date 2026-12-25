@@ -488,7 +488,9 @@ async function main() {
     process.once("SIGINT", shutdown);
     process.once("SIGTERM", shutdown);
   }
-  if (discordBot) await loginDiscordBot(discordBot, config.DISCORD_BOT_TOKEN);
+  if (discordBot && config.DISCORD_BOT_TOKEN) {
+    await loginDiscordBot(discordBot, config.DISCORD_BOT_TOKEN);
+  }
 }
 
 main().catch((error: unknown) => {

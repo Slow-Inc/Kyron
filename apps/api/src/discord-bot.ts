@@ -143,6 +143,6 @@ export function createDiscordBot(db: SqlExecutor): Client {
 }
 
 /** The web app works without the bot, so a login that fails is logged and does not stop the API. */
-export async function loginDiscordBot(bot: Client, token: string | undefined): Promise<void> {
+export async function loginDiscordBot(bot: Client, token: string): Promise<void> {
   await bot.login(token).catch((error: unknown) => logDiscordError("login", error));
 }

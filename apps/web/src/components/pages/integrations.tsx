@@ -5,8 +5,8 @@ import { Button, EmptyState, Notice, PanelList, SectionTitle, StatusBadge } from
 import type { PageProps } from "../use-workspace";
 
 export function IntegrationsPage({ workspace }: PageProps) {
-  const { token, activeProject, isManager, providers, views } = workspace;
-  const { saveChange, actionProps, busy } = workspace;
+  const { token, activeProject, isManager, providers, views, saveChange, actionProps, busy } =
+    workspace;
 
   const toggleConnection = async (entry: ProviderCatalogEntry) => {
     const existing = activeProject?.integrations.find((item) => item.provider === entry.provider);

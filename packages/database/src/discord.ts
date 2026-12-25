@@ -1,5 +1,10 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import type { DiscordChannelBinding, DiscordLinkCode } from "@kyron/contracts";
+import type {
+  DiscordChannelBinding,
+  DiscordLinkCode,
+  SchedulingRequestRecord,
+  SchedulingResponseAction,
+} from "@kyron/contracts";
 import { ConflictError } from "./access.ts";
 import { type SqlExecutor, withUserContext } from "./migrate.ts";
 import { requireProjectManager, requireProjectWorkspace } from "./project-helpers.ts";
@@ -189,5 +194,70 @@ export async function listProjectDiscordChannels(
       channelId: row.channel_id,
       channelName: row.channel_name,
     }));
+  });
+}
+
+export interface DiscordSchedulingCard {
+  deliveryId: string;
+  requestId: string;
+  projectId: string;
+  projectName: string;
+  organizerName: string;
+  title: string;
+  slotStart: string;
+  slotEnd: string;
+  expiresAt: string;
+  status: SchedulingRequestRecord["status"];
+  requestVersion: number;
+  /** The version that the card asks about. */
+  cardVersion: number;
+  /** What this person answered to that version. */
+  myAction: SchedulingResponseAction | null;
+  /** The person's proven Discord account, or null without one. */
+  discordUserId: string | null;
+}
+
+/**
+ * A Discord card read with the access of the person it was made for. Returns null for anyone else,
+ * and when that person left the project or the project has no connected Discord.
+ */
+export async function findDiscordSchedulingCard(
+  db: SqlExecutor,
+  recipientUserId: string,
+  deliveryId: string,
+): Promise<DiscordSchedulingCard | null> {
+  return withUserContext(db, recipientUserId, async (tx) => {
+    const result = await tx.query<
+      Omit<DiscordSchedulingCard, "slotStart" | "slotEnd" | "expiresAt"> &
+        Record<"slotStart" | "slotEnd" | "expiresAt", Date | string>
+    >(
+      `SELECT d.id AS "deliveryId", r.id AS "requestId", p.id AS "projectId",
+              p.name AS "projectName", organizer.display_name AS "organizerName", r.title,
+              r.slot_start AS "slotStart", r.slot_end AS "slotEnd", r.expires_at AS "expiresAt",
+              r.status, r.version AS "requestVersion", d.request_version AS "cardVersion",
+              answer.action AS "myAction", account.external_id AS "discordUserId"
+       FROM scheduling_deliveries d
+       JOIN scheduling_requests r ON r.id = d.request_id AND r.project_id = d.project_id
+       JOIN projects p ON p.id = r.project_id
+       JOIN users organizer ON organizer.id = r.organizer_id
+       JOIN integrations i
+         ON i.project_id = p.id AND i.provider = 'discord' AND i.status = 'connected'
+       LEFT JOIN scheduling_responses answer
+         ON answer.request_id = r.id AND answer.request_version = d.request_version
+         AND answer.actor_user_id = d.recipient_user_id
+       LEFT JOIN user_identities account
+         ON account.user_id = d.recipient_user_id AND account.provider = 'discord'
+         AND account.verified_at IS NOT NULL
+       WHERE d.id = $1 AND d.recipient_user_id = $2 AND d.channel = 'discord_card'`,
+      [deliveryId, recipientUserId],
+    );
+    const row = result.rows[0];
+    if (!row) return null;
+    return {
+      ...row,
+      slotStart: new Date(row.slotStart).toISOString(),
+      slotEnd: new Date(row.slotEnd).toISOString(),
+      expiresAt: new Date(row.expiresAt).toISOString(),
+    };
   });
 }

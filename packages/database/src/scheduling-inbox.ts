@@ -12,6 +12,7 @@ import { type SqlExecutor, withUserContext } from "./migrate.ts";
 
 export interface CardDeliveryTransport {
   sendCard(params: {
+    deliveryId: string;
     deliveryKey: string;
     requestId: string;
     projectId: string;
@@ -239,6 +240,7 @@ async function deliverPendingSchedulingCardsUnlocked(
     let sent: { externalMessageId: string };
     try {
       sent = await transport.sendCard({
+        deliveryId: row.id,
         deliveryKey: row.delivery_key,
         requestId: row.request_id,
         projectId: row.project_id,

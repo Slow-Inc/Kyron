@@ -25,8 +25,8 @@ const NO_ASSISTANT = "KYRON ยังตอบคำถามไม่ได้ 
 
 const PLAIN_ADDRESS = /^(https?|kyron):\/\/[^\s<>()[\]\\`*|]{1,500}$/;
 
-/** People write the titles, IDs and addresses of sources, and one could hide a link in them. */
-function toPlainText(text: string): string {
+/** People write names, titles, IDs and addresses, and one could hide a link in them. */
+export function toPlainText(text: string): string {
   const letters = Array.from(text.replace(/\s+/g, " "));
   const short = letters.length > 200 ? `${letters.slice(0, 200).join("")}…` : letters.join("");
   return short.replace(/[\\`*_~|<>[\](]/g, "\\$&");

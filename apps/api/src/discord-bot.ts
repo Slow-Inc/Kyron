@@ -1,4 +1,5 @@
 import type { SqlExecutor } from "@kyron/database";
+import type { OpenCodeSessionTransport, UsageQuotaTracker } from "@kyron/opencode-client";
 import {
   ApplicationCommandOptionType,
   ChannelType,
@@ -9,6 +10,7 @@ import {
   GatewayIntentBits,
   type Interaction,
   InteractionContextType,
+  type Message,
   MessageFlags,
   PermissionFlagsBits,
 } from "discord.js";
@@ -17,9 +19,36 @@ import {
   type DiscordCommandEvent,
   runDiscordCommand,
   suggestProjects,
+  TEXT_CHANNEL_ONLY,
 } from "./discord-commands.ts";
+import { answerDiscordQuestion } from "./discord-handler.ts";
+
+export interface DiscordBotDeps {
+  db: SqlExecutor;
+  /** Without it the bot still links accounts and channels, but cannot answer. */
+  transport?: OpenCodeSessionTransport;
+  quota?: UsageQuotaTracker;
+}
+
+const FAILED = "KYRON ทำคำสั่งนี้ไม่สำเร็จ กรุณาลองใหม่";
+const MAX_MESSAGE = 2000;
+/** The most people that Discord lists in one request. */
+const MAX_MEMBERS = 1000;
 
 export const DISCORD_COMMANDS: readonly ChatInputApplicationCommandData[] = [
+  {
+    name: "kyron",
+    description: "ถาม KYRON เรื่องโครงการของห้องนี้ คำตอบเห็นเฉพาะคุณ",
+    contexts: [InteractionContextType.Guild],
+    options: [
+      {
+        type: ApplicationCommandOptionType.String,
+        name: "question",
+        description: "คำถามเรื่องโครงการ",
+        required: true,
+      },
+    ],
+  },
   {
     name: "kyron-link",
     description: "เชื่อมบัญชี Discord นี้กับบัญชี KYRON ของคุณ",
@@ -66,7 +95,26 @@ export function logDiscordError(action: string, error: unknown): void {
   console.error(`Discord ${action} failed: ${error instanceof Error ? error.name : "unknown"}`);
 }
 
-function readCommand({ commandName, options }: ChatInputCommandInteraction): DiscordCommand | null {
+/** Cuts a reply into parts that Discord accepts, at the end of a line where possible. */
+function splitReply(reply: string): string[] {
+  const parts: string[] = [];
+  let rest = reply;
+  while (rest.length > MAX_MESSAGE) {
+    const lineEnd = rest.lastIndexOf("\n", MAX_MESSAGE);
+    const end = lineEnd > 0 ? lineEnd : MAX_MESSAGE;
+    parts.push(rest.slice(0, end));
+    rest = rest.slice(end).trimStart();
+  }
+  return [...parts, rest];
+}
+
+function readCommand({
+  commandName,
+  options,
+}: ChatInputCommandInteraction): DiscordCommand | { name: "ask"; question: string } | null {
+  if (commandName === "kyron") {
+    return { name: "ask", question: options.getString("question", true) };
+  }
   if (commandName === "kyron-link") {
     return { name: "link", code: options.getString("code", true) };
   }
@@ -86,7 +134,76 @@ function readChannel(interaction: ChatInputCommandInteraction): DiscordCommandEv
   return { guildId, channelId, name: channel.name };
 }
 
-export async function handleInteraction(db: SqlExecutor, interaction: Interaction): Promise<void> {
+/** The text of a message without the mention of the bot, or null when it does not ask the bot. */
+function readQuestion({ author, webhookId, system, content, client }: Message): string | null {
+  if (author.bot || webhookId || system) return null;
+  const text = content.replace(new RegExp(`<@!?${client.user?.id}>`, "g"), "");
+  return text === content ? null : text.trim();
+}
+
+/** Everyone but this bot who can read the channel, or null when Discord does not tell. */
+async function listReaders({ channel, client }: Message): Promise<string[] | null> {
+  if (channel.type !== ChannelType.GuildText) return null;
+  try {
+    // Needs the Server Members Intent in the application's settings. The bot does not ask for it
+    // when it connects, because Discord would refuse the whole connection when it is turned off.
+    const [members] = await Promise.all([
+      channel.guild.members.list({ limit: MAX_MEMBERS, cache: false }),
+      // The bot's own copy of the roles, the owner and the permissions can be old after a drop.
+      channel.guild.fetch(),
+      channel.fetch(),
+    ]);
+    if (members.size >= MAX_MEMBERS) return null;
+    return members
+      .filter((member) => channel.permissionsFor(member).has(PermissionFlagsBits.ViewChannel))
+      .map((member) => member.id)
+      .filter((id) => id !== client.user?.id);
+  } catch (error) {
+    logDiscordError("member list", error);
+    return null;
+  }
+}
+
+/** Answers a message that mentions the bot. Everyone in the channel sees the reply. */
+async function handleMessage(deps: DiscordBotDeps, message: Message): Promise<void> {
+  try {
+    const question = readQuestion(message);
+    if (!question) return;
+    let reply: string;
+    try {
+      reply =
+        message.channel.type === ChannelType.GuildText
+          ? await answerDiscordQuestion(deps, {
+              discordUserId: message.author.id,
+              channelId: message.channelId,
+              question,
+              listReaders: () => listReaders(message),
+            })
+          : TEXT_CHANNEL_ONLY;
+    } catch (error) {
+      logDiscordError("answer", error);
+      reply = FAILED;
+    }
+    for (const [index, content] of splitReply(reply).entries()) {
+      await message.reply({
+        content,
+        flags: MessageFlags.SuppressEmbeds,
+        failIfNotExists: false,
+        // Discord sends one message for each nonce, even when two processes answer.
+        nonce: `${message.id}-${index}`,
+        enforceNonce: true,
+      });
+    }
+  } catch (error) {
+    logDiscordError("reply", error);
+  }
+}
+
+export async function handleInteraction(
+  deps: DiscordBotDeps,
+  interaction: Interaction,
+): Promise<void> {
+  const { db } = deps;
   try {
     if (interaction.isAutocomplete()) {
       if (interaction.commandName !== "kyron-channel") return;
@@ -102,27 +219,49 @@ export async function handleInteraction(db: SqlExecutor, interaction: Interactio
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     let reply: string;
     try {
-      reply = await runDiscordCommand(db, {
-        discordUserId: interaction.user.id,
-        channel: readChannel(interaction),
-        canManageChannel:
-          interaction.memberPermissions?.has(PermissionFlagsBits.ManageChannels) ?? false,
-        command,
-      });
+      const discordUserId = interaction.user.id;
+      const channel = readChannel(interaction);
+      if (command.name !== "ask") {
+        reply = await runDiscordCommand(db, {
+          discordUserId,
+          channel,
+          canManageChannel:
+            interaction.memberPermissions?.has(PermissionFlagsBits.ManageChannels) ?? false,
+          command,
+        });
+      } else if (channel) {
+        reply = await answerDiscordQuestion(deps, {
+          discordUserId,
+          channelId: channel.channelId,
+          question: command.question,
+          // The answer is ephemeral, so the sender is its only reader.
+          listReaders: async () => [discordUserId],
+        });
+      } else {
+        reply = TEXT_CHANNEL_ONLY;
+      }
     } catch (error) {
       logDiscordError("command", error);
-      reply = "KYRON ทำคำสั่งนี้ไม่สำเร็จ กรุณาลองใหม่";
+      reply = FAILED;
     }
-    await interaction.editReply(reply);
+    const [first = "", ...rest] = splitReply(reply);
+    await interaction.editReply({ content: first, flags: MessageFlags.SuppressEmbeds });
+    for (const content of rest) {
+      await interaction.followUp({
+        content,
+        flags: MessageFlags.Ephemeral | MessageFlags.SuppressEmbeds,
+      });
+    }
   } catch (error) {
     logDiscordError("reply", error);
   }
 }
 
 /** Sets up the bot. It connects at login, and connects again by itself after a short drop. */
-export function createDiscordBot(db: SqlExecutor): Client {
+export function createDiscordBot(deps: DiscordBotDeps): Client {
   const client = new Client({
-    intents: [GatewayIntentBits.Guilds],
+    // Discord includes the text of a message that mentions the bot without a privileged intent.
+    intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages],
     allowedMentions: { parse: [] },
   });
   client.on(Events.Error, (error) => logDiscordError("client", error));
@@ -132,7 +271,18 @@ export function createDiscordBot(db: SqlExecutor): Client {
   client.on(Events.ShardDisconnect, ({ code }) => {
     console.error(`Discord bot stopped (close code ${code}). Start the API again to reconnect.`);
   });
-  client.on(Events.InteractionCreate, (interaction) => void handleInteraction(db, interaction));
+  client.on(Events.InteractionCreate, (interaction) => void handleInteraction(deps, interaction));
+  const received = new Set<string>();
+  client.on(Events.MessageCreate, (message) => {
+    // Discord can send a message again after a reconnect.
+    if (received.has(message.id)) return;
+    received.add(message.id);
+    for (const id of received) {
+      if (received.size <= 1000) break;
+      received.delete(id);
+    }
+    void handleMessage(deps, message);
+  });
   client.once(Events.ClientReady, async ({ application }) => {
     try {
       // Adds or updates each command by its name, and leaves the application's other commands.

@@ -52,6 +52,7 @@ export {
   createDiscordLinkCode,
   disconnectDiscordChannel,
   disconnectProjectDiscordChannel,
+  findDiscordChannelProject,
   listProjectDiscordChannels,
   redeemDiscordLinkCode,
 } from "./discord.ts";

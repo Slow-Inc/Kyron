@@ -64,7 +64,7 @@ describe("#104: stopping `bun run dev:ai`", () => {
       throw new Error("folder is locked");
     });
     // A program can reject with anything, even with nothing.
-    for (const reason of [undefined, null, "text"]) {
+    for (const reason of [undefined, null, "text", Object.create(null)]) {
       shutdown.onCleanup(() => Promise.reject(reason));
     }
     shutdown.onCleanup(async () => {
@@ -79,6 +79,7 @@ describe("#104: stopping `bun run dev:ai`", () => {
       "Cleanup failed: undefined",
       "Cleanup failed: null",
       "Cleanup failed: text",
+      "Cleanup failed: unknown reason",
     ]);
   });
 

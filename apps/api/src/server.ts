@@ -460,6 +460,9 @@ async function main() {
     console.log("Supabase Auth JWT verification enabled.");
   }
 
+  // The web app and the Discord bot share one AI runtime and one quota for each person.
+  const assistantTransport = selectAssistantTransport(config, createLocalGroundedTransport);
+  const assistantQuota = new UsageQuotaTracker({ maxRuns: 30, windowMs: 60_000 });
   const app = buildApp(config, {
     db,
     sessionSecret: config.KYRON_SESSION_SECRET,
@@ -470,17 +473,22 @@ async function main() {
     freeBusyProvider: isDev ? freeBusyProvider : undefined,
     calendarBookingProvider: isDev ? calendarBookingProvider : undefined,
     schedulingCardTransport: isDev ? schedulingCardTransport : undefined,
-    assistantTransport: selectAssistantTransport(config, createLocalGroundedTransport),
-    assistantQuota: new UsageQuotaTracker({ maxRuns: 30, windowMs: 60_000 }),
+    assistantTransport,
+    assistantQuota,
     documentStorage,
     supabaseAuthVerifier,
   });
   await app.listen({ host: config.API_HOST, port: config.API_PORT });
   console.log(`kyron-api listening on http://${config.API_HOST}:${config.API_PORT}`);
-  const discordBot = config.DISCORD_BOT_TOKEN ? createDiscordBot(db) : undefined;
-  if (pgExecutor || discordBot) {
+  const discord = config.DISCORD_BOT_TOKEN
+    ? {
+        token: config.DISCORD_BOT_TOKEN,
+        bot: createDiscordBot({ db, transport: assistantTransport, quota: assistantQuota }),
+      }
+    : undefined;
+  if (pgExecutor || discord) {
     const shutdown = async () => {
-      await discordBot?.destroy();
+      await discord?.bot.destroy();
       await app.close();
       await pgExecutor?.close();
       process.exit(0);
@@ -488,9 +496,7 @@ async function main() {
     process.once("SIGINT", shutdown);
     process.once("SIGTERM", shutdown);
   }
-  if (discordBot && config.DISCORD_BOT_TOKEN) {
-    await loginDiscordBot(discordBot, config.DISCORD_BOT_TOKEN);
-  }
+  if (discord) await loginDiscordBot(discord.bot, discord.token);
 }
 
 main().catch((error: unknown) => {

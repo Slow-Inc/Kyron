@@ -81,7 +81,8 @@ export async function connectDiscordChannel(
         `INSERT INTO integrations (id, workspace_id, project_id, provider, capabilities, status)
          VALUES ($1, $2, $3, 'discord', ARRAY['chat_qa'], 'connected')
          ON CONFLICT (project_id, provider) DO UPDATE
-           SET status = 'connected', updated_at = now()`,
+           SET status = 'connected', updated_at = now(),
+               capabilities = array_append(array_remove(integrations.capabilities, 'chat_qa'), 'chat_qa')`,
         [`int-${randomUUID()}`, workspaceId, projectId],
       );
       const project = await tx.query<{ name: string }>(`SELECT name FROM projects WHERE id = $1`, [
@@ -128,6 +129,27 @@ export async function disconnectProjectDiscordChannel(
       [channelId, projectId],
     );
     return result.rows.length > 0;
+  });
+}
+
+/**
+ * The project whose questions may be answered in a channel, or null when the channel has none, when
+ * this person is not in the project, or when the project turned its Discord connection off.
+ */
+export async function findDiscordChannelProject(
+  db: SqlExecutor,
+  userId: string,
+  channelId: string,
+): Promise<string | null> {
+  return withUserContext(db, userId, async (tx) => {
+    const result = await tx.query<{ project_id: string }>(
+      `SELECT b.project_id
+       FROM discord_channel_bindings b
+       JOIN integrations i ON i.project_id = b.project_id AND i.provider = 'discord'
+       WHERE b.channel_id = $1 AND i.status = 'connected' AND 'chat_qa' = ANY(i.capabilities)`,
+      [channelId],
+    );
+    return result.rows[0]?.project_id ?? null;
   });
 }
 

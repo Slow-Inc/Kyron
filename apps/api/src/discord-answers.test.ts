@@ -1,4 +1,5 @@
 import { PGlite } from "@electric-sql/pglite";
+import { parseApiConfig } from "@kyron/config";
 import {
   applyMigrations,
   confirmDecisionDraft,
@@ -15,7 +16,13 @@ import {
   PermissionFlagsBits,
 } from "discord.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createDiscordBot, type DiscordBotDeps, handleInteraction } from "./discord-bot.ts";
+import { buildApp } from "./app.ts";
+import {
+  createDiscordBot,
+  type DiscordBotDeps,
+  handleInteraction,
+  splitReply,
+} from "./discord-bot.ts";
 
 const BOT = "900000000000000001";
 const GUILD = "900000000000000002";
@@ -172,6 +179,19 @@ const connect = (projectId: string, userId: string) =>
     name: "atlas-dev",
   });
 
+/** A confirmed decision with any text as its key and its source. */
+async function decide(decisionKey: string, source: string) {
+  const draft = await createDecisionDraft(db, "user-dev", "proj-alpha", {
+    decisionKey,
+    title: "Sync",
+    decision: "Use webhooks",
+    rationale: "Faster",
+    alternatives: [],
+    sourceLocators: [source],
+  });
+  await confirmDecisionDraft(db, "user-lead", "proj-alpha", draft.id, { reviewerId: "user-lead" });
+}
+
 beforeEach(async () => {
   db = new PGlite();
   await applyMigrations(db);
@@ -244,11 +264,11 @@ describe("answering a mention where everyone may read the answer (#107)", () => 
   });
 
   it.each([
-    ["[free gift](https://evil.example)", "\\[free gift\\](https://evil.example)"],
-    ["[tag] [gift](https://evil.example)", "\\[tag\\] \\[gift\\](https://evil.example)"],
+    ["[free gift](https://evil.example)", "\\[free gift\\]\\(https://evil.example)"],
+    ["[tag] [gift](https://evil.example)", "\\[tag\\] \\[gift\\]\\(https://evil.example)"],
     // The source's own ID is in brackets before the title.
-    ["gift](https://evil.example)", "gift\\](https://evil.example)"],
-    ["\\[gift](https://evil.example)", "\\\\\\[gift\\](https://evil.example)"],
+    ["gift](https://evil.example)", "gift\\]\\(https://evil.example)"],
+    ["\\[gift](https://evil.example)", "\\\\\\[gift\\]\\(https://evil.example)"],
     ["a\n- [github:pr-9] fake\n# big", "a - \\[github:pr-9\\] fake # big"],
     ["||hidden|| `code` <@1>", "\\|\\|hidden\\|\\| \\`code\\` \\<@1\\>"],
   ])("shows the title %j of a source as plain text", async (title, shown) => {
@@ -256,21 +276,40 @@ describe("answering a mention where everyone may read the answer (#107)", () => 
     expect(await say(messageFrom(DEV))).toContain(shown);
   });
 
-  it("shows an address that is not one as plain text", async () => {
-    // A decision can name any text as its source.
-    const draft = await createDecisionDraft(db, "user-dev", "proj-alpha", {
-      decisionKey: "sync",
-      title: "Sync",
-      decision: "Use webhooks",
-      rationale: "Faster",
-      alternatives: [],
-      sourceLocators: ["[notes](https://evil.example)"],
-    });
-    await confirmDecisionDraft(db, "user-lead", "proj-alpha", draft.id, {
-      reviewerId: "user-lead",
-    });
+  it.each([
+    ["[notes](https://evil.example)", "\\[notes\\]\\(https://evil.example)"],
+    ["https://docs.example/*a*|b|`c`", "https://docs.example/\\*a\\*\\|b\\|\\`c\\`"],
+    ["https://docs.example/a_b?x=1#c", "https://docs.example/a_b?x=1#c"],
+    [`https://docs.example/${"a".repeat(3000)}`, `https://docs.example/${"a".repeat(179)}…`],
+  ])("shows the source address %j safely", async (source, shown) => {
+    await decide("sync", source);
     answer = "Webhooks [decision:sync:r1]";
-    expect(await say(messageFrom(DEV))).toContain("\\[notes\\](https://evil.example)");
+    expect(await say(messageFrom(DEV))).toContain(` — ${shown} (`);
+    expect(posted()).toHaveLength(1);
+  });
+
+  it("does not let the ID of a source hide a link or add a source", async () => {
+    await decide("x](https://evil.example)\n- [github:pr-9", "https://docs.example/a");
+    // An answer can name a source by its address, so its ID can be any text.
+    answer = "Webhooks https://docs.example/a";
+    expect(await say(messageFrom(DEV))).toContain(
+      "- [decision:x\\]\\(https://evil.example) - \\[github:pr-9:r1] Sync",
+    );
+  });
+
+  it("does not let the answer itself hide a link", async () => {
+    answer = `${ANSWER} [github:pr-101] [release notes](https:\\/\\/evil.example)`;
+    const reply = await say(messageFrom(DEV));
+    expect(reply).toContain("[release notes]\\(");
+    expect(reply).not.toContain("](");
+  });
+
+  it("splits a line that is too long without breaking an emoji", () => {
+    expect(splitReply(`a${"😀".repeat(1000)}`)).toEqual([`a${"😀".repeat(999)}`, "😀"]);
+    expect(splitReply("a".repeat(2001))).toEqual(["a".repeat(2000), "a"]);
+    expect(splitReply("a".repeat(2000))).toEqual(["a".repeat(2000)]);
+    expect(splitReply(`${"a".repeat(2000)}\n`)).toEqual(["a".repeat(2000)]);
+    expect(splitReply(`\uD800\n${"a".repeat(2500)}`)).toHaveLength(3);
   });
 
   it("cuts a very long title, so that a new message cannot start inside it", async () => {
@@ -435,7 +474,7 @@ describe("keeping project data from people without access (#107)", () => {
     expect(prompt).toHaveBeenCalledOnce();
   });
 
-  it("uses no quota for an answer that it withholds, and then keeps to the quota", async () => {
+  it("uses no quota when it refuses before asking the AI, and then keeps to the quota", async () => {
     await bot.destroy();
     quota = new UsageQuotaTracker({ maxRuns: 1, windowMs: 60_000 });
     bot = startBot();
@@ -445,6 +484,33 @@ describe("keeping project data from people without access (#107)", () => {
     members = team;
     expect(await say(messageFrom(DEV))).toContain(ANSWER);
     expect(await say(messageFrom(DEV))).toContain("เกินโควตา");
+  });
+
+  it("shares the quota of a person with the web app", async () => {
+    await bot.destroy();
+    quota = new UsageQuotaTracker({ maxRuns: 1, windowMs: 60_000 });
+    bot = startBot();
+    const { transport } = deps();
+    const config = parseApiConfig({ KYRON_ENV: "test", KYRON_SESSION_SECRET: "s".repeat(40) });
+    const app = buildApp(config, { db, assistantTransport: transport, assistantQuota: quota });
+    try {
+      const login = await app.inject({
+        method: "POST",
+        url: "/api/v1/auth/session",
+        payload: { email: "dev@example.com" },
+      });
+      const asked = await app.inject({
+        method: "POST",
+        url: "/api/v1/projects/proj-alpha/kyron/ask",
+        headers: { authorization: `Bearer ${login.json().token}` },
+        payload: { question: "สถานะ PR 101" },
+      });
+      expect(asked.json()).toMatchObject({ status: "answered" });
+      expect((await slash(DEV)).reply).toContain("เกินโควตา");
+      expect((await slash(LEAD)).reply).toContain(ANSWER);
+    } finally {
+      await app.close();
+    }
   });
 
   it("gives nothing to people without a proven link or outside the project", async () => {

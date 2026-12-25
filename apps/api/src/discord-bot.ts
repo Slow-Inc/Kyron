@@ -96,16 +96,18 @@ export function logDiscordError(action: string, error: unknown): void {
 }
 
 /** Cuts a reply into parts that Discord accepts, at the end of a line where possible. */
-function splitReply(reply: string): string[] {
+export function splitReply(reply: string): string[] {
   const parts: string[] = [];
   let rest = reply;
   while (rest.length > MAX_MESSAGE) {
     const lineEnd = rest.lastIndexOf("\n", MAX_MESSAGE);
-    const end = lineEnd > 0 ? lineEnd : MAX_MESSAGE;
+    let end = lineEnd > 0 ? lineEnd : MAX_MESSAGE;
+    // An emoji can take two places. Do not cut between them.
+    if (lineEnd <= 0 && /[\uD800-\uDBFF]/.test(rest.charAt(end - 1))) end -= 1;
     parts.push(rest.slice(0, end));
     rest = rest.slice(end).trimStart();
   }
-  return [...parts, rest];
+  return rest ? [...parts, rest] : parts;
 }
 
 function readCommand({

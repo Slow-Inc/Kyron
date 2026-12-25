@@ -21,12 +21,13 @@ const WITHHELD =
   "งดตอบในห้องนี้ เพราะมีคนที่อ่านห้องได้แต่ไม่มีสิทธิ์ดูโครงการ หรือตรวจไม่ได้ว่าใครอ่านห้องนี้ได้บ้าง ใช้ /kyron เพื่อรับคำตอบที่เห็นเฉพาะคุณ";
 const NO_ASSISTANT = "KYRON ยังตอบคำถามไม่ได้ เพราะ server ยังไม่ได้ตั้งค่า AI";
 
-const PLAIN_ADDRESS = /^(https?|kyron):\/\/[^\s<>()[\]]+$/;
+const PLAIN_ADDRESS = /^(https?|kyron):\/\/[^\s<>()[\]\\`*|]{1,500}$/;
 
-/** Titles come from GitHub and documents. Without this, one could hide a link or add a source. */
-function toPlainText(title: string): string {
-  const short = Array.from(title.replace(/\s+/g, " ")).slice(0, 200).join("");
-  return short.replace(/[\\`*_~|<>[\]]/g, "\\$&");
+/** People write the titles, IDs and addresses of sources, and one could hide a link in them. */
+function toPlainText(text: string): string {
+  const letters = Array.from(text.replace(/\s+/g, " "));
+  const short = letters.length > 200 ? `${letters.slice(0, 200).join("")}…` : letters.join("");
+  return short.replace(/[\\`*_~|<>[\](]/g, "\\$&");
 }
 
 /** Answers a question from a connected channel, only when every reader may see the project. */
@@ -75,8 +76,11 @@ export async function answerDiscordQuestion(
 
   const citations = result.citations.map((citation) => ({
     ...citation,
+    id: toPlainText(citation.id),
     label: toPlainText(citation.label),
     url: PLAIN_ADDRESS.test(citation.url) ? citation.url : toPlainText(citation.url),
   }));
-  return formatCitedReply(result.answer, citations, result.observedAt);
+  // The same for the answer, because a model can repeat what it read.
+  const answer = result.answer.replaceAll("](", "]\\(");
+  return formatCitedReply(answer, citations, result.observedAt);
 }

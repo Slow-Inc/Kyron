@@ -480,9 +480,10 @@ async function main() {
   });
   await app.listen({ host: config.API_HOST, port: config.API_PORT });
   console.log(`kyron-api listening on http://${config.API_HOST}:${config.API_PORT}`);
-  const discord = config.DISCORD_BOT_TOKEN
+  const token = config.DISCORD_BOT_TOKEN;
+  const discord = token
     ? {
-        token: config.DISCORD_BOT_TOKEN,
+        token,
         bot: createDiscordBot({ db, transport: assistantTransport, quota: assistantQuota }),
       }
     : undefined;

@@ -1,5 +1,7 @@
 import {
+  areProjectMembers,
   findDiscordChannelProject,
+  resolveDiscordUsers,
   resolveUserByIdentity,
   type SqlExecutor,
 } from "@kyron/database";
@@ -42,21 +44,10 @@ export async function answerDiscordQuestion(
   if (!projectId) return NOT_CONNECTED;
   if (!transport) return NO_ASSISTANT;
 
-  /** The KYRON users who can read the answer, or null unless all of them may see the project. */
-  const findAudience = async (): Promise<string[] | null> => {
-    const userIds: string[] = [];
-    for (const reader of (await listReaders()) ?? []) {
-      const user = await resolveUserByIdentity(db, "discord", reader);
-      if (!user || (await findDiscordChannelProject(db, user.id, channelId)) !== projectId) {
-        return null;
-      }
-      userIds.push(user.id);
-    }
-    return userIds.length > 0 ? userIds : null;
-  };
-  const audienceUserIds = await findAudience();
-  if (!audienceUserIds) return WITHHELD;
+  /** The KYRON users who can read the answer, or none when one of them is not known. */
+  const findAudience = async () => resolveDiscordUsers(db, (await listReaders()) ?? []);
 
+  // It withholds the answer when there is no audience, or when someone in it is not in the project.
   const result = await askKyron({
     db,
     transport,
@@ -66,13 +57,15 @@ export async function answerDiscordQuestion(
     conversationId: `discord:${channelId}`,
     question,
     channel: "shared",
-    audienceUserIds,
+    audienceUserIds: await findAudience(),
   });
   if (result.status === "withheld_private") return WITHHELD;
   if (result.status === "rejected") return result.safeMessage;
 
   // An answer can take most of a minute, and people, access or the connection may have changed.
-  if (!(await findAudience())) return WITHHELD;
+  const audience = await findAudience();
+  if ((await findDiscordChannelProject(db, asker.id, channelId)) !== projectId) return WITHHELD;
+  if (!(await areProjectMembers(db, asker.id, projectId, audience))) return WITHHELD;
 
   const citations = result.citations.map((citation) => ({
     ...citation,

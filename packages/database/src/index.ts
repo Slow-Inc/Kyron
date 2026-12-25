@@ -1,5 +1,6 @@
 export {
   AccessDeniedError,
+  areProjectMembers,
   ConflictError,
   findUserByEmail,
   linkUserIdentity,
@@ -55,6 +56,7 @@ export {
   findDiscordChannelProject,
   listProjectDiscordChannels,
   redeemDiscordLinkCode,
+  resolveDiscordUsers,
 } from "./discord.ts";
 export {
   chunkDocumentContent,

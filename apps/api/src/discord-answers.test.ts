@@ -271,6 +271,7 @@ describe("answering a mention where everyone may read the answer (#107)", () => 
     ["\\[gift](https://evil.example)", "\\\\\\[gift\\]\\(https://evil.example)"],
     ["a\n- [github:pr-9] fake\n# big", "a - \\[github:pr-9\\] fake # big"],
     ["||hidden|| `code` <@1>", "\\|\\|hidden\\|\\| \\`code\\` \\<@1\\>"],
+    ["__big__ ~~old~~", "\\_\\_big\\_\\_ \\~\\~old\\~\\~"],
   ])("shows the title %j of a source as plain text", async (title, shown) => {
     await db.query("UPDATE github_activity_items SET title = $1", [title]);
     expect(await say(messageFrom(DEV))).toContain(shown);
@@ -390,6 +391,33 @@ describe("keeping project data from people without access (#107)", () => {
       await expectWithheld();
     }
     expect(prompt).not.toHaveBeenCalled();
+  });
+
+  it("checks many readers with as few queries as two, and still finds the one without access", async () => {
+    const team = members;
+    const query = vi.spyOn(db, "query");
+    await say(messageFrom(DEV));
+    const queries = query.mock.calls.length;
+
+    await db.exec(`
+      INSERT INTO users (id, email, display_name)
+        SELECT 'user-' || n, n || '@example.com', 'User ' || n FROM generate_series(1, 300) n;
+      INSERT INTO user_identities (id, user_id, provider, external_id, verified_at)
+        SELECT 'ident-' || n, 'user-' || n, 'discord', '5' || n, now()
+        FROM generate_series(1, 300) n;
+      INSERT INTO project_memberships (id, workspace_id, project_id, user_id, role)
+        SELECT 'member-' || n, 'ws-1', 'proj-alpha', 'user-' || n, 'member'
+        FROM generate_series(1, 300) n;
+    `);
+    const more = Array.from({ length: 300 }, (_, n) => ({ id: `5${n + 1}`, roles: [TEAM_ROLE] }));
+    members = [...team, ...more];
+    query.mockClear();
+    expect(await say(messageFrom(DEV))).toContain(ANSWER);
+    expect(query.mock.calls.length).toBe(queries);
+
+    await db.exec(`UPDATE project_memberships SET revoked_at = now() WHERE id = 'member-150'`);
+    await expectWithheld();
+    expect(prompt).toHaveBeenCalledTimes(2);
   });
 
   it("counts the server's owner as a reader", async () => {
@@ -545,6 +573,9 @@ describe("keeping project data from people without access (#107)", () => {
     expect((await slash(DEV)).reply).toContain(ANSWER);
     const saved = await db.query("SELECT capabilities FROM integrations");
     expect(saved.rows).toEqual([{ capabilities: ["meeting_capture", "chat_qa"] }]);
+    // Connecting again does not add it twice.
+    await connect("proj-alpha", "user-lead");
+    expect((await db.query("SELECT capabilities FROM integrations")).rows).toEqual(saved.rows);
   });
 
   it("gives nothing to a mention in a thread", async () => {
@@ -575,7 +606,10 @@ describe("answering /kyron to the sender alone (#107)", () => {
     const { reply, editReply } = await slash(DEV);
     expect(reply).toContain(ANSWER);
     expect(reply).toContain(SOURCE);
-    expect(editReply.mock.calls[0]?.[0]).toMatchObject({ flags: 4 });
+    expect(editReply.mock.calls[0]?.[0]).toMatchObject({
+      flags: 4,
+      allowedMentions: { parse: [] },
+    });
     expect(bot.rest.get).not.toHaveBeenCalled();
   });
 
@@ -584,7 +618,19 @@ describe("answering /kyron to the sender alone (#107)", () => {
     const { followUp } = await slash(DEV);
     expect(followUp).toHaveBeenCalledOnce();
     // 64 hides the message from everyone else, and 4 hides link previews.
-    expect(followUp.mock.calls[0]?.[0].flags).toBe(68);
+    expect(followUp.mock.calls[0]?.[0]).toMatchObject({
+      flags: 68,
+      allowedMentions: { parse: [] },
+    });
+  });
+
+  it("asks for a question when there is only space, without using the quota", async () => {
+    quota = new UsageQuotaTracker({ maxRuns: 1, windowMs: 60_000 });
+    expect((await slash(DEV, { options: { getString: () => " \n " } })).reply).toContain(
+      "พิมพ์คำถาม",
+    );
+    expect(prompt).not.toHaveBeenCalled();
+    expect((await slash(DEV)).reply).toContain(ANSWER);
   });
 
   it("works only in a server text channel", async () => {

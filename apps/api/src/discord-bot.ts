@@ -13,6 +13,7 @@ import {
   type Message,
   MessageFlags,
   PermissionFlagsBits,
+  type TextChannel,
 } from "discord.js";
 import {
   type DiscordCommand,
@@ -30,6 +31,7 @@ export interface DiscordBotDeps {
   quota?: UsageQuotaTracker;
 }
 
+const NO_QUESTION = "พิมพ์คำถามเรื่องโครงการหลัง /kyron";
 const FAILED = "KYRON ทำคำสั่งนี้ไม่สำเร็จ กรุณาลองใหม่";
 const MAX_MESSAGE = 2000;
 /** The most people that Discord lists in one request. */
@@ -115,7 +117,7 @@ function readCommand({
   options,
 }: ChatInputCommandInteraction): DiscordCommand | { name: "ask"; question: string } | null {
   if (commandName === "kyron") {
-    return { name: "ask", question: options.getString("question", true) };
+    return { name: "ask", question: options.getString("question", true).trim() };
   }
   if (commandName === "kyron-link") {
     return { name: "link", code: options.getString("code", true) };
@@ -144,8 +146,7 @@ function readQuestion({ author, webhookId, system, content, client }: Message): 
 }
 
 /** Everyone but this bot who can read the channel, or null when Discord does not tell. */
-async function listReaders({ channel, client }: Message): Promise<string[] | null> {
-  if (channel.type !== ChannelType.GuildText) return null;
+async function listReaders(channel: TextChannel): Promise<string[] | null> {
   try {
     // Needs the Server Members Intent in the application's settings. The bot does not ask for it
     // when it connects, because Discord would refuse the whole connection when it is turned off.
@@ -159,7 +160,7 @@ async function listReaders({ channel, client }: Message): Promise<string[] | nul
     return members
       .filter((member) => channel.permissionsFor(member).has(PermissionFlagsBits.ViewChannel))
       .map((member) => member.id)
-      .filter((id) => id !== client.user?.id);
+      .filter((id) => id !== channel.client.user.id);
   } catch (error) {
     logDiscordError("member list", error);
     return null;
@@ -171,15 +172,16 @@ async function handleMessage(deps: DiscordBotDeps, message: Message): Promise<vo
   try {
     const question = readQuestion(message);
     if (!question) return;
+    const { channel } = message;
     let reply: string;
     try {
       reply =
-        message.channel.type === ChannelType.GuildText
+        channel.type === ChannelType.GuildText
           ? await answerDiscordQuestion(deps, {
               discordUserId: message.author.id,
               channelId: message.channelId,
               question,
-              listReaders: () => listReaders(message),
+              listReaders: () => listReaders(channel),
             })
           : TEXT_CHANNEL_ONLY;
     } catch (error) {
@@ -231,6 +233,8 @@ export async function handleInteraction(
             interaction.memberPermissions?.has(PermissionFlagsBits.ManageChannels) ?? false,
           command,
         });
+      } else if (!command.question) {
+        reply = NO_QUESTION;
       } else if (channel) {
         reply = await answerDiscordQuestion(deps, {
           discordUserId,
@@ -247,11 +251,17 @@ export async function handleInteraction(
       reply = FAILED;
     }
     const [first = "", ...rest] = splitReply(reply);
-    await interaction.editReply({ content: first, flags: MessageFlags.SuppressEmbeds });
+    const allowedMentions = { parse: [] };
+    await interaction.editReply({
+      content: first,
+      flags: MessageFlags.SuppressEmbeds,
+      allowedMentions,
+    });
     for (const content of rest) {
       await interaction.followUp({
         content,
         flags: MessageFlags.Ephemeral | MessageFlags.SuppressEmbeds,
+        allowedMentions,
       });
     }
   } catch (error) {

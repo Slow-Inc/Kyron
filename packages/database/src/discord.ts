@@ -52,6 +52,23 @@ export async function redeemDiscordLinkCode(
   });
 }
 
+/** The KYRON users of these Discord accounts, or none when any account has no proven link. */
+export async function resolveDiscordUsers(
+  db: SqlExecutor,
+  discordUserIds: readonly string[],
+): Promise<string[]> {
+  return withUserContext(db, null, async (tx) => {
+    const result = await tx.query<{ id: string | null }>(
+      `SELECT u.id
+       FROM unnest($1::text[]) AS account(id)
+       LEFT JOIN LATERAL kyron_resolve_user_by_identity('discord', account.id) AS u ON true`,
+      [[...discordUserIds]],
+    );
+    const userIds = result.rows.flatMap(({ id }) => id ?? []);
+    return userIds.length === result.rows.length ? userIds : [];
+  });
+}
+
 /**
  * Connects a channel to one project and returns the project's name. A channel of another project
  * must be disconnected first.

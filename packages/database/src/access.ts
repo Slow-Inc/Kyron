@@ -107,6 +107,32 @@ export async function findUserByEmail(
   return { id: row.id, email: row.email, displayName: row.display_name };
 }
 
+/**
+ * True only when there is at least one person and all of them are in the project. The actor must be
+ * in the project too, because only its members can see who else is.
+ */
+export async function areProjectMembers(
+  db: SqlExecutor,
+  actorUserId: string,
+  projectId: string,
+  userIds: readonly string[],
+): Promise<boolean> {
+  if (userIds.length === 0) return false;
+  return withUserContext(db, actorUserId, async (tx) => {
+    const result = await tx.query(
+      `SELECT person.id
+       FROM unnest($1::text[]) AS person(id)
+       WHERE NOT EXISTS (
+         SELECT 1 FROM project_memberships m
+         WHERE m.project_id = $2 AND m.user_id = person.id AND m.revoked_at IS NULL
+       )
+       LIMIT 1`,
+      [[...userIds], projectId],
+    );
+    return result.rows.length === 0;
+  });
+}
+
 export async function listAccessibleProjects(
   db: SqlExecutor,
   userId: string,

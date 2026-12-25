@@ -1,5 +1,10 @@
 import { PGlite } from "@electric-sql/pglite";
-import { applyMigrations, connectDiscordChannel } from "@kyron/database";
+import {
+  applyMigrations,
+  confirmDecisionDraft,
+  connectDiscordChannel,
+  createDecisionDraft,
+} from "@kyron/database";
 import { UsageQuotaTracker } from "@kyron/opencode-client";
 import {
   ChannelType,
@@ -249,6 +254,33 @@ describe("answering a mention where everyone may read the answer (#107)", () => 
   ])("shows the title %j of a source as plain text", async (title, shown) => {
     await db.query("UPDATE github_activity_items SET title = $1", [title]);
     expect(await say(messageFrom(DEV))).toContain(shown);
+  });
+
+  it("shows an address that is not one as plain text", async () => {
+    // A decision can name any text as its source.
+    const draft = await createDecisionDraft(db, "user-dev", "proj-alpha", {
+      decisionKey: "sync",
+      title: "Sync",
+      decision: "Use webhooks",
+      rationale: "Faster",
+      alternatives: [],
+      sourceLocators: ["[notes](https://evil.example)"],
+    });
+    await confirmDecisionDraft(db, "user-lead", "proj-alpha", draft.id, {
+      reviewerId: "user-lead",
+    });
+    answer = "Webhooks [decision:sync:r1]";
+    expect(await say(messageFrom(DEV))).toContain("\\[notes\\](https://evil.example)");
+  });
+
+  it("cuts a very long title, so that a new message cannot start inside it", async () => {
+    await db.query("UPDATE github_activity_items SET title = $1", ["😀".repeat(3000)]);
+    const reply = await say(messageFrom(DEV));
+    expect(posted()).toHaveLength(1);
+    expect(reply).toContain(`${"😀".repeat(190)}`);
+    // No half of an emoji is left.
+    expect(reply).not.toMatch(/\p{Surrogate}/u);
+    expect(reply).toContain(SOURCE);
   });
 
   it("answers a message once, also when Discord sends it again", async () => {

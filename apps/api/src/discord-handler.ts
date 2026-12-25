@@ -21,9 +21,12 @@ const WITHHELD =
   "งดตอบในห้องนี้ เพราะมีคนที่อ่านห้องได้แต่ไม่มีสิทธิ์ดูโครงการ หรือตรวจไม่ได้ว่าใครอ่านห้องนี้ได้บ้าง ใช้ /kyron เพื่อรับคำตอบที่เห็นเฉพาะคุณ";
 const NO_ASSISTANT = "KYRON ยังตอบคำถามไม่ได้ เพราะ server ยังไม่ได้ตั้งค่า AI";
 
+const PLAIN_ADDRESS = /^(https?|kyron):\/\/[^\s<>()[\]]+$/;
+
 /** Titles come from GitHub and documents. Without this, one could hide a link or add a source. */
 function toPlainText(title: string): string {
-  return title.replace(/\s+/g, " ").replace(/[\\`*_~|<>[\]]/g, "\\$&");
+  const short = Array.from(title.replace(/\s+/g, " ")).slice(0, 200).join("");
+  return short.replace(/[\\`*_~|<>[\]]/g, "\\$&");
 }
 
 /** Answers a question from a connected channel, only when every reader may see the project. */
@@ -73,6 +76,7 @@ export async function answerDiscordQuestion(
   const citations = result.citations.map((citation) => ({
     ...citation,
     label: toPlainText(citation.label),
+    url: PLAIN_ADDRESS.test(citation.url) ? citation.url : toPlainText(citation.url),
   }));
   return formatCitedReply(result.answer, citations, result.observedAt);
 }

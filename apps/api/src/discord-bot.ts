@@ -124,8 +124,8 @@ export function createDiscordBot(db: SqlExecutor): Client {
   });
   client.on(Events.Error, (error) => logDiscordError("client", error));
   client.on(Events.ShardError, (error) => logDiscordError("connection", error));
-  // discord.js sends this only when it will not connect again, for example after the token was
-  // replaced. A short drop sends ShardReconnecting instead.
+  // discord.js sends this only for its UNRECOVERABLE_CLOSE_CODES, when it will not connect again,
+  // for example after the token was replaced. A short drop sends ShardReconnecting instead.
   client.on(Events.ShardDisconnect, ({ code }) => {
     console.error(`Discord bot stopped (close code ${code}). Start the API again to reconnect.`);
   });

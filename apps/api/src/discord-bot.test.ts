@@ -184,6 +184,11 @@ describe("Discord commands from Discord to KYRON (#107)", () => {
       const logged = log.mock.calls.flat().join("\n");
       expect(logged).toContain("login failed");
       expect(logged).not.toContain("secret-token");
+
+      // The setup runbook tells people to look for this code from discord.js.
+      vi.mocked(bot.login).mockRestore();
+      await loginDiscordBot(bot, "");
+      expect(log).toHaveBeenLastCalledWith(expect.stringContaining("[TokenInvalid]"));
     } finally {
       await bot.destroy();
     }

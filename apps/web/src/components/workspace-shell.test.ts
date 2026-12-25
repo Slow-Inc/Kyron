@@ -446,10 +446,16 @@ describe("connecting Discord", () => {
   });
 
   it("explains why there is no code", async () => {
-    api["POST /identities/discord/code"] = () => Response.json({ error: "x" }, { status: 503 });
     await signIn("onboarding");
-    await click(button("ขอรหัสเชื่อม Discord", main()));
-    expect(document.body.textContent).toContain("ยังไม่ได้ตั้งค่า Discord bot");
+    for (const [reply, reason] of [
+      [() => Response.json({ error: "x" }, { status: 503 }), "ยังไม่ได้ตั้งค่า Discord bot"],
+      [() => Response.json({ error: "x" }, { status: 500 }), "ขอรหัสไม่สำเร็จ"],
+      [() => Promise.reject(new TypeError("offline")), "เชื่อมต่อ API ไม่สำเร็จ"],
+    ] as const) {
+      api["POST /identities/discord/code"] = reply;
+      await click(button("ขอรหัสเชื่อม Discord", main()));
+      expect(document.body.textContent).toContain(reason);
+    }
   });
 
   it("lists the project's channels and removes one after a confirmation", async () => {

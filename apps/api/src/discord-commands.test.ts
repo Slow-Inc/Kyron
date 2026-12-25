@@ -89,6 +89,16 @@ describe("proving a Discord account (#107)", () => {
     expect(await linkedUser("disc-dev")).toBe("user-dev");
   });
 
+  it("replaces the person's Discord account and keeps their other accounts", async () => {
+    await db.exec(`INSERT INTO user_identities (id, user_id, provider, external_id, verified_at)
+      VALUES ('ident-gh', 'user-dev', 'github', 'gh-dev', now())`);
+    await link("user-dev", "disc-old");
+    await link("user-dev", "disc-new");
+    expect(await linkedUser("disc-old")).toBeUndefined();
+    expect(await linkedUser("disc-new")).toBe("user-dev");
+    expect((await resolveUserByIdentity(db, "github", "gh-dev"))?.id).toBe("user-dev");
+  });
+
   it("reads O as 0, and I and L as 1", async () => {
     await requestCode("user-dev");
     await db.exec(`UPDATE discord_link_codes SET code_hash = encode(sha256('0101ABCDEF'), 'hex')`);
@@ -278,7 +288,7 @@ describe("mapping a Discord channel to a project (#107)", () => {
       { name: "Atlas Auth", value: "proj-alpha" },
       { name: "Beacon Billing", value: "proj-beta" },
     ]);
-    expect(await suggestProjects(db, "disc-lead", "beac")).toEqual([
+    expect(await suggestProjects(db, "disc-lead", "  BEAC ")).toEqual([
       { name: "Beacon Billing", value: "proj-beta" },
     ]);
     expect(await suggestProjects(db, "disc-dev", "")).toEqual([]);

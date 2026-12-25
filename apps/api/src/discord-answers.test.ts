@@ -2,6 +2,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { parseApiConfig } from "@kyron/config";
 import {
   applyMigrations,
+  areProjectMembers,
   confirmDecisionDraft,
   connectDiscordChannel,
   createDecisionDraft,
@@ -472,21 +473,35 @@ describe("keeping project data from people without access (#107)", () => {
     expect(prompt).toHaveBeenCalledTimes(3);
   });
 
-  it("withholds when the channel becomes another kind of channel while the answer is made", async () => {
-    whileAnswering = () => {
-      const [channel] = server.channels;
-      if (!channel) throw new Error("no channel");
-      channel.type = ChannelType.GuildAnnouncement;
-      // discord.js now keeps a new object for the channel, and the message still has the old one.
-      const { actions } = bot as unknown as {
-        actions: { ChannelUpdate: { handle: (data: object) => void } };
-      };
+  it("reads a channel again after its type changed while the answer was made", async () => {
+    const { actions } = bot as unknown as {
+      actions: { ChannelUpdate: { handle: (data: object) => void } };
+    };
+    // For each change of type discord.js keeps a new object, and the message still has the old one.
+    const changeTo = (type: ChannelType) => {
+      const channel = Object.assign(server.channels[0] ?? {}, { type });
       actions.ChannelUpdate.handle(structuredClone({ ...channel, guild_id: GUILD }));
-      // Then everyone may read it.
-      channel.permission_overwrites.shift();
+    };
+    // Still a text channel at the end, but now everyone may read it.
+    whileAnswering = () => {
+      changeTo(ChannelType.GuildAnnouncement);
+      changeTo(ChannelType.GuildText);
+      server.channels[0]?.permission_overwrites.shift();
     };
     await expectWithheld();
-    expect(prompt).toHaveBeenCalledOnce();
+
+    server = serverData();
+    changeTo(ChannelType.GuildText);
+    // The same people can read it, but it is not a text channel any more.
+    whileAnswering = () => changeTo(ChannelType.GuildAnnouncement);
+    await expectWithheld();
+    expect(prompt).toHaveBeenCalledTimes(2);
+  });
+
+  it("tells who is in a project only to its members", async () => {
+    const team = ["user-lead", "user-dev"];
+    expect(await areProjectMembers(db, "user-dev", "proj-alpha", team)).toBe(true);
+    expect(await areProjectMembers(db, "user-stranger", "proj-alpha", team)).toBe(false);
   });
 
   it("withholds when access is taken away while the answer is made", async () => {

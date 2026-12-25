@@ -472,6 +472,23 @@ describe("keeping project data from people without access (#107)", () => {
     expect(prompt).toHaveBeenCalledTimes(3);
   });
 
+  it("withholds when the channel becomes another kind of channel while the answer is made", async () => {
+    whileAnswering = () => {
+      const [channel] = server.channels;
+      if (!channel) throw new Error("no channel");
+      channel.type = ChannelType.GuildAnnouncement;
+      // discord.js now keeps a new object for the channel, and the message still has the old one.
+      const { actions } = bot as unknown as {
+        actions: { ChannelUpdate: { handle: (data: object) => void } };
+      };
+      actions.ChannelUpdate.handle(structuredClone({ ...channel, guild_id: GUILD }));
+      // Then everyone may read it.
+      channel.permission_overwrites.shift();
+    };
+    await expectWithheld();
+    expect(prompt).toHaveBeenCalledOnce();
+  });
+
   it("withholds when access is taken away while the answer is made", async () => {
     for (const change of [
       `DELETE FROM project_memberships WHERE user_id = 'user-lead'`,

@@ -150,15 +150,17 @@ async function listReaders(channel: TextChannel): Promise<string[] | null> {
   try {
     // Needs the Server Members Intent in the application's settings. The bot does not ask for it
     // when it connects, because Discord would refuse the whole connection when it is turned off.
-    const [members] = await Promise.all([
+    const [members, , current] = await Promise.all([
       channel.guild.members.list({ limit: MAX_MEMBERS, cache: false }),
       // The bot's own copy of the roles, the owner and the permissions can be old after a drop.
       channel.guild.fetch(),
       channel.fetch(),
     ]);
     if (members.size >= MAX_MEMBERS) return null;
+    // A channel that changed its type is a new object, and the old one is not kept up to date.
+    if (current.type !== ChannelType.GuildText) return null;
     return members
-      .filter((member) => channel.permissionsFor(member).has(PermissionFlagsBits.ViewChannel))
+      .filter((member) => current.permissionsFor(member).has(PermissionFlagsBits.ViewChannel))
       .map((member) => member.id)
       .filter((id) => id !== channel.client.user.id);
   } catch (error) {

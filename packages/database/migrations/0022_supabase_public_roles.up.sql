@@ -1,6 +1,7 @@
 -- KYRON reaches the database only through the API, as kyron_app. Supabase can grant everything
 -- created in this schema to anon and authenticated, the roles its Data API uses, so take those
--- grants away from what exists and from what later migrations create.
+-- grants away from what exists and from what later migrations create. PostgreSQL still lets PUBLIC
+-- run every new function, so a migration that adds one must also revoke that.
 -- This covers everything the runner owns in public, so give KYRON a database of its own.
 -- Does nothing on a database without these roles. service_role is unchanged: its key is a secret.
 DO $$

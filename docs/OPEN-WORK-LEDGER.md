@@ -43,7 +43,7 @@ credential หรือ layer อื่นก่อน) · 🔴 **UNTRACKED** (�
 | **[#105](https://github.com/Slow-Inc/Kyron/issues/105) ซิงก์ GitHub จริงผ่าน GitHub App** | 🟢 | ต้องมี GitHub App credential ตอนลองจริง | เริ่มจาก issue |
 | **[#106](https://github.com/Slow-Inc/Kyron/issues/106) ล็อกอินบนเว็บด้วย Supabase** | 🟢 | ต้องมีโปรเจกต์ Supabase และบัญชีทดสอบตอนลองจริง | เริ่มจาก issue |
 | **[#107](https://github.com/Slow-Inc/Kyron/issues/107) Discord bot ที่ทำงานจริง** | 🟢 | ต้องมี Discord bot token ตอนลองจริง | เริ่มจาก issue |
-| **[#130](https://github.com/Slow-Inc/Kyron/issues/130) ถอนสิทธิ์ของ role สาธารณะใน Supabase** — migration `0022_supabase_public_roles` | 🟡 | แก้แล้ว รอ merge · ยังไม่ได้ตรวจกับโปรเจกต์ Supabase จริง | หลัง merge ให้รัน `bun run db:migrate` กับโปรเจกต์จริง แล้วตรวจด้วยคำสั่งใน [RUNBOOK_SETUP.md](RUNBOOK_SETUP.md) §3 ก่อนเริ่ม #106 |
+| **[#130](https://github.com/Slow-Inc/Kyron/issues/130) ถอนสิทธิ์ของ role สาธารณะใน Supabase** — migration `0022_supabase_public_roles` | 🟡 | แก้แล้ว รอ merge · ยังไม่ได้ตรวจกับโปรเจกต์ Supabase จริง | หลัง merge ให้รัน `bun run db:migrate` กับโปรเจกต์จริง แล้วตรวจด้วยคำสั่งในหัวข้อ "Hosted database (Supabase)" ของ [RUNBOOK_SETUP.md](RUNBOOK_SETUP.md) ก่อนเริ่ม #106 |
 | **[#108](https://github.com/Slow-Inc/Kyron/issues/108) Worker ส่งงานจาก outbox** | 🟢 | การซิงก์ตามเวลารอ #105 | เริ่มจาก issue |
 | **[#109](https://github.com/Slow-Inc/Kyron/issues/109) Google Calendar จริง** | 🟢 | ต้องมี Google OAuth client ตอนลองจริง | เริ่มจาก issue |
 | **[#110](https://github.com/Slow-Inc/Kyron/issues/110) Deploy ขึ้น staging** | 🟡 | รอ developer เลือก host และรอ #106 สำหรับทดสอบล็อกอิน | developer เลือก host · ย้าย `startRuntime` ออกจาก `spikes/opencode/fixture.mjs` ไปไว้กับ agent runtime ก่อนใช้บน host |

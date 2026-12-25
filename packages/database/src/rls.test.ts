@@ -223,25 +223,29 @@ describe("@kyron/database PostgreSQL RLS & migrations (#26)", () => {
     const db = new PGlite();
     try {
       // Like a Supabase project: a runner without superuser rights, default grants to the public
-      // roles, and a table in the same schema that belongs to someone else.
+      // roles, and a table and a function in the same schema that belong to someone else.
       await db.exec(`
         CREATE ROLE anon;
         CREATE ROLE authenticated;
         CREATE ROLE runner CREATEROLE BYPASSRLS;
         CREATE TABLE owned_by_platform (id text);
+        CREATE FUNCTION platform_function() RETURNS int LANGUAGE sql AS 'SELECT 1';
+        REVOKE ALL ON FUNCTION platform_function() FROM PUBLIC;
         ALTER SCHEMA public OWNER TO runner;
         SET ROLE runner;
         ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated;
         ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated;
         ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon, authenticated;
         CREATE SEQUENCE existing_sequence;
+        CREATE VIEW existing_view AS SELECT 1 AS id;
+        CREATE MATERIALIZED VIEW existing_materialized_view AS SELECT 1 AS id;
+        CREATE TABLE existing_partitioned_table (id int) PARTITION BY LIST (id);
       `);
       await applyMigrations(db);
       await db.exec(`
         CREATE TABLE later_table (id text);
         CREATE SEQUENCE later_sequence;
         CREATE FUNCTION later_function() RETURNS int LANGUAGE sql AS 'SELECT 1';
-        REVOKE ALL ON FUNCTION later_function() FROM PUBLIC;
       `);
 
       const reachable = await db.query<{ object: string }>(`
@@ -268,25 +272,17 @@ describe("@kyron/database PostgreSQL RLS & migrations (#26)", () => {
     const db = new PGlite();
     try {
       await applyMigrations(db);
-      const signatures = [
-        "kyron_is_project_member(text)",
-        "kyron_is_project_manager(text)",
-        "kyron_resolve_user_by_identity(text, text)",
-        "kyron_is_project_editor(text)",
-        "kyron_claim_pending_outbox(integer)",
-        "kyron_mark_outbox_delivered(text)",
-        "kyron_record_outbox_attempt(text)",
-        "kyron_list_active_github_bindings(text, text)",
-        "kyron_reconcile_github_webhook_for_project(text, text, text, text, text, text, text, text, text, integer, text, text, text, text, timestamptz)",
-      ];
-
-      for (const sig of signatures) {
-        const priv = await db.query<{ pub: boolean; app: boolean }>(
-          `SELECT has_function_privilege('public', $1, 'EXECUTE') AS pub,
-                  has_function_privilege('kyron_app', $1, 'EXECUTE') AS app`,
-          [sig],
-        );
-        expect(priv.rows[0], `privilege check for ${sig}`).toEqual({ pub: false, app: true });
+      // Read from the database, so a function that a later migration adds is checked too.
+      const functions = await db.query<{ sig: string; pub: boolean; app: boolean }>(`
+        SELECT oid::regprocedure::text AS sig,
+               has_function_privilege('public', oid, 'EXECUTE') AS pub,
+               has_function_privilege('kyron_app', oid, 'EXECUTE') AS app
+        FROM pg_proc
+        WHERE pronamespace = 'public'::regnamespace AND prosecdef
+      `);
+      expect(functions.rows.length).toBeGreaterThanOrEqual(9);
+      for (const { sig, pub, app } of functions.rows) {
+        expect({ pub, app }, `privilege check for ${sig}`).toEqual({ pub: false, app: true });
       }
     } finally {
       await db.close();

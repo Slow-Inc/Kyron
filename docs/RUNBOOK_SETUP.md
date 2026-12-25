@@ -68,7 +68,7 @@ bun run db:migrate
 
 KYRON does not use Supabase's Data API. Migration `0022_supabase_public_roles` removes the rights of `anon` and `authenticated` on every table, sequence and function that the migration user owns in `public`, so another app that reads the same schema through the Data API would stop working. You can also turn the Data API off in the project's settings.
 
-To check a project, run this in the SQL Editor. It should return no KYRON tables or functions:
+To check a project, run this in the SQL Editor. It should return no KYRON tables or functions. If it does, another database user owns them, and that user must revoke the rights:
 
 ```sql
 SELECT oid::regclass::text AS object

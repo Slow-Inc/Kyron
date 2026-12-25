@@ -546,6 +546,20 @@ export const SchedulingRequestStatusSchema = z.enum([
   "conflict",
 ]);
 
+/** The names that people see on the web and on Discord cards. */
+export const SCHEDULING_STATUS_LABELS: Record<
+  z.infer<typeof SchedulingRequestStatusSchema>,
+  string
+> = {
+  pending: "รอตอบรับ",
+  approved: "ตอบรับครบแล้ว รอจอง",
+  discuss: "ขอคุยเพิ่ม",
+  declined: "ปฏิเสธ",
+  booked: "จองแล้ว",
+  expired: "หมดเวลาตอบ",
+  conflict: "เวลาชนกัน",
+};
+
 export const SchedulingResponseActionSchema = z.enum(["accept", "discuss", "decline"]);
 
 export const SchedulingResponseSchema = z.object({

@@ -1,5 +1,5 @@
 import {
-  type SchedulingRequestRecord,
+  SCHEDULING_STATUS_LABELS,
   type SchedulingResponseAction,
   SchedulingResponseActionSchema,
 } from "@kyron/contracts";
@@ -16,16 +16,6 @@ import {
 import { ButtonStyle, ComponentType, MessageFlags } from "discord.js";
 import { LINK_FIRST } from "./discord-commands.ts";
 import { toPlainText } from "./discord-handler.ts";
-
-const STATUS: Record<SchedulingRequestRecord["status"], string> = {
-  pending: "รอตอบรับ",
-  approved: "ตอบรับครบแล้ว รอจอง",
-  discuss: "ขอคุยเพิ่ม",
-  declined: "ปฏิเสธ",
-  booked: "จองแล้ว",
-  expired: "หมดเวลาตอบ",
-  conflict: "เวลาชนกัน",
-};
 
 export const CARD_ACTIONS: Record<SchedulingResponseAction, string> = {
   accept: "ตอบรับ",
@@ -69,7 +59,7 @@ export function formatSchedulingCard(card: DiscordSchedulingCard) {
       `ผู้จัด: ${toPlainText(card.organizerName)}`,
       `เวลา: ${time(card.slotStart)} ถึง ${time(card.slotEnd)}`,
       `ตอบภายใน: ${time(card.expiresAt)}`,
-      `สถานะ: ${STATUS[status]}`,
+      `สถานะ: ${SCHEDULING_STATUS_LABELS[status]}`,
       ...(card.myAction ? [`คำตอบของคุณ: ${CARD_ACTIONS[card.myAction]}`] : []),
     ].join("\n"),
     components: canAnswer

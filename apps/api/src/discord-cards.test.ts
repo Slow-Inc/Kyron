@@ -413,6 +413,21 @@ describe("answering a scheduling card (#107)", () => {
     });
   });
 
+  it.each([
+    ["the status of a closed request, also after its time limit", "status = 'declined'", "ปฏิเสธ"],
+    ["no buttons for a newer version of the request", "version = 2", "รอตอบรับ"],
+  ])("shows %s", async (_name, change, status) => {
+    const { id } = await propose();
+    await deliver(id);
+    const limit = change.startsWith("status") ? ", expires_at = now() - interval '1 minute'" : "";
+    await db.exec(`UPDATE scheduling_requests SET ${change}${limit}`);
+    const { result } = await click(cardOf(DEV), "ตอบรับ");
+    await vi.waitFor(() => expect(result().card).toBeDefined());
+    expect(result().card?.content).toContain(`สถานะ: ${status}`);
+    expect(result().card?.components).toEqual([]);
+    expect(await requestNow(id)).toMatchObject({ responses: [] });
+  });
+
   it("takes a wish to talk without a reason", async () => {
     const { id } = await propose();
     await deliver(id);
@@ -508,6 +523,11 @@ describe("answering a scheduling card (#107)", () => {
       DEV,
       `UPDATE project_memberships SET revoked_at = now() WHERE user_id = 'user-dev'`,
     ],
+    [
+      "a member who is not in the request any more",
+      DEV,
+      `UPDATE scheduling_requests SET participant_ids = array_remove(participant_ids, 'user-dev')`,
+    ],
     ["a project that turned Discord off", DEV, `UPDATE integrations SET status = 'disconnected'`],
   ])("refuses %s and leaves the card alone", async (_name, account, change) => {
     await db.exec(`
@@ -522,6 +542,7 @@ describe("answering a scheduling card (#107)", () => {
     const { result } = await click(card, "ตอบรับ", { account });
     await vi.waitFor(() => expect(result().note).toBeDefined());
     expect(result().note?.flags).toBe(64);
+    expect(result().note?.content).toMatch(/ใช้กับบัญชีของคุณไม่ได้|ยังไม่ได้เชื่อม/);
     expect(result().note?.content).not.toMatch(/Security review|Atlas/);
     expect(result().card).toBeUndefined();
     expect(await requestNow(id)).toMatchObject({ status: "pending", responses: [] });

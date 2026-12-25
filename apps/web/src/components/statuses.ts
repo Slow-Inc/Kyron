@@ -12,6 +12,7 @@ import type {
   SchedulingRequestRecord,
   TaskStatus,
 } from "@kyron/contracts";
+import { SCHEDULING_STATUS_LABELS } from "@kyron/contracts";
 import type { LiveConnectionState } from "../lib/live-refresh";
 import { CheckCircleIcon, ClockIcon, WarningCircleIcon } from "./icons";
 import type { StatusMeta } from "./ui";
@@ -68,13 +69,13 @@ export const DECISION_STATUS: Record<DecisionRecord["status"], StatusMeta> = {
 };
 
 export const SCHEDULING_STATUS: Record<SchedulingRequestRecord["status"], StatusMeta> = {
-  pending: { label: "รอตอบรับ", tone: "warning", icon: ClockIcon },
-  approved: { label: "ตอบรับครบแล้ว รอจอง", tone: "action" },
-  discuss: { label: "ขอคุยเพิ่ม", tone: "warning", icon: ClockIcon },
-  declined: { label: "ปฏิเสธ", tone: "danger" },
-  booked: { label: "จองแล้ว", tone: "success" },
-  expired: { label: "หมดเวลาตอบ", tone: "neutral", icon: ClockIcon },
-  conflict: { label: "เวลาชนกัน", tone: "danger" },
+  pending: { label: SCHEDULING_STATUS_LABELS.pending, tone: "warning", icon: ClockIcon },
+  approved: { label: SCHEDULING_STATUS_LABELS.approved, tone: "action" },
+  discuss: { label: SCHEDULING_STATUS_LABELS.discuss, tone: "warning", icon: ClockIcon },
+  declined: { label: SCHEDULING_STATUS_LABELS.declined, tone: "danger" },
+  booked: { label: SCHEDULING_STATUS_LABELS.booked, tone: "success" },
+  expired: { label: SCHEDULING_STATUS_LABELS.expired, tone: "neutral", icon: ClockIcon },
+  conflict: { label: SCHEDULING_STATUS_LABELS.conflict, tone: "danger" },
 };
 
 export const REVOKED: StatusMeta = { label: "ถูกเพิกถอนสิทธิ์", tone: "danger" };

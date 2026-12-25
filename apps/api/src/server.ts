@@ -28,7 +28,7 @@ import { type OpenCodeSessionTransport, UsageQuotaTracker } from "@kyron/opencod
 import { buildApp } from "./app.ts";
 import { selectAssistantTransport } from "./assistant-transport.ts";
 import { createSupabaseAuthVerifier, type SupabaseAuthVerifier } from "./auth.ts";
-import { createDiscordBot, logDiscordError } from "./discord-bot.ts";
+import { createDiscordBot, loginDiscordBot } from "./discord-bot.ts";
 
 async function createLocalSeededDb(devCalendarSecret?: string) {
   const db = new PGlite();
@@ -488,10 +488,7 @@ async function main() {
     process.once("SIGINT", shutdown);
     process.once("SIGTERM", shutdown);
   }
-  // The web app works without the bot, so a Discord problem must not stop the API.
-  await discordBot
-    ?.login(config.DISCORD_BOT_TOKEN)
-    .catch((error: unknown) => logDiscordError("login", error));
+  if (discordBot) await loginDiscordBot(discordBot, config.DISCORD_BOT_TOKEN);
 }
 
 main().catch((error: unknown) => {

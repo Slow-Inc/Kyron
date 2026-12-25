@@ -47,7 +47,8 @@ export async function runDiscordCommand(
   }
 
   try {
-    await connectDiscordChannel(db, user.id, command.projectId, channel);
+    const project = await connectDiscordChannel(db, user.id, command.projectId, channel);
+    return `ผูกห้องนี้กับโครงการ ${project} แล้ว`;
   } catch (error) {
     if (error instanceof AccessDeniedError) {
       return "เลือกโครงการจากรายการ คุณต้องเป็น Owner หรือ Maintainer ของโครงการนั้น";
@@ -57,10 +58,6 @@ export async function runDiscordCommand(
     }
     throw error;
   }
-  const project = (await listAccessibleProjects(db, user.id)).find(
-    (item) => item.id === command.projectId,
-  );
-  return `ผูกห้องนี้กับโครงการ ${project?.name ?? command.projectId} แล้ว`;
 }
 
 /** The projects that a person may connect, for the list that Discord shows while they type. */

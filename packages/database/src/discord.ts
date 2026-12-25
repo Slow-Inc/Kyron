@@ -52,15 +52,18 @@ export async function redeemDiscordLinkCode(
   });
 }
 
-/** Connects a channel to one project. A channel of another project must be disconnected first. */
+/**
+ * Connects a channel to one project and returns the project's name. A channel of another project
+ * must be disconnected first.
+ */
 export async function connectDiscordChannel(
   db: SqlExecutor,
   userId: string,
   projectId: string,
   channel: { guildId: string; channelId: string; name: string },
-): Promise<void> {
+): Promise<string> {
   try {
-    await withUserContext(db, userId, async (tx) => {
+    return await withUserContext(db, userId, async (tx) => {
       const workspaceId = await requireProjectWorkspace(tx, projectId);
       await requireProjectManager(tx, projectId);
       await tx.query(
@@ -81,6 +84,10 @@ export async function connectDiscordChannel(
            SET status = 'connected', updated_at = now()`,
         [`int-${randomUUID()}`, workspaceId, projectId],
       );
+      const project = await tx.query<{ name: string }>(`SELECT name FROM projects WHERE id = $1`, [
+        projectId,
+      ]);
+      return project.rows[0]?.name ?? projectId;
     });
   } catch (error: unknown) {
     if (error instanceof Error && /discord_channel_bindings_pkey/.test(error.message)) {

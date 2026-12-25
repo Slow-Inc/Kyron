@@ -8,7 +8,12 @@ import {
   PermissionsBitField,
 } from "discord.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createDiscordBot, DISCORD_COMMANDS, handleInteraction } from "./discord-bot.ts";
+import {
+  createDiscordBot,
+  DISCORD_COMMANDS,
+  handleInteraction,
+  loginDiscordBot,
+} from "./discord-bot.ts";
 
 let db: PGlite;
 
@@ -143,12 +148,28 @@ describe("Discord commands from Discord to KYRON (#107)", () => {
       bot.emit(Events.InteractionCreate, wrongCode as unknown as Interaction);
       await vi.waitFor(() => expect(wrongCode.editReply).toHaveBeenCalledOnce());
 
+      bot.emit(Events.Error, new Error("Bad token: secret-token"));
       bot.emit(Events.ShardError, new Error("wss://gateway/?token=secret-token"), 0);
       // 4004: Discord no longer accepts the token, so the bot does not connect again.
       bot.emit(Events.ShardDisconnect, { code: 4004 } as never, 0);
       const logged = log.mock.calls.flat().join("\n");
+      expect(logged).toContain("client failed");
       expect(logged).toContain("connection failed");
       expect(logged).toContain("4004");
+      expect(logged).not.toContain("secret-token");
+    } finally {
+      await bot.destroy();
+    }
+  });
+
+  it("logs a refused login without the token and carries on", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const bot = createDiscordBot(db);
+    try {
+      vi.spyOn(bot, "login").mockRejectedValue(new Error("Refused: secret-token"));
+      await expect(loginDiscordBot(bot, "secret-token")).resolves.toBeUndefined();
+      const logged = log.mock.calls.flat().join("\n");
+      expect(logged).toContain("login failed");
       expect(logged).not.toContain("secret-token");
     } finally {
       await bot.destroy();

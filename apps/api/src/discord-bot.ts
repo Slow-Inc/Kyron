@@ -124,7 +124,8 @@ export function createDiscordBot(db: SqlExecutor): Client {
   });
   client.on(Events.Error, (error) => logDiscordError("client", error));
   client.on(Events.ShardError, (error) => logDiscordError("connection", error));
-  // Discord closed the connection for good, for example because the token was replaced.
+  // discord.js sends this only when it will not connect again, for example after the token was
+  // replaced. A short drop sends ShardReconnecting instead.
   client.on(Events.ShardDisconnect, ({ code }) => {
     console.error(`Discord bot stopped (close code ${code}). Start the API again to reconnect.`);
   });
@@ -139,4 +140,9 @@ export function createDiscordBot(db: SqlExecutor): Client {
     }
   });
   return client;
+}
+
+/** The web app works without the bot, so a login that fails is logged and does not stop the API. */
+export async function loginDiscordBot(bot: Client, token: string | undefined): Promise<void> {
+  await bot.login(token).catch((error: unknown) => logDiscordError("login", error));
 }

@@ -3,7 +3,7 @@ import { parseApiConfig } from "@kyron/config";
 import { applyMigrations, resolveUserByIdentity, withUserContext } from "@kyron/database";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "./app.ts";
-import { issueSessionToken } from "./auth.ts";
+import { issueSessionToken, signProviderIdentity } from "./auth.ts";
 import {
   type DiscordCommand,
   type DiscordCommandEvent,
@@ -89,11 +89,20 @@ describe("proving a Discord account (#107)", () => {
     expect(await linkedUser("disc-dev")).toBe("user-dev");
   });
 
+  it("reads O as 0, and I and L as 1", async () => {
+    await requestCode("user-dev");
+    await db.exec(`UPDATE discord_link_codes SET code_hash = encode(sha256('0101ABCDEF'), 'hex')`);
+    await run({ name: "link", code: "OIolABCDEF" }, { discordUserId: "disc-dev" });
+    expect(await linkedUser("disc-dev")).toBe("user-dev");
+  });
+
   it("refuses a code that was used, replaced, expired or made up", async () => {
     const used = (await requestCode("user-dev")).code;
     await run({ name: "link", code: used }, { discordUserId: "disc-dev" });
     const replaced = (await requestCode("user-dev")).code;
     const expired = (await requestCode("user-dev")).code;
+    // Before anything expires, so only the newer code can be the reason.
+    expect(await run({ name: "link", code: replaced })).toContain("รหัสไม่ถูกต้องหรือหมดอายุ");
     await db.exec(`UPDATE discord_link_codes SET expires_at = now() - interval '1 second'`);
 
     for (const code of [used, replaced, expired, "0000000000", ""]) {
@@ -156,6 +165,17 @@ describe("proving a Discord account (#107)", () => {
   it("gives a code only to a signed-in person, and only when there is a bot to read it", async () => {
     const anonymous = await app.inject({ method: "POST", url: "/api/v1/identities/discord/code" });
     expect(anonymous.statusCode).toBe(401);
+    await link("user-dev", "disc-dev");
+    const signedByDiscord = await app.inject({
+      method: "POST",
+      url: "/api/v1/identities/discord/code",
+      headers: {
+        "x-kyron-provider": "discord",
+        "x-kyron-external-id": "disc-dev",
+        "x-kyron-provider-signature": signProviderIdentity("discord", "disc-dev", SECRET),
+      },
+    });
+    expect(signedByDiscord.statusCode).toBe(401);
     await app.close();
     app = createApi({});
     expect((await call("POST", "/identities/discord/code", "user-dev")).statusCode).toBe(503);

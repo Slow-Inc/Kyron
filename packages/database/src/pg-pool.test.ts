@@ -25,7 +25,7 @@ describe("Supabase PostgreSQL pool & idempotent migrations", () => {
     const db = new PGlite();
     try {
       const firstRun = await applyMigrations(db);
-      expect(firstRun.length).toBe(20);
+      expect(firstRun.length).toBe(21);
       const secondRun = await applyMigrations(db);
       expect(secondRun).toEqual([]);
 
@@ -45,7 +45,11 @@ describe("Supabase PostgreSQL pool & idempotent migrations", () => {
       expect(await decisionPolicies()).toContain("decisions_editor_write");
       await db.exec("DROP TABLE kyron_schema_migrations");
       const upgradeRun = await applyMigrations(db);
-      expect(upgradeRun).toEqual(["0019_supabase_role_grant", "0020_decision_approval"]);
+      expect(upgradeRun).toEqual([
+        "0019_supabase_role_grant",
+        "0020_decision_approval",
+        "0022_supabase_public_roles",
+      ]);
       expect(await decisionPolicies()).toEqual([
         "decisions_insert",
         "decisions_manager_update",

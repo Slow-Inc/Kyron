@@ -219,29 +219,87 @@ describe("@kyron/database PostgreSQL RLS & migrations (#26)", () => {
     }
   });
 
+  it("gives the public Supabase roles no access to KYRON tables or functions", async () => {
+    const db = new PGlite();
+    try {
+      // Like a Supabase project: a runner without superuser rights, default grants to the API roles,
+      // and objects of the platform in the same schema. The runner could revoke on those, because it
+      // is a member of the role that owns them.
+      await db.exec(`
+        CREATE ROLE anon;
+        CREATE ROLE authenticated;
+        CREATE ROLE service_role;
+        CREATE ROLE platform;
+        CREATE ROLE runner CREATEROLE BYPASSRLS IN ROLE platform;
+        CREATE TABLE platform_table (id text);
+        ALTER TABLE platform_table OWNER TO platform;
+        GRANT SELECT ON platform_table TO anon;
+        CREATE FUNCTION platform_function() RETURNS int LANGUAGE sql AS 'SELECT 1';
+        ALTER FUNCTION platform_function() OWNER TO platform;
+        GRANT EXECUTE ON FUNCTION platform_function() TO anon;
+        CREATE FOREIGN DATA WRAPPER elsewhere;
+        CREATE SERVER elsewhere FOREIGN DATA WRAPPER elsewhere;
+        GRANT USAGE ON FOREIGN SERVER elsewhere TO runner;
+        ALTER SCHEMA public OWNER TO runner;
+        SET ROLE runner;
+        ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;
+        ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated;
+        ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon, authenticated;
+        CREATE SEQUENCE existing_sequence;
+        CREATE VIEW existing_view AS SELECT 1 AS id;
+        CREATE MATERIALIZED VIEW existing_materialized_view AS SELECT 1 AS id;
+        CREATE TABLE existing_partitioned_table (id int) PARTITION BY LIST (id);
+        CREATE FOREIGN TABLE existing_foreign_table (id int) SERVER elsewhere;
+      `);
+      await applyMigrations(db);
+      await db.exec(`
+        CREATE TABLE later_table (id text);
+        CREATE SEQUENCE later_sequence;
+        CREATE FUNCTION later_function() RETURNS int LANGUAGE sql AS 'SELECT 1';
+      `);
+
+      const reachable = await db.query<{ object: string }>(`
+        SELECT DISTINCT object FROM (
+          SELECT oid::regclass::text AS object, relacl AS acl
+          FROM pg_class WHERE relnamespace = 'public'::regnamespace
+          UNION ALL
+          SELECT oid::regprocedure::text, proacl
+          FROM pg_proc WHERE pronamespace = 'public'::regnamespace
+        ) objects, aclexplode(acl) grants
+        WHERE grants.grantee IN ('anon'::regrole, 'authenticated'::regrole)
+        ORDER BY object
+      `);
+      expect(reachable.rows.map((row) => row.object)).toEqual([
+        "platform_function()",
+        "platform_table",
+      ]);
+      const service = await db.query<{ allowed: boolean }>(
+        `SELECT has_table_privilege('service_role', 'projects', 'SELECT') AS allowed`,
+      );
+      expect(service.rows[0]?.allowed).toBe(true);
+
+      await seedTwoProjects(db);
+      await assertTwoProjectIsolation(db);
+    } finally {
+      await db.close();
+    }
+  });
+
   it("revokes PUBLIC execute on all SECURITY DEFINER functions and grants only to kyron_app", async () => {
     const db = new PGlite();
     try {
       await applyMigrations(db);
-      const signatures = [
-        "kyron_is_project_member(text)",
-        "kyron_is_project_manager(text)",
-        "kyron_resolve_user_by_identity(text, text)",
-        "kyron_is_project_editor(text)",
-        "kyron_claim_pending_outbox(integer)",
-        "kyron_mark_outbox_delivered(text)",
-        "kyron_record_outbox_attempt(text)",
-        "kyron_list_active_github_bindings(text, text)",
-        "kyron_reconcile_github_webhook_for_project(text, text, text, text, text, text, text, text, text, integer, text, text, text, text, timestamptz)",
-      ];
-
-      for (const sig of signatures) {
-        const priv = await db.query<{ pub: boolean; app: boolean }>(
-          `SELECT has_function_privilege('public', $1, 'EXECUTE') AS pub,
-                  has_function_privilege('kyron_app', $1, 'EXECUTE') AS app`,
-          [sig],
-        );
-        expect(priv.rows[0], `privilege check for ${sig}`).toEqual({ pub: false, app: true });
+      // Read from the database, so a function that a later migration adds is checked too.
+      const functions = await db.query<{ sig: string; pub: boolean; app: boolean }>(`
+        SELECT oid::regprocedure::text AS sig,
+               has_function_privilege('public', oid, 'EXECUTE') AS pub,
+               has_function_privilege('kyron_app', oid, 'EXECUTE') AS app
+        FROM pg_proc
+        WHERE pronamespace = 'public'::regnamespace AND prosecdef
+      `);
+      expect(functions.rows.length).toBeGreaterThanOrEqual(9);
+      for (const { sig, pub, app } of functions.rows) {
+        expect({ pub, app }, `privilege check for ${sig}`).toEqual({ pub: false, app: true });
       }
     } finally {
       await db.close();

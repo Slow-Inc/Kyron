@@ -8,9 +8,13 @@ import { AccessDeniedError } from "./access.ts";
 import { type SqlExecutor, withUserContext } from "./migrate.ts";
 import { requireProjectManager, requireProjectWorkspace } from "./project-helpers.ts";
 
+/** Checks that the GitHub App may read the repository, and says which one it is. */
 export type GitHubInstallationVerifier = (
   input: BindGitHubRepoRequest,
-) => Promise<{ approved: boolean }>;
+) => Promise<{ approved: boolean; repository?: Required<BindGitHubRepoRequest> }>;
+
+/** The names of all repositories that the GitHub App may read. */
+export type GitHubRepositoryLister = () => Promise<string[]>;
 
 interface GitHubBindingRow {
   id: string;
@@ -52,7 +56,8 @@ export async function bindGitHubRepository(
   }
 
   const verification = await verifyInstallation(input);
-  if (!verification.approved) {
+  const repository = { ...input, ...verification.repository };
+  if (!verification.approved || !repository.installationId || !repository.repositoryId) {
     throw new AccessDeniedError("Repository is not approved for this GitHub installation");
   }
 
@@ -71,7 +76,14 @@ export async function bindGitHubRepository(
                status = 'active',
                revoked_at = NULL
          RETURNING id, project_id, installation_id, repository_id, full_name, access_mode, status`,
-        [id, workspaceId, projectId, input.installationId, input.repositoryId, input.fullName],
+        [
+          id,
+          workspaceId,
+          projectId,
+          repository.installationId,
+          repository.repositoryId,
+          repository.fullName,
+        ],
       );
 
       // Keep ADR 0002 Provider Registry in sync when GitHub repo is bound.
@@ -86,7 +98,7 @@ export async function bindGitHubRepository(
           `int-${randomUUID()}`,
           workspaceId,
           projectId,
-          JSON.stringify({ installationId: input.installationId }),
+          JSON.stringify({ installationId: repository.installationId }),
         ],
       );
 
@@ -104,6 +116,20 @@ export async function bindGitHubRepository(
     }
     throw error;
   }
+}
+
+/** The names can include private repositories, so only someone who may connect one sees them. */
+export async function listAvailableGitHubRepositories(
+  db: SqlExecutor,
+  userId: string,
+  projectId: string,
+  listRepositories: GitHubRepositoryLister,
+): Promise<string[]> {
+  await withUserContext(db, userId, async (tx) => {
+    await requireProjectWorkspace(tx, projectId);
+    await requireProjectManager(tx, projectId);
+  });
+  return listRepositories();
 }
 
 export async function listApprovedGitHubRepositories(
@@ -140,6 +166,14 @@ export async function revokeGitHubRepository(
          WHERE id = $1 AND project_id = $2 AND status = 'active'
          RETURNING id`,
         [bindingId, projectId],
+      );
+      // Keeps the project's GitHub label true once its last repository is gone.
+      await tx.query(
+        `UPDATE integrations SET status = 'disconnected', updated_at = now()
+         WHERE project_id = $1 AND provider = 'github' AND NOT EXISTS (
+           SELECT 1 FROM github_repo_bindings WHERE project_id = $1 AND status = 'active'
+         )`,
+        [projectId],
       );
       return result.rows.length > 0;
     });

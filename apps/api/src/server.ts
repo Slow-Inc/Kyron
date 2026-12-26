@@ -1,6 +1,7 @@
-import { randomBytes } from "node:crypto";
+import { createHash, createPrivateKey } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
-import { ConfigError, parseApiConfig } from "@kyron/config";
+import { type ApiConfig, ConfigError, parseApiConfig } from "@kyron/config";
 import {
   applyMigrations,
   type CalendarBookingProvider,
@@ -28,10 +29,27 @@ import { buildApp } from "./app.ts";
 import { selectAssistantTransport } from "./assistant-transport.ts";
 import { createSupabaseAuthVerifier, type SupabaseAuthVerifier } from "./auth.ts";
 import { createDiscordBot, createSchedulingCardTransport, loginDiscordBot } from "./discord-bot.ts";
+import { createGitHubApp } from "./github-app.ts";
+import { createGoogleCalendar } from "./google-calendar.ts";
 
-async function createLocalSeededDb(devCalendarSecret?: string) {
-  const db = new PGlite();
+interface LocalDbOptions {
+  /** Keeps the data here between starts. */
+  dataDir?: string;
+  /** Adds sample calendars and a sample meeting request. */
+  sampleCalendarSecret?: string;
+  /** Adds sample repositories, which the real GitHub does not know. */
+  sampleGitHub: boolean;
+}
+
+async function createLocalSeededDb({
+  dataDir,
+  sampleCalendarSecret,
+  sampleGitHub,
+}: LocalDbOptions) {
+  const db = new PGlite(dataDir);
   await applyMigrations(db);
+  const users = await db.query("SELECT 1 FROM users LIMIT 1");
+  if (users.rows.length > 0) return db;
   await db.exec(`
     INSERT INTO workspaces (id, slug, name) VALUES ('ws-1', 'slow-inc', 'Slow Inc');
 
@@ -53,8 +71,7 @@ async function createLocalSeededDb(devCalendarSecret?: string) {
       ('mem-3', 'ws-1', 'proj-alpha', 'user-dev', 'member');
 
     INSERT INTO integrations (id, workspace_id, project_id, provider, capabilities, status, config) VALUES
-      ('int-1', 'ws-1', 'proj-alpha', 'discord', ARRAY['chat_qa'], 'connected', '{}'),
-      ('int-2', 'ws-1', 'proj-alpha', 'github', ARRAY['repo_sync'], 'connected', '{}');
+      ('int-1', 'ws-1', 'proj-alpha', 'discord', ARRAY['chat_qa'], 'disconnected', '{}');
 
     INSERT INTO features (id, workspace_id, project_id, title, owner_id, status) VALUES
       ('feat-1', 'ws-1', 'proj-alpha', 'Session Isolation & RLS', 'user-lead', 'in_progress'),
@@ -74,6 +91,12 @@ async function createLocalSeededDb(devCalendarSecret?: string) {
       ('ev-1', 'ws-1', 'proj-alpha', 'api-1', 'production', 'merged', 'github_pr', 'https://github.com/Slow-Inc/Kyron/pull/101', '2026-12-19T02:00:00.000Z'),
       ('ev-2', 'ws-1', 'proj-alpha', 'api-2', 'staging', 'verified', 'ci_check', 'https://github.com/Slow-Inc/Kyron/actions/runs/501', '2026-12-19T02:10:00.000Z'),
       ('ev-3', 'ws-1', 'proj-alpha', 'api-2', 'staging', 'deployed', 'deployment', 'https://staging.kyron.local/v1/projects', '2026-12-19T02:15:00.000Z');
+  `);
+  if (sampleGitHub) {
+    await db.exec(`
+    INSERT INTO integrations (id, workspace_id, project_id, provider, capabilities, status, config) VALUES
+      ('int-2', 'ws-1', 'proj-alpha', 'github', ARRAY['repo_sync'], 'connected', '{}'),
+      ('int-3', 'ws-1', 'proj-beta', 'github', ARRAY['repo_sync'], 'connected', '{}');
 
     INSERT INTO github_repo_bindings (id, workspace_id, project_id, installation_id, repository_id, full_name, access_mode, status) VALUES
       ('ghb-1', 'ws-1', 'proj-alpha', '1001', 'repo-1', 'Slow-Inc/Kyron', 'read_only', 'active'),
@@ -87,7 +110,8 @@ async function createLocalSeededDb(devCalendarSecret?: string) {
     INSERT INTO github_sync_cursors (project_id, workspace_id, repository_id, kind, next_page, status, last_synced_at) VALUES
       ('proj-alpha', 'ws-1', 'repo-1', 'pr', 1, 'fresh', '2026-12-19T04:00:00.000Z'),
       ('proj-beta', 'ws-1', 'repo-2', 'pr', 2, 'stale', '2026-12-19T01:00:00.000Z');
-  `);
+    `);
+  }
 
   // Seed P4-01/02/03/04 documents, indexed passages, confirmed/superseded decision chain, and a draft decision.
   const alphaDoc1 = await uploadDocumentRevision(db, "user-lead", "proj-alpha", {
@@ -164,8 +188,8 @@ async function createLocalSeededDb(devCalendarSecret?: string) {
     effectiveAt: "2026-11-01T09:00:00.000Z",
   });
 
-  // Seed P6 scheduling demo data in proj-alpha ONLY when a dev calendar secret is provided.
-  if (devCalendarSecret) {
+  // Seed P6 scheduling demo data in proj-alpha only with sample calendars.
+  if (sampleCalendarSecret) {
     await connectGoogleCalendar(
       db,
       "user-lead",
@@ -177,7 +201,7 @@ async function createLocalSeededDb(devCalendarSecret?: string) {
         ],
         accessToken: "demo-lead-token",
       },
-      devCalendarSecret,
+      sampleCalendarSecret,
     );
     await connectGoogleCalendar(
       db,
@@ -190,14 +214,18 @@ async function createLocalSeededDb(devCalendarSecret?: string) {
         ],
         accessToken: "demo-dev-token",
       },
-      devCalendarSecret,
+      sampleCalendarSecret,
     );
+    const inTwoDays = (hour: number) => {
+      const day = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000);
+      return new Date(day.setUTCHours(hour, 0, 0, 0)).toISOString();
+    };
     const demoSched = await createSchedulingRequest(db, "user-lead", "proj-alpha", {
       title: "Architecture Sign-Off (Webhook Migration)",
-      slotStart: "2026-12-22T09:00:00.000Z",
-      slotEnd: "2026-12-22T10:00:00.000Z",
+      slotStart: inTwoDays(9),
+      slotEnd: inTwoDays(10),
       participantIds: ["user-lead", "user-dev"],
-      expiresAt: "2027-01-15T18:00:00.000Z",
+      expiresAt: inTwoDays(9),
     });
     await enqueueSchedulingDeliveries(db, "user-lead", "proj-alpha", demoSched.id, [
       "web_inbox",
@@ -380,11 +408,16 @@ function createLocalGroundedTransport(): OpenCodeSessionTransport {
   };
 }
 
+const SAMPLE_REPOSITORIES: Record<string, string> = {
+  "Slow-Inc/Beacon": "repo-2",
+  "Slow-Inc/Kyron": "repo-1",
+};
+
 function createLocalGitHubVerifier(isDev: boolean): GitHubInstallationVerifier {
-  const localApproved = new Set(["1001:repo-1", "1001:repo-2"]);
-  return async (input) => {
-    if (!isDev) return { approved: false };
-    return { approved: localApproved.has(`${input.installationId}:${input.repositoryId}`) };
+  return async ({ fullName }) => {
+    const repositoryId = isDev ? SAMPLE_REPOSITORIES[fullName] : undefined;
+    if (!repositoryId) return { approved: false };
+    return { approved: true, repository: { installationId: "1001", repositoryId, fullName } };
   };
 }
 
@@ -399,15 +432,51 @@ function createLocalGitHubSyncSource(): GitHubSyncSource {
   };
 }
 
+function connectGitHub(config: ApiConfig) {
+  if (!config.GITHUB_APP_ID || !config.GITHUB_APP_PRIVATE_KEY_PATH) return undefined;
+  try {
+    const privateKey = createPrivateKey(readFileSync(config.GITHUB_APP_PRIVATE_KEY_PATH));
+    if (privateKey.asymmetricKeyType === "rsa") {
+      return createGitHubApp({ appId: config.GITHUB_APP_ID, privateKey });
+    }
+  } catch {
+    // The reason may hold a part of the file, so it is not shown.
+  }
+  throw new ConfigError("API", [
+    { field: "GITHUB_APP_PRIVATE_KEY_PATH", reason: "must be the path of an RSA private key" },
+  ]);
+}
+
+function connectGoogle(config: ApiConfig) {
+  const { GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URI } = config;
+  if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET || !GOOGLE_REDIRECT_URI) return undefined;
+  return createGoogleCalendar({
+    clientId: GOOGLE_CLIENT_ID,
+    clientSecret: GOOGLE_CLIENT_SECRET,
+    redirectUri: GOOGLE_REDIRECT_URI,
+  });
+}
+
 async function main() {
   const config = parseApiConfig(process.env);
   const isDev = config.KYRON_ENV === "development";
   const calendarEncryptionSecret =
     config.KYRON_CALENDAR_ENCRYPTION_SECRET ??
-    (isDev ? randomBytes(32).toString("hex") : undefined);
+    // Stays the same between starts, so calendars in a kept local database can still be read.
+    (isDev
+      ? createHash("sha256").update(`calendar:${config.KYRON_SESSION_SECRET}`).digest("hex")
+      : undefined);
+  const github = connectGitHub(config);
+  const googleCalendar = connectGoogle(config);
+  const sample = isDev ? "sample" : "off";
   const pgExecutor = config.DATABASE_URL ? createPostgresPoolExecutor(config.DATABASE_URL) : null;
   const db =
-    pgExecutor ?? (await createLocalSeededDb(isDev ? calendarEncryptionSecret : undefined));
+    pgExecutor ??
+    (await createLocalSeededDb({
+      dataDir: config.KYRON_LOCAL_DATA_DIR,
+      sampleCalendarSecret: isDev && !googleCalendar ? calendarEncryptionSecret : undefined,
+      sampleGitHub: !github,
+    }));
   if (pgExecutor) {
     console.log("Connected to PostgreSQL (run `bun run db:migrate` to apply pending migrations).");
   }
@@ -469,10 +538,22 @@ async function main() {
     sessionSecret: config.KYRON_SESSION_SECRET,
     calendarEncryptionSecret,
     githubWebhookSecret: config.GITHUB_WEBHOOK_SECRET,
-    verifyGitHubInstallation: createLocalGitHubVerifier(isDev),
-    githubSyncSource: isDev ? createLocalGitHubSyncSource() : undefined,
-    freeBusyProvider: isDev ? freeBusyProvider : undefined,
-    calendarBookingProvider: isDev ? calendarBookingProvider : undefined,
+    verifyGitHubInstallation: github?.verifyInstallation ?? createLocalGitHubVerifier(isDev),
+    listGitHubRepositories:
+      github?.listRepositories ??
+      (isDev ? async () => Object.keys(SAMPLE_REPOSITORIES) : undefined),
+    githubSyncSource: github?.syncSource ?? (isDev ? createLocalGitHubSyncSource() : undefined),
+    googleCalendar,
+    freeBusyProvider: googleCalendar?.freeBusyProvider ?? (isDev ? freeBusyProvider : undefined),
+    calendarBookingProvider:
+      googleCalendar?.bookingProvider ?? (isDev ? calendarBookingProvider : undefined),
+    connections: () => ({
+      assistant: config.OPENCODE_BASE_URL ? "live" : sample,
+      discordBot: !discord ? "off" : discord.bot.isReady() ? "online" : "offline",
+      github: github ? "live" : sample,
+      googleCalendar: googleCalendar ? "live" : sample,
+      temporaryData: !pgExecutor && !config.KYRON_LOCAL_DATA_DIR,
+    }),
     schedulingCardTransport: createSchedulingCardTransport(db, discord?.bot),
     assistantTransport,
     assistantQuota,
@@ -481,11 +562,11 @@ async function main() {
   });
   await app.listen({ host: config.API_HOST, port: config.API_PORT });
   console.log(`kyron-api listening on http://${config.API_HOST}:${config.API_PORT}`);
-  if (pgExecutor || discord) {
+  if (pgExecutor || discord || config.KYRON_LOCAL_DATA_DIR) {
     const shutdown = async () => {
       await discord?.bot.destroy();
       await app.close();
-      await pgExecutor?.close();
+      await db.close();
       process.exit(0);
     };
     process.once("SIGINT", shutdown);

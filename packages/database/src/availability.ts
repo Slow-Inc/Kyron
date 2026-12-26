@@ -7,7 +7,10 @@ import {
   type ParticipantAvailabilityStatus,
 } from "@kyron/contracts";
 import { AccessDeniedError, ValidationError } from "./access.ts";
-import { assertActiveCalendarCredentials } from "./calendar-connections.ts";
+import {
+  assertActiveCalendarCredentials,
+  type CalendarTokenRefresher,
+} from "./calendar-connections.ts";
 import { type SqlExecutor, withUserContext } from "./migrate.ts";
 
 export interface BusyTimeBlock {
@@ -228,6 +231,8 @@ export async function findMutualAvailability(
   options: {
     encryptionSecret: string;
     freeBusyProvider: FreeBusyProvider;
+    refreshCalendarTokens?: CalendarTokenRefresher;
+    now?: () => Date;
   },
 ): Promise<MutualAvailabilityResponse> {
   const participantIds = Array.from(new Set(input.participantIds.map((id) => id.trim())));
@@ -300,16 +305,15 @@ export async function findMutualAvailability(
         userId,
         options.encryptionSecret,
         "google_calendar",
+        options.refreshCalendarTokens,
+        options.now,
       );
     } catch (error: unknown) {
-      if (!(error instanceof AccessDeniedError)) {
-        throw error;
-      }
-      participants.push({
-        userId,
-        status: "disconnected",
-        reason: "Calendar not connected or revoked",
-      });
+      participants.push(
+        error instanceof AccessDeniedError
+          ? { userId, status: "disconnected", reason: "Calendar not connected or revoked" }
+          : { userId, status: "provider_error", reason: "Calendar access could not be renewed" },
+      );
       unavailableParticipants.push(userId);
       continue;
     }

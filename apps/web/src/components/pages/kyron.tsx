@@ -1,7 +1,19 @@
+import type { Connections } from "@kyron/contracts";
 import type { FormEvent } from "react";
 import { ArrowSquareOutIcon } from "../icons";
 import { KYRON_STATUS } from "../statuses";
-import { Button, Field, fieldClass, Panel, StatusBadge, sourceClass, Tag, Time } from "../ui";
+import {
+  Button,
+  Field,
+  fieldClass,
+  Notice,
+  Panel,
+  StatusBadge,
+  sourceClass,
+  Tag,
+  Time,
+} from "../ui";
+import { useAccountData } from "../use-account-data";
 import type { KyronReply, PageProps } from "../use-workspace";
 
 const EXAMPLES = [
@@ -27,6 +39,8 @@ export function KyronPage({ workspace }: PageProps) {
   const { token, activeProject, request, inspectSource } = workspace;
   const { runQuestion, isAsking, replies, setReply, drafts, setDraft } = workspace;
   const answer = replies.kyron;
+  const assistant = useAccountData<Connections>({ workspace }, "/api/v1/connections").data
+    ?.assistant;
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -55,6 +69,16 @@ export function KyronPage({ workspace }: PageProps) {
 
   return (
     <div className="max-w-3xl space-y-6">
+      {assistant === "sample" && (
+        <Notice tone="warning" title="คำตอบตัวอย่าง">
+          เซิร์ฟเวอร์นี้ยังไม่ได้ต่อ AI จริง KYRON จึงตอบได้เฉพาะรูปแบบที่ตั้งไว้
+        </Notice>
+      )}
+      {assistant === "off" && (
+        <Notice tone="warning" title="เซิร์ฟเวอร์ยังไม่ได้ตั้งค่า AI">
+          KYRON ยังตอบคำถามไม่ได้ กรุณาติดต่อผู้ดูแลระบบ
+        </Notice>
+      )}
       <form onSubmit={handleSubmit} className="space-y-4">
         <Field id="kyron-question" label="คำถาม">
           <textarea

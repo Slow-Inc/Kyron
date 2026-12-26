@@ -61,13 +61,28 @@ const newRoot = () => createRoot(document.body.appendChild(document.createElemen
 async function resetShell() {
   await act(async () => root.unmount());
   document.body.replaceChildren();
+  sessionStorage.clear();
   root = newRoot();
 }
+/** Closes the page and opens it again in the same browser tab. */
+async function reloadPage(tab: WorkspaceTab = "overview") {
+  await act(async () => root.unmount());
+  document.body.replaceChildren();
+  root = newRoot();
+  await openShell(tab);
+}
 
-async function openShell(tab: WorkspaceTab, installerUrl: string | null = null) {
+async function openShell(
+  tab: WorkspaceTab,
+  installerUrl: string | null = null,
+  supabase: { url: string; publishableKey: string } | null = null,
+  hasSampleAccounts = supabase === null,
+) {
   const shell = createElement(WorkspaceShell, {
     apiBaseUrl: "http://api.test",
     installerUrl,
+    supabase,
+    hasSampleAccounts,
     providers: PROVIDER_CATALOG,
     initialSeed: { ok: false, kind: "unreachable", message: "API is not running" },
     initialTab: tab,
@@ -85,6 +100,7 @@ async function signIn(tab: WorkspaceTab = "overview") {
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  sessionStorage.clear();
   api = {
     "POST /auth/session": {
       token: "t",
@@ -113,6 +129,15 @@ beforeEach(() => {
     },
     "GET /meetings": { history: [] },
     "GET /discord/channels": { channels: [] },
+    "GET /connections": {
+      assistant: "live",
+      discordBot: "online",
+      github: "live",
+      googleCalendar: "live",
+      temporaryData: false,
+    },
+    "GET /identities": { identities: [] },
+    "GET /calendar/google/status": { connection: null },
     "GET /team/admin": {
       projectId: "p1",
       integrationHealth: [],
@@ -185,6 +210,13 @@ describe("before sign-in", () => {
     await signIn();
     expect(main().querySelector("#login-email")).toBeNull();
     expect(main().textContent).not.toContain("ไม่พบบัญชี");
+  });
+
+  it("offers no sample account outside development", async () => {
+    await openShell("overview", null, null, false);
+    expect(main().querySelector("#login-email")).toBeNull();
+    expect(main().textContent).toContain("ยังไม่ได้ตั้งค่าการเข้าสู่ระบบ");
+    expect(main().textContent).not.toContain("ตัวอย่าง");
   });
 
   it("offers a retry when the sample projects did not load", async () => {
@@ -596,7 +628,6 @@ describe("adding data", () => {
     await fill("#feature-title", "Billing");
     for (const [reply, reason] of [
       [() => Response.json({ error: "x" }, { status: 403 }), "ไม่มีสิทธิ์"],
-      [() => Response.json({ error: "x" }, { status: 401 }), "เข้าสู่ระบบใหม่"],
       [() => Response.json({ error: "Owner is gone" }, { status: 400 }), "Owner is gone"],
       [() => Promise.reject(new TypeError("offline")), "เชื่อมต่อ API ไม่สำเร็จ"],
     ] as const) {
@@ -916,6 +947,7 @@ describe("adding data", () => {
 });
 
 describe("leaving a project", () => {
+  const CODE = { code: "ABCDE12345", expiresAt: "2026-12-25T09:10:00.000Z" };
   const OTHER = { ...PROJECT, id: "p2", slug: "beacon", name: "Beacon" };
   const openProject = (id: string) =>
     act(async () => {
@@ -940,12 +972,15 @@ describe("leaving a project", () => {
   beforeEach(() => {
     api["GET /projects"] = { projects: [PROJECT, OTHER] };
     api["GET /projects/p2"] = { project: OTHER };
+    api["GET /github/repositories"] = {
+      repositories: [{ id: "b1", repositoryId: "77", fullName: "atlas/web" }],
+    };
   });
 
   it("does not load the project again when a change finishes after sign-out", async () => {
     for (const [tab, key, label] of [
       ["scheduling", "POST /respond", "ตอบรับ"],
-      ["integrations", "PUT /integrations", "เชื่อมต่อ"],
+      ["github", "POST /sync", "ซิงก์ตอนนี้"],
     ] as const) {
       const release = hold(key, {});
       await signIn(tab);
@@ -960,9 +995,9 @@ describe("leaving a project", () => {
 
   it("stays on the new project, without a message, when a change ends in the old one", async () => {
     for (const reply of [{}, new Error("offline")]) {
-      const release = hold("PUT /integrations", reply);
-      await signIn("integrations");
-      await click(button("เชื่อมต่อ", main()));
+      const release = hold("POST /sync", reply);
+      await signIn("github");
+      await click(button("ซิงก์ตอนนี้", main()));
       await openOther();
       const before = document.body.textContent;
       await release();
@@ -973,17 +1008,17 @@ describe("leaving a project", () => {
   });
 
   it("gives the buttons back after a new sign-in and in another project", async () => {
-    hold("PUT /integrations", {});
-    await signIn("integrations");
-    await click(button("เชื่อมต่อ", main()));
-    expect(button("เชื่อมต่อ", main())?.disabled).toBe(true);
+    hold("POST /sync", {});
+    await signIn("github");
+    await click(button("ซิงก์ตอนนี้", main()));
+    expect(button("ซิงก์ตอนนี้", main())?.disabled).toBe(true);
     await openOther();
-    expect(button("เชื่อมต่อ", main())?.disabled).toBe(false);
+    expect(button("ซิงก์ตอนนี้", main())?.disabled).toBe(false);
 
-    await click(button("เชื่อมต่อ", main()));
+    await click(button("ซิงก์ตอนนี้", main()));
     await click(button("ออกจากระบบ"));
-    await signIn("integrations");
-    expect(button("เชื่อมต่อ", main())?.disabled).toBe(false);
+    await signIn("github");
+    expect(button("ซิงก์ตอนนี้", main())?.disabled).toBe(false);
   });
 
   const answer = { status: "answered", answer: "LATE" };
@@ -1004,36 +1039,36 @@ describe("leaving a project", () => {
   ] as const;
 
   it("sends a change once when the reader saves elsewhere and comes back", async () => {
-    hold("PUT /integrations", {});
-    await signIn("integrations");
-    await click(button("เชื่อมต่อ", main()));
+    hold("POST /sync", {});
+    await signIn("github");
+    await click(button("ซิงก์ตอนนี้", main()));
     await openOther();
-    await click(button("เชื่อมต่อ", main()));
-    expect(calls("PUT /integrations")).toBe(2);
+    await click(button("ซิงก์ตอนนี้", main()));
+    expect(calls("POST /sync")).toBe(2);
     await openProject("p1");
-    expect(button("เชื่อมต่อ", main())?.disabled).toBe(true);
-    await click(button("เชื่อมต่อ", main()));
-    expect(calls("PUT /integrations")).toBe(2);
+    expect(button("ซิงก์ตอนนี้", main())?.disabled).toBe(true);
+    await click(button("ซิงก์ตอนนี้", main()));
+    expect(calls("POST /sync")).toBe(2);
   });
 
   it("does not let an old change free or lock a newer one in another project", async () => {
     const releases: (() => void)[] = [];
-    api["PUT /integrations"] = () =>
+    api["POST /sync"] = () =>
       new Promise<Response>((resolve) => releases.push(() => resolve(Response.json({}))));
-    await signIn("integrations");
-    await click(button("เชื่อมต่อ", main()));
+    await signIn("github");
+    await click(button("ซิงก์ตอนนี้", main()));
     await openOther();
-    await click(button("เชื่อมต่อ", main()));
+    await click(button("ซิงก์ตอนนี้", main()));
     await act(async () => releases[0]?.());
-    expect(calls("PUT /integrations")).toBe(2);
+    expect(calls("POST /sync")).toBe(2);
     expect(main().querySelectorAll("button .animate-spin")).toHaveLength(1);
     await act(async () => releases[1]?.());
     expect(main().querySelector("button .animate-spin")).toBeNull();
-    expect(button("เชื่อมต่อ", main())?.disabled).toBe(false);
+    expect(button("ซิงก์ตอนนี้", main())?.disabled).toBe(false);
   });
 
   it.each([
-    { tab: "integrations", key: "PUT /integrations", label: "เชื่อมต่อ", saved: "เชื่อมต่อแล้ว" },
+    { tab: "github", key: "POST /sync", label: "ซิงก์ตอนนี้", saved: "ซิงก์ GitHub แล้ว" },
     { tab: "scheduling", key: "POST /respond", label: "ตอบรับ", saved: "บันทึกคำตอบแล้ว" },
   ] as const)("shows the result of $key once the reader is back in its project", async (change) => {
     const release = hold(change.key, {});
@@ -1051,27 +1086,24 @@ describe("leaving a project", () => {
     expect(document.querySelector<HTMLSelectElement>("aside select")?.value).toBe("p1");
   });
 
-  it("links an account once, whichever project is open", async () => {
-    const release = hold("POST /identities/link", {});
+  it("asks for one Discord code, whichever project is open", async () => {
+    const release = hold("POST /identities/discord/code", CODE);
     await signIn("onboarding");
-    await fill("#link-provider", "github");
-    await fill("#link-external-id", "abc");
-    await click(button("เชื่อมบัญชี", main()));
+    await click(button("ขอรหัสเชื่อม Discord", main()));
     await openOther();
-    expect(button("เชื่อมบัญชี", main())?.disabled).toBe(true);
-    await click(button("เชื่อมบัญชี", main()));
-    expect(calls("POST /identities/link")).toBe(1);
+    expect(button("ขอรหัสเชื่อม Discord", main())?.disabled).toBe(true);
+    await click(button("ขอรหัสเชื่อม Discord", main()));
+    expect(calls("POST /identities/discord/code")).toBe(1);
     await release();
-    expect(main().querySelector<HTMLInputElement>("#link-external-id")?.value).toBe("");
-    await fill("#link-external-id", "def");
-    expect(button("เชื่อมบัญชี", main())?.disabled).toBe(false);
+    expect(main().textContent).toContain(CODE.code);
+    expect(button("ขอรหัสเชื่อม Discord", main())?.disabled).toBe(false);
   });
 
   it("drops a change that ends after access was removed", async () => {
-    const endChange = hold("PUT /integrations", {});
-    await signIn("integrations");
-    await click(button("เชื่อมต่อ", main()));
-    expect(calls("PUT /integrations")).toBe(1);
+    const endChange = hold("POST /sync", {});
+    await signIn("github");
+    await click(button("ซิงก์ตอนนี้", main()));
+    expect(calls("POST /sync")).toBe(1);
     api["GET /progress"] = () => new Response(null, { status: 403 });
     await click(button("รีเฟรชข้อมูล", main()));
     const before = document.body.textContent;
@@ -1082,20 +1114,20 @@ describe("leaving a project", () => {
   });
 
   it("takes a message about the project off the screen when access was removed", async () => {
-    api["PUT /integrations"] = () => Response.json({ error: "PROJECT ERROR" }, { status: 400 });
-    await signIn("integrations");
-    await click(button("เชื่อมต่อ", main()));
-    expect(document.body.textContent).toContain("PROJECT ERROR");
+    api["POST /sync"] = () => Response.json({ error: "x" }, { status: 400 });
+    await signIn("github");
+    await click(button("ซิงก์ตอนนี้", main()));
+    expect(document.body.textContent).toContain("ซิงก์ GitHub ไม่สำเร็จ");
     api["GET /progress"] = () => new Response(null, { status: 403 });
     await click(button("รีเฟรชข้อมูล", main()));
     expect(main().textContent).toContain("ไม่มีสิทธิ์");
-    expect(document.body.textContent).not.toContain("PROJECT ERROR");
+    expect(document.body.textContent).not.toContain("ซิงก์ GitHub ไม่สำเร็จ");
   });
 
   it("takes the message off the screen when the project cannot be loaded again", async () => {
-    const release = hold("PUT /integrations", {});
-    await signIn("integrations");
-    await click(button("เชื่อมต่อ", main()));
+    const release = hold("POST /sync", {});
+    await signIn("github");
+    await click(button("ซิงก์ตอนนี้", main()));
     api["GET /projects/p1"] = () => new Response(null, { status: 403 });
     await release();
     expect(main().textContent).toContain("ไม่มีสิทธิ์");
@@ -1103,13 +1135,13 @@ describe("leaving a project", () => {
   });
 
   it("keeps the open project working when another one is refused late", async () => {
-    api["PUT /integrations"] = {};
+    api["POST /sync"] = {};
     const release = hold("GET /projects/p2", new Response(null, { status: 403 }));
-    await signIn("integrations");
+    await signIn("github");
     await openOther();
     await openProject("p1");
     await release();
-    await click(button("เชื่อมต่อ", main()));
+    await click(button("ซิงก์ตอนนี้", main()));
     expect(document.querySelector("[aria-label=ปิดข้อความ]")).not.toBeNull();
   });
 
@@ -1123,31 +1155,11 @@ describe("leaving a project", () => {
     expect(document.querySelector("dialog[open]")).toBeNull();
   });
 
-  it("keeps what the next account typed when an old link ends", async () => {
-    const release = hold("POST /identities/link", {});
-    await signIn("onboarding");
-    await fill("#link-provider", "github");
-    await fill("#link-external-id", "abc");
-    await click(button("เชื่อมบัญชี", main()));
-    await click(button("ออกจากระบบ"));
-    api["POST /auth/session"] = {
-      token: "t2",
-      user: { id: "u2", displayName: "Dev", email: "dev@example.com" },
-    };
-    await signIn("onboarding");
-    await fill("#link-external-id", "def");
-    const before = document.body.textContent;
-    expect(before).toContain("Dev");
-    await release();
-    expect(main().querySelector<HTMLInputElement>("#link-external-id")?.value).toBe("def");
-    expect(document.body.textContent).toBe(before);
-  });
-
   it("goes back to the first GitHub page when a change ends", async () => {
     api["GET /github/activity"] = { items: [ACTIVITY], total: 40, freshness: FRESH };
-    const release = hold("PUT /integrations", {});
-    await signIn("integrations");
-    await click(button("เชื่อมต่อ", main()));
+    const release = hold("POST /sync", {});
+    await signIn("github");
+    await click(button("ซิงก์ตอนนี้", main()));
     await click(button("ความเคลื่อนไหว GitHub"));
     await click(button("ถัดไป", main()));
     expect(main().textContent).toContain("หน้า 2 จาก 2");
@@ -1164,9 +1176,9 @@ describe("leaving a project", () => {
   });
 
   it("stays on the page that was opened while a change was being saved", async () => {
-    const release = hold("PUT /integrations", {});
-    await signIn("integrations");
-    await click(button("เชื่อมต่อ", main()));
+    const release = hold("POST /sync", {});
+    await signIn("github");
+    await click(button("ซิงก์ตอนนี้", main()));
     await click(button("ถาม KYRON"));
     expect(window.location.search).toContain("tab=kyron");
     await release();
@@ -1174,7 +1186,7 @@ describe("leaving a project", () => {
   });
 
   it.each([
-    { tab: "integrations", key: "PUT /integrations", label: "เชื่อมต่อ" },
+    { tab: "github", key: "POST /sync", label: "ซิงก์ตอนนี้" },
     { tab: "scheduling", key: "POST /respond", label: "ตอบรับ" },
   ] as const)("keeps the scope that was chosen while $key was running", async (change) => {
     const release = hold(change.key, {});
@@ -1192,24 +1204,20 @@ describe("leaving a project", () => {
   });
 
   it("takes a message off the screen when another project opens", async () => {
-    api["PUT /integrations"] = () => new Response(null, { status: 500 });
-    await signIn("integrations");
-    await click(button("เชื่อมต่อ", main()));
-    expect(document.body.textContent).toContain("ไม่สามารถอัปเดตการเชื่อมต่อได้");
+    api["POST /sync"] = () => new Response(null, { status: 500 });
+    await signIn("github");
+    await click(button("ซิงก์ตอนนี้", main()));
+    expect(document.body.textContent).toContain("ซิงก์ GitHub ไม่สำเร็จ");
     await openOther();
-    expect(document.body.textContent).not.toContain("ไม่สามารถอัปเดตการเชื่อมต่อได้");
+    expect(document.body.textContent).not.toContain("ซิงก์ GitHub ไม่สำเร็จ");
   });
 
   it.each([
-    { tab: "integrations", key: "PUT /integrations", label: "เชื่อมต่อ" },
-    { tab: "onboarding", key: "POST /identities/link", label: "เชื่อมบัญชี" },
+    { tab: "github", key: "POST /sync", label: "ซิงก์ตอนนี้" },
+    { tab: "onboarding", key: "POST /identities/discord/code", label: "ขอรหัสเชื่อม Discord" },
   ] as const)("shows no message for $key after sign-out", async ({ tab, key, label }) => {
     const release = hold(key, {});
     await signIn(tab);
-    if (tab === "onboarding") {
-      await fill("#link-provider", "github");
-      await fill("#link-external-id", "abc");
-    }
     await click(button(label, main()));
     await click(button("ออกจากระบบ"));
     const before = document.body.textContent;
@@ -1217,15 +1225,13 @@ describe("leaving a project", () => {
     expect(document.body.textContent).toBe(before);
   });
 
-  it("still tells the result of linking an account, which belongs to no project", async () => {
-    const release = hold("POST /identities/link", {});
+  it("still tells the result of a change to the account, which belongs to no project", async () => {
+    const release = hold("POST /identities/discord/code", new Response(null, { status: 503 }));
     await signIn("onboarding");
-    await fill("#link-provider", "github");
-    await fill("#link-external-id", "abc");
-    await click(button("เชื่อมบัญชี", main()));
+    await click(button("ขอรหัสเชื่อม Discord", main()));
     await openOther();
     await release();
-    expect(document.body.textContent).toContain("เรียบร้อยแล้ว");
+    expect(document.body.textContent).toContain("ยังไม่ได้ตั้งค่า Discord bot");
   });
 
   it.each(questions)("shows the reply to $key in the project that asked", async (question) => {
@@ -1386,15 +1392,6 @@ describe("changing the page", () => {
     expect(mention()?.checked).toBe(false);
     expect(main().textContent).toContain("KEPT");
   });
-
-  it("keeps the account that is being linked", async () => {
-    await signIn("onboarding");
-    await fill("#link-provider", "github");
-    await fill("#link-external-id", "abc");
-    await leaveAndReturn("เริ่มต้นใช้งาน");
-    expect(value("#link-provider")).toBe("github");
-    expect(value("#link-external-id")).toBe("abc");
-  });
 });
 
 describe("signing out", () => {
@@ -1427,10 +1424,466 @@ describe("KYRON answers", () => {
   });
 });
 
+describe("staying signed in", () => {
+  const expired = () => new Response(null, { status: 401 });
+
+  it("keeps the sign-in when the page is loaded again, until the reader signs out", async () => {
+    await signIn("api");
+    await reloadPage("api");
+    expect(main().querySelector("#login-email")).toBeNull();
+    expect(main().textContent).toContain("ยังไม่มีแผน API");
+    expect(document.body.textContent).toContain("lead@example.com");
+    expect(calls("POST /auth/session")).toBe(1);
+    await click(button("ออกจากระบบ"));
+    await reloadPage();
+    expect(main().querySelector("#login-email")).not.toBeNull();
+  });
+
+  it.each(["GET /projects", "GET /projects/p1", "GET /progress"])(
+    "asks for a new sign-in when the old one is over (%s)",
+    async (key) => {
+      await signIn();
+      api[key] = expired;
+      await reloadPage();
+      expect(main().querySelector("#login-email")).not.toBeNull();
+      expect(main().querySelector("[role=alert]")?.textContent).toContain("เซสชันหมดอายุ");
+      expect(document.body.textContent).not.toContain("ไม่มีสิทธิ์");
+      await reloadPage();
+      expect(main().textContent).not.toContain("เซสชันหมดอายุ");
+    },
+  );
+
+  const signInUntil = async (exp: number) => {
+    vi.useFakeTimers();
+    const body = btoa(JSON.stringify({ sub: "u1", exp }));
+    api["POST /auth/session"] = {
+      token: `${body}.signature`,
+      user: { id: "u1", displayName: "Lead", email: "lead@example.com" },
+    };
+    await signIn();
+  };
+
+  it("closes an open page when the sign-in ends, without waiting for a click", async () => {
+    await signInUntil(Date.now() + 3_600_000);
+    await act(() => vi.advanceTimersByTimeAsync(3_590_000));
+    expect(main().querySelector("h1")?.textContent).toBe("Atlas");
+    api["GET /projects"] = expired;
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    expect(main().textContent).not.toContain("Sign-in work");
+    expect(main().querySelector("[role=alert]")?.textContent).toContain("เซสชันหมดอายุ");
+  });
+
+  it("believes the server, not a computer whose clock is fast", async () => {
+    await signInUntil(Date.now() - 3_600_000);
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(main().querySelector("h1")?.textContent).toBe("Atlas");
+    api["GET /projects"] = expired;
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(main().querySelector("[role=alert]")?.textContent).toContain("เซสชันหมดอายุ");
+  });
+
+  it("gives the typed text back to the same account only", async () => {
+    const typed = () => main().querySelector<HTMLInputElement>("#feature-title")?.value;
+    for (const next of ["u1", "u2"]) {
+      await signIn();
+      await click(button("เพิ่มฟีเจอร์", main()));
+      await fill("#feature-title", "Billing");
+      api["POST /features"] = expired;
+      const form = main().querySelector("form[data-add-form]");
+      await act(async () => {
+        form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      });
+      expect(main().textContent).toContain("เซสชันหมดอายุ");
+      api["POST /auth/session"] = { token: "t2", user: { id: next, displayName: "A", email: "a" } };
+      await signIn();
+      expect(main().textContent).not.toContain("เซสชันหมดอายุ");
+      expect(typed()).toBe(next === "u1" ? "Billing" : undefined);
+      await resetShell();
+    }
+  });
+});
+
+describe("signing in with a password", () => {
+  const SUPABASE = { url: "https://auth.test", publishableKey: "public-key" };
+  const submit = () =>
+    act(async () => {
+      const form = main().querySelector("#login-email")?.closest("form");
+      form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+
+  it("sends the password to Supabase only, and its token to KYRON", async () => {
+    api["POST /auth/v1/token"] = { access_token: "supabase-token" };
+    api["POST /auth/supabase/session"] = api["POST /auth/session"];
+    await openShell("overview", null, SUPABASE);
+    expect(main().textContent).not.toContain("ตัวอย่าง");
+    expect(main().querySelector<HTMLInputElement>("#login-email")?.value).toBe("");
+    await fill("#login-email", "owner@example.com");
+    await fill("#login-password", "a long password");
+    await submit();
+    expect(main().querySelector("h1")?.textContent).toBe("Atlas");
+    const sent = vi.mocked(fetch).mock.calls;
+    const withPassword = sent.filter(([, init]) => String(init?.body).includes("a long password"));
+    expect(withPassword.map(([url]) => new URL(String(url)).origin)).toEqual(["https://auth.test"]);
+    const session = sent.find(([url]) => String(url).endsWith("/auth/supabase/session"));
+    expect(session?.[1]?.headers).toMatchObject({ authorization: "Bearer supabase-token" });
+    expect(JSON.stringify({ ...sessionStorage })).not.toContain("a long password");
+    expect(calls("POST /auth/session")).toBe(0);
+  });
+
+  it("says which part of the sign-in failed", async () => {
+    await openShell("overview", null, SUPABASE);
+    await fill("#login-email", "owner@example.com");
+    await fill("#login-password", "wrong");
+    for (const [token, session, text] of [
+      [() => new Response(null, { status: 400 }), {}, "อีเมลหรือรหัสผ่านไม่ถูกต้อง"],
+      [{ access_token: "x" }, () => new Response(null, { status: 403 }), "ยังไม่ได้เพิ่มบัญชีนี้"],
+      [{ access_token: "x" }, () => new Response(null, { status: 500 }), "เข้าสู่ระบบไม่สำเร็จ"],
+      [() => Promise.reject(new TypeError("offline")), {}, "เชื่อมต่อ"],
+    ] as const) {
+      api["POST /auth/v1/token"] = token;
+      api["POST /auth/supabase/session"] = session;
+      await submit();
+      expect(main().querySelector("#login-error")?.textContent).toContain(text);
+    }
+  });
+});
+
+describe("real connections", () => {
+  const row = (name: string) =>
+    [...main().querySelectorAll("li")].find(
+      (item) => item.querySelector("h2")?.textContent === name,
+    ) as HTMLElement;
+  const MODES = {
+    assistant: "live",
+    discordBot: "online",
+    github: "live",
+    googleCalendar: "live",
+    temporaryData: false,
+  };
+  const CALENDAR = {
+    id: "c1",
+    provider: "google_calendar",
+    accountEmail: "lead@example.com",
+    scopes: ["a", "b"],
+    status: "connected",
+  };
+  const REPO = { id: "b1", repositoryId: "77", fullName: "atlas/web" };
+
+  it("shows what is really connected, not a switch", async () => {
+    await signIn("integrations");
+    expect(row("GitHub").textContent).toContain("ยังไม่ได้ผูก repository");
+    expect(row("Discord").textContent).toContain("ยังไม่ได้ผูกห้อง");
+    expect(row("Google Calendar").textContent).toContain("ยังไม่ได้เชื่อมต่อ");
+    expect(button("เชื่อมต่อ", main())).toBeUndefined();
+    await resetShell();
+
+    api["GET /github/repositories"] = { repositories: [REPO] };
+    api["GET /discord/channels"] = {
+      channels: [{ guildId: "g1", channelId: "c1", channelName: "atlas-dev" }],
+    };
+    api["GET /calendar/google/status"] = { connection: CALENDAR };
+    await signIn("integrations");
+    for (const name of ["GitHub", "Discord", "Google Calendar"]) {
+      expect(row(name).textContent, name).toContain("เชื่อมต่อแล้ว");
+    }
+    await resetShell();
+
+    api["GET /connections"] = {
+      ...MODES,
+      discordBot: "offline",
+      github: "sample",
+      googleCalendar: "sample",
+      temporaryData: true,
+    };
+    await signIn("integrations");
+    expect(row("GitHub").textContent).toContain("ข้อมูลตัวอย่าง");
+    expect(row("Google Calendar").textContent).toContain("ข้อมูลตัวอย่าง");
+    expect(row("Discord").textContent).toContain("บอตออฟไลน์");
+    expect(main().textContent).toContain("ข้อมูลจะหายเมื่อปิดเซิร์ฟเวอร์");
+  });
+
+  it("offers no setup for a service that the server does not have", async () => {
+    api["GET /connections"] = { ...MODES, discordBot: "off", github: "off", googleCalendar: "off" };
+    await signIn("integrations");
+    for (const name of ["GitHub", "Discord", "Google Calendar"]) {
+      expect(row(name).textContent, name).toContain("เซิร์ฟเวอร์ยังไม่ได้ตั้งค่า");
+      expect(button("ตั้งค่า", row(name)), name).toBeUndefined();
+    }
+    await resetShell();
+    api["GET /connections"] = () => new Response(null, { status: 500 });
+    await signIn("integrations");
+    expect(row("GitHub").textContent).toContain("ตรวจสถานะไม่สำเร็จ");
+  });
+
+  const openRepositories = async () => {
+    await signIn("integrations");
+    await click(button("ตั้งค่า", row("GitHub")));
+    await click(button("ผูก repository", main()));
+  };
+  const submitForm = () =>
+    act(async () => {
+      main()
+        .querySelector("form[data-add-form]")
+        ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+  const choices = () => [...main().querySelectorAll<HTMLInputElement>("input[type=radio]")];
+
+  it("finds a repository in the list, connects it and reads it at once", async () => {
+    api["GET /repositories/available"] = { repositories: ["atlas/api", "atlas/web", "beta/docs"] };
+    api["POST /github/repositories"] = { repository: REPO };
+    api["POST /repositories/77/sync"] = { status: "fresh", syncedItems: 3 };
+    api["GET /github/repositories"] = { repositories: [{ ...REPO, fullName: "atlas/api" }] };
+    await openRepositories();
+    expect(document.activeElement?.id).toBe("github-repo-search");
+    expect(choices().map(({ value }) => value)).toEqual(["atlas/api", "atlas/web", "beta/docs"]);
+    expect(choices()[0]?.disabled).toBe(true);
+    expect(choices()[0]?.closest("label")?.textContent).toContain("ผูกแล้ว");
+
+    await submitForm();
+    expect(document.body.textContent).toContain("กรุณาเลือก repository");
+    expect(calls("POST /github/repositories")).toBe(0);
+
+    await fill("#github-repo-search", " WEB ");
+    expect(choices().map(({ value }) => value)).toEqual(["atlas/web"]);
+    await click(choices()[0]);
+    await fill("#github-repo-search", "docs");
+    expect(choices().map(({ value }) => value)).toEqual(["atlas/web", "beta/docs"]);
+    expect(choices()[0]?.checked).toBe(true);
+
+    api["GET /github/repositories"] = { repositories: [REPO] };
+    await submitForm();
+    const bind = vi
+      .mocked(fetch)
+      .mock.calls.find(
+        ([url, init]) => init?.method === "POST" && String(url).endsWith("/github/repositories"),
+      );
+    expect(JSON.parse(String(bind?.[1]?.body))).toEqual({ fullName: "atlas/web" });
+    expect(calls("POST /repositories/77/sync")).toBe(1);
+    expect(row("GitHub").textContent).toContain("เชื่อมต่อแล้ว");
+  });
+
+  it("says why there is no repository to choose, and loads the list again", async () => {
+    api["GET /repositories/available"] = () => new Response(null, { status: 502 });
+    await openRepositories();
+    expect(main().querySelector("[role=alert]")?.textContent).toContain("โหลดรายการ");
+    api["GET /repositories/available"] = { repositories: [] };
+    await click(button("โหลดรายการใหม่", main()));
+    expect(main().textContent).toContain("ยังไม่มี repository ที่ KYRON อ่านได้");
+    api["GET /repositories/available"] = { repositories: ["atlas/web"] };
+    await click(button("โหลดรายการใหม่", main()));
+    expect(choices()).toHaveLength(1);
+    await fill("#github-repo-search", "nothing");
+    expect(main().textContent).toContain("ไม่พบ repository");
+  });
+
+  it("sends the reader to Google, and to no other address", async () => {
+    const assign = vi.spyOn(window.location, "assign").mockImplementation(() => {});
+    await signIn("integrations");
+    await click(button("ตั้งค่า", row("Google Calendar")));
+    expect(main().querySelector("input[type=password]")).toBeNull();
+    api["POST /calendar/google/start"] = { url: "https://evil.test/o/oauth2/v2/auth" };
+    await click(button("เชื่อมด้วยบัญชี Google", main()));
+    expect(assign).not.toHaveBeenCalled();
+    const url = "https://accounts.google.com/o/oauth2/v2/auth?state=s";
+    api["POST /calendar/google/start"] = { url };
+    await click(button("เชื่อมด้วยบัญชี Google", main()));
+    expect(assign).toHaveBeenCalledExactlyOnceWith(url);
+    assign.mockRestore();
+  });
+
+  it("clears the calendar's status once it is revoked", async () => {
+    api["GET /calendar/google/status"] = { connection: CALENDAR };
+    api["POST /calendar/google/revoke"] = { revoked: true, revokedAtGoogle: false };
+    await signIn("integrations");
+    await click(button("ตั้งค่า", row("Google Calendar")));
+    api["GET /calendar/google/status"] = { connection: { ...CALENDAR, status: "revoked" } };
+    await click(button("เลิกเชื่อมปฏิทิน", main()));
+    expect(row("Google Calendar").textContent).toContain("การเชื่อมต่อสิ้นสุดแล้ว");
+    expect(button("เชื่อมด้วยบัญชี Google", main())).toBeDefined();
+    expect(document.body.textContent).toContain("myaccount.google.com");
+  });
+
+  it("asks to connect again only when the permission is really gone", async () => {
+    api["GET /calendar/google/status"] = { connection: CALENDAR };
+    await signIn("integrations");
+    await click(button("ตั้งค่า", row("Google Calendar")));
+    for (const [status, text] of [
+      [502, "ติดต่อ Google ไม่สำเร็จ"],
+      [403, "กรุณาเชื่อมใหม่"],
+    ] as const) {
+      api["GET /calendar/google/read-check"] = () => new Response(null, { status });
+      await click(button("ตรวจสิทธิ์", main()));
+      expect(document.body.textContent).toContain(text);
+    }
+  });
+
+  it("says when KYRON answers without the real AI", async () => {
+    await signIn("kyron");
+    expect(main().textContent).not.toContain("คำตอบตัวอย่าง");
+    await resetShell();
+    api["GET /connections"] = { ...MODES, assistant: "sample" };
+    await signIn("kyron");
+    expect(main().textContent).toContain("คำตอบตัวอย่าง");
+  });
+});
+
+describe("linked accounts", () => {
+  it("lists them and removes one after a confirmation", async () => {
+    api["GET /identities"] = {
+      identities: [{ provider: "discord", externalId: "42", verified: true }],
+    };
+    api["DELETE /identities/discord/42"] = { unlinked: true };
+    await signIn("onboarding");
+    expect(main().querySelector("#link-provider")).toBeNull();
+    expect(main().textContent).toContain("ยืนยันแล้ว");
+    await click(button("เลิกเชื่อม", main()));
+    expect(calls("DELETE /identities/discord/42")).toBe(0);
+    api["GET /identities"] = { identities: [] };
+    await click(button("เลิกเชื่อม", document.querySelector("dialog[open]") ?? undefined));
+    expect(calls("DELETE /identities/discord/42")).toBe(1);
+    expect(main().textContent).toContain("ยังไม่มีบัญชีที่เชื่อม");
+  });
+});
+
+describe("meeting times", () => {
+  const HOUR = 3_600_000;
+  const local = (ms: number) => {
+    const at = new Date(ms - new Date(ms).getTimezoneOffset() * 60_000);
+    return at.toISOString().slice(0, 16);
+  };
+  const submit = () =>
+    act(async () => {
+      main()
+        .querySelector("form[data-add-form]")
+        ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+  const body = (path: string) => {
+    const call = vi
+      .mocked(fetch)
+      .mock.calls.findLast(([url, init]) => init?.method === "POST" && String(url).endsWith(path));
+    return call && JSON.parse(String(call[1]?.body));
+  };
+
+  it("refuses a time that has passed, and an answer date after the start", async () => {
+    await signIn("scheduling");
+    await click(button("สร้างคำขอนัดหมาย", main()));
+    await fill("#schedule-title", "Review");
+    await click(main().querySelector<HTMLElement>("input[type=checkbox][value=u2]") ?? undefined);
+    for (const [field, at, text] of [
+      ["start", Date.now() - HOUR, "เวลาเริ่มต้องอยู่ในอนาคต"],
+      ["end", Date.now() + HOUR, "เวลาสิ้นสุดต้องอยู่หลังเวลาเริ่ม"],
+      ["expires", Date.now() - HOUR, "เวลาหมดเขตตอบต้องอยู่ในอนาคต"],
+      ["expires", Date.now() + 30 * 24 * HOUR, "เวลาหมดเขตตอบต้องไม่เกินเวลาเริ่ม"],
+    ] as const) {
+      const input = main().querySelector<HTMLInputElement>(`#schedule-${field}`);
+      const before = input?.value ?? "";
+      await fill(`#schedule-${field}`, local(at));
+      await submit();
+      expect(document.body.textContent).toContain(text);
+      await fill(`#schedule-${field}`, before);
+    }
+    expect(calls("POST /scheduling/requests")).toBe(0);
+  });
+
+  it("sends the request to the inbox and to Discord, and keeps the form on another page", async () => {
+    api["POST /scheduling/requests"] = { request: { id: "r9" } };
+    api["POST /r9/deliver"] = {};
+    await signIn("scheduling");
+    await click(button("สร้างคำขอนัดหมาย", main()));
+    await fill("#schedule-title", "Review");
+    await click(button("ภาพรวมและงาน"));
+    await click(button("นัดหมายและแจ้งเตือน"));
+    expect(main().querySelector<HTMLInputElement>("#schedule-title")?.value).toBe("Review");
+    await click(main().querySelector<HTMLElement>("input[type=checkbox][value=u2]") ?? undefined);
+    await submit();
+    const sent = body("/scheduling/requests");
+    expect(sent).toMatchObject({ title: "Review", participantIds: ["u2"] });
+    expect(sent.expiresAt).toBe(sent.slotStart);
+    expect(body("/r9/deliver")).toEqual({ channels: ["web_inbox", "discord_card"] });
+    expect(main().querySelector("form[data-add-form]")).toBeNull();
+  });
+
+  it("says so when the request was saved but not sent", async () => {
+    api["POST /scheduling/requests"] = { request: { id: "r9" } };
+    api["POST /r9/deliver"] = () => new Response(null, { status: 500 });
+    await signIn("scheduling");
+    await click(button("สร้างคำขอนัดหมาย", main()));
+    await fill("#schedule-title", "Review");
+    await click(main().querySelector<HTMLElement>("input[type=checkbox][value=u2]") ?? undefined);
+    await submit();
+    expect(document.body.textContent).toContain("ยังส่งการแจ้งเตือนไม่สำเร็จ");
+  });
+
+  it("lets the organizer or a manager offer another time", async () => {
+    const future = new Date(Date.now() + 48 * HOUR).toISOString();
+    const show = (request: object, role = "owner") => {
+      api["GET /projects/p1"] = { project: { ...PROJECT, role } };
+      api["GET /scheduling/requests"] = {
+        requests: [{ id: "r1", ...SLOT, expiresAt: future, ...request }],
+      };
+    };
+    const offer = () => button("เสนอเวลาใหม่", main());
+    for (const [request, role, offered] of [
+      [{ status: "discuss" }, "owner", true],
+      [{ status: "declined" }, "owner", true],
+      [{ status: "conflict" }, "owner", true],
+      [{ status: "expired" }, "owner", true],
+      [{ status: "pending", expiresAt: "2026-01-01T00:00:00.000Z" }, "owner", true],
+      [{ status: "discuss", organizerId: "u1" }, "member", true],
+      [{ status: "discuss" }, "member", false],
+      [{ status: "pending" }, "owner", false],
+      [{ status: "booked", expiresAt: "2026-01-01T00:00:00.000Z" }, "owner", false],
+    ] as const) {
+      show(request, role);
+      await signIn("scheduling");
+      expect(offer() !== undefined, JSON.stringify({ request, role })).toBe(offered);
+      await resetShell();
+    }
+
+    show({ status: "discuss", version: 3 });
+    api["POST /r1/reschedule"] = { request: { id: "r1" } };
+    api["POST /r1/deliver"] = {};
+    await signIn("scheduling");
+    await click(offer());
+    await submit();
+    expect(body("/r1/reschedule")).toMatchObject({ expectedVersion: 3 });
+    expect(calls("POST /r1/deliver")).toBe(1);
+  });
+
+  it("does not ask for an answer after the last day to answer", async () => {
+    api["GET /scheduling/requests"] = {
+      requests: [{ id: "r1", ...SLOT, expiresAt: "2026-01-01T00:00:00.000Z" }],
+    };
+    await signIn("scheduling");
+    expect(button("ตอบรับ", main())).toBeUndefined();
+    expect(main().textContent).toContain("หมดเวลาตอบ");
+  });
+});
+
 describe("buttons that need a role", () => {
   const as = (role: string) => {
     api["GET /projects/p1"] = { project: { ...PROJECT, role } };
   };
+
+  it("lets only managers sync and revoke a repository", async () => {
+    api["GET /github/repositories"] = {
+      repositories: [{ id: "b1", repositoryId: "77", fullName: "atlas/web" }],
+    };
+    as("member");
+    await signIn("github");
+    expect(main().textContent).toContain("atlas/web");
+    expect(button("เพิกถอนสิทธิ์", main())).toBeUndefined();
+    expect(button("ซิงก์ตอนนี้", main())).toBeUndefined();
+    await resetShell();
+    as("owner");
+    api["POST /repositories/77/sync"] = {
+      status: "stale",
+      cursors: [{ kind: "pr", lastError: "GitHubAccessRemoved" }],
+    };
+    await signIn("github");
+    await click(button("ซิงก์ตอนนี้", main()));
+    expect(document.body.textContent).toContain("KYRON อ่าน repository นี้ไม่ได้แล้ว");
+  });
 
   it("lets a viewer read tasks and minutes without changing them", async () => {
     const minutes = (id: string, status: string) => ({

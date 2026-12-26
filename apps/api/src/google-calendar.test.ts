@@ -1,0 +1,235 @@
+import { PGlite } from "@electric-sql/pglite";
+import { parseApiConfig } from "@kyron/config";
+import { applyMigrations, connectGoogleCalendar } from "@kyron/database";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { buildApp } from "./app.ts";
+import { issueSessionToken } from "./auth.ts";
+import { createGoogleCalendar } from "./google-calendar.ts";
+
+const SECRET = "test-google-secret-0123456789abcdef";
+const FREE = "https://www.googleapis.com/auth/calendar.freebusy";
+const EVENTS = "https://www.googleapis.com/auth/calendar.events";
+let now = new Date("2026-12-20T10:00:00.000Z");
+let calls: { url: URL; method: string; auth: string; body: string }[] = [];
+type Reply = { status?: number; body?: unknown };
+let replies: Record<string, Reply> = {};
+
+const idToken = (email: string) =>
+  `x.${Buffer.from(JSON.stringify({ email, email_verified: true })).toString("base64url")}.x`;
+const GRANTED = {
+  body: {
+    access_token: "access-1",
+    refresh_token: "refresh-1",
+    expires_in: 3600,
+    scope: `openid ${FREE} ${EVENTS}`,
+    id_token: idToken("Mina@example.com"),
+  },
+};
+
+const send = (async (input: string | URL, init?: RequestInit) => {
+  const url = new URL(String(input));
+  const method = init?.method ?? "GET";
+  const auth = new Headers(init?.headers).get("authorization") ?? "";
+  calls.push({ url, method, auth, body: String(init?.body ?? "") });
+  const reply = replies[`${method} ${url.pathname}`] ?? { status: 404 };
+  return Response.json(reply.body ?? {}, { status: reply.status ?? 200 });
+}) as typeof fetch;
+
+const google = createGoogleCalendar({
+  clientId: "client",
+  clientSecret: "client-secret",
+  redirectUri: "http://localhost:3000/oauth/google/callback",
+  fetchImpl: send,
+  now: () => now.getTime(),
+});
+const db = new PGlite();
+const app = buildApp(parseApiConfig({ KYRON_ENV: "test", KYRON_SESSION_SECRET: SECRET }), {
+  db,
+  calendarEncryptionSecret: SECRET,
+  googleCalendar: google,
+  freeBusyProvider: google.freeBusyProvider,
+  calendarBookingProvider: google.bookingProvider,
+  clock: () => now,
+});
+const call = async (method: "GET" | "POST", path: string, userId: string, payload?: object) => {
+  const res = await app.inject({
+    method,
+    url: `/api/v1${path}`,
+    headers: { authorization: `Bearer ${issueSessionToken(userId, SECRET)}` },
+    payload,
+  });
+  return { status: res.statusCode, body: res.json(), text: res.body };
+};
+const start = async (userId: string) =>
+  new URL((await call("POST", "/calendar/google/start", userId)).body.url);
+const stateOf = (url: URL) => url.searchParams.get("state") ?? "";
+
+beforeAll(async () => {
+  await applyMigrations(db);
+  await db.exec(`
+    INSERT INTO workspaces (id, slug, name) VALUES ('ws-1', 'team', 'Team');
+    INSERT INTO users (id, email, display_name) VALUES
+      ('user-lead', 'lead@example.com', 'Lead'), ('user-dev', 'dev@example.com', 'Dev');
+    INSERT INTO projects (id, workspace_id, slug, name, summary)
+      VALUES ('proj-1', 'ws-1', 'one', 'One', 'Project');
+    INSERT INTO project_memberships (id, workspace_id, project_id, user_id, role) VALUES
+      ('m1', 'ws-1', 'proj-1', 'user-lead', 'owner'),
+      ('m2', 'ws-1', 'proj-1', 'user-dev', 'member');
+  `);
+});
+beforeEach(() => {
+  now = new Date("2026-12-20T10:00:00.000Z");
+  calls = [];
+  replies = { "POST /token": GRANTED };
+});
+afterAll(async () => {
+  await app.close();
+  await db.close();
+});
+
+describe("connecting a Google Calendar", () => {
+  it("asks Google for the smallest permission, with PKCE and a refresh token", async () => {
+    const url = await start("user-lead");
+    expect(url.origin + url.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({
+      client_id: "client",
+      code_challenge_method: "S256",
+      access_type: "offline",
+      scope: `openid email ${FREE} ${EVENTS}`,
+    });
+  });
+
+  it("keeps the connection of the person who asked, and never returns a token", async () => {
+    const state = stateOf(await start("user-lead"));
+    const done = await call("POST", "/calendar/google/finish", "user-lead", { code: "c", state });
+    expect(done.status).toBe(201);
+    expect(done.body.connection).toMatchObject({
+      accountEmail: "mina@example.com",
+      scopes: [FREE, EVENTS],
+      status: "connected",
+    });
+    expect(done.text).not.toMatch(/access-1|refresh-1/);
+    const again = await call("POST", "/calendar/google/finish", "user-lead", { code: "c", state });
+    expect(again.status, "a state works once").toBe(400);
+  });
+
+  it("refuses the consent of one person in the session of another one", async () => {
+    const state = stateOf(await start("user-lead"));
+    const other = await call("POST", "/calendar/google/finish", "user-dev", { code: "c", state });
+    expect(other.status).toBe(400);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("refuses an old answer and one without the calendar permission", async () => {
+    const old = stateOf(await start("user-dev"));
+    now = new Date("2026-12-20T10:11:00.000Z");
+    const late = { code: "c", state: old };
+    expect((await call("POST", "/calendar/google/finish", "user-dev", late)).status).toBe(400);
+    replies["POST /token"] = { body: { ...GRANTED.body, scope: "openid" } };
+    const state = stateOf(await start("user-dev"));
+    const res = await call("POST", "/calendar/google/finish", "user-dev", { code: "c", state });
+    expect(res.status).toBe(400);
+  });
+});
+
+describe("using a connected calendar", () => {
+  const connect = (userId: string, expiresAt = "2026-12-20T11:00:00.000Z") =>
+    connectGoogleCalendar(
+      db,
+      userId,
+      {
+        accountEmail: `${userId}@example.com`,
+        scopes: [FREE, EVENTS],
+        accessToken: `old-${userId}`,
+        refreshToken: "refresh-1",
+        expiresAt,
+      },
+      SECRET,
+    );
+  const findTimes = () =>
+    call("POST", "/projects/proj-1/scheduling/availability", "user-lead", {
+      participantIds: ["user-lead"],
+      windowStart: "2026-12-21T02:00:00.000Z",
+      windowEnd: "2026-12-21T04:00:00.000Z",
+      durationMinutes: 60,
+    });
+  const BUSY = "POST /calendar/v3/freeBusy";
+
+  it("renews an access token that has ended, and keeps the new one", async () => {
+    await connect("user-lead", "2026-12-20T09:00:00.000Z");
+    replies["POST /token"] = { body: { access_token: "access-2", expires_in: 3600 } };
+    replies[BUSY] = { body: { calendars: { primary: { busy: [] } } } };
+    await findTimes();
+    await findTimes();
+    expect(calls.filter((item) => item.url.pathname === "/token")).toHaveLength(1);
+    expect(calls.at(-1)?.auth).toBe("Bearer access-2");
+  });
+
+  it("closes the connection when the person took the permission away at Google", async () => {
+    await connect("user-lead", "2026-12-20T09:00:00.000Z");
+    replies["POST /token"] = { status: 400, body: { error: "invalid_grant" } };
+    await findTimes();
+    const status = await call("GET", "/calendar/google/status", "user-lead");
+    expect(status.body.connection.status).toBe("revoked");
+  });
+
+  it("does not say that the permission is gone when Google cannot be reached", async () => {
+    await connect("user-lead", "2026-12-20T09:00:00.000Z");
+    replies["POST /token"] = { status: 503 };
+    expect((await call("GET", "/calendar/google/read-check", "user-lead")).status).toBe(502);
+    const status = await call("GET", "/calendar/google/status", "user-lead");
+    expect(status.body.connection.status).toBe("connected");
+  });
+
+  it("does not call a calendar that it cannot read free", async () => {
+    const params = {
+      userId: "u",
+      accountEmail: "u@example.com",
+      accessToken: "t",
+      windowStart: "2026-12-21T02:00:00.000Z",
+      windowEnd: "2026-12-21T04:00:00.000Z",
+    };
+    replies[BUSY] = { body: { calendars: { primary: { errors: [{ reason: "notFound" }] } } } };
+    expect(await google.freeBusyProvider.getBusyIntervals(params)).toMatchObject({ ok: false });
+    replies[BUSY] = { status: 500 };
+    expect(await google.freeBusyProvider.getBusyIntervals(params)).toMatchObject({ ok: false });
+  });
+
+  it("books one event whose ID comes from the booking key", async () => {
+    const key = { organizerEmail: "o@example.com", accessToken: "t", bookingKey: "book-1" };
+    expect(await google.bookingProvider.findEventByBookingKey(key)).toEqual({ found: false });
+    const path = calls.at(-1)?.url.pathname ?? "";
+    const id = path.split("/").at(-1) ?? "";
+    expect(id).toMatch(/^[0-9a-f]{32,}$/);
+    replies["POST /calendar/v3/calendars/primary/events"] = { body: { id } };
+    const created = await google.bookingProvider.createEvent({
+      ...key,
+      title: "Review",
+      slotStart: "2026-12-21T02:00:00.000Z",
+      slotEnd: "2026-12-21T03:00:00.000Z",
+      attendeeEmails: ["a@example.com"],
+    });
+    expect(created).toEqual({ eventId: id });
+    expect(JSON.parse(calls.at(-1)?.body ?? "")).toMatchObject({
+      id,
+      summary: "Review",
+      attendees: [{ email: "a@example.com" }],
+    });
+    replies[`GET ${path}`] = { body: { id, status: "confirmed" } };
+    expect(await google.bookingProvider.findEventByBookingKey(key)).toMatchObject({ eventId: id });
+    replies[`GET ${path}`] = { status: 503 };
+    await expect(google.bookingProvider.findEventByBookingKey(key)).rejects.toThrow("Google");
+  });
+
+  it("gives the permission back to Google when the person disconnects", async () => {
+    await connect("user-dev");
+    replies["POST /revoke"] = {};
+    const first = await call("POST", "/calendar/google/revoke", "user-dev");
+    expect(first.body).toEqual({ revoked: true, revokedAtGoogle: true });
+    expect(calls.at(-1)?.body).toBe("token=refresh-1");
+    await connect("user-dev");
+    replies["POST /revoke"] = { status: 503 };
+    const second = await call("POST", "/calendar/google/revoke", "user-dev");
+    expect(second.body).toEqual({ revoked: true, revokedAtGoogle: false });
+  });
+});

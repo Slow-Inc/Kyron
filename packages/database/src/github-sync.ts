@@ -95,6 +95,40 @@ export interface SyncRepositoryResult {
   cursors: GitHubSyncCursor[];
 }
 
+/** One statement for the whole page, because a hosted database is far away. Returns what changed. */
+async function saveActivity(
+  tx: SqlExecutor,
+  items: GitHubActivitySourceRecord[],
+  scope: [workspaceId: string, projectId: string, repositoryId: string, kind: GitHubActivityKind],
+): Promise<number> {
+  if (items.length === 0) return 0;
+  const rows = items.map((item) => ({ id: `gha-${randomUUID()}`, ...item }));
+  // One statement cannot change a row twice, so only the newest version of an item is kept.
+  const saved = await tx.query<{ id: string }>(
+    `INSERT INTO github_activity_items
+       (id, workspace_id, project_id, repository_id, kind, external_id, number, title, state, author, url, source_updated_at, synced_at)
+     SELECT DISTINCT ON (item."externalId")
+            item.id, $1, $2, $3, $4, item."externalId", item.number, item.title, item.state,
+            item.author, item.url, item."sourceUpdatedAt", now()
+     FROM jsonb_to_recordset($5::jsonb) AS item(
+       id text, "externalId" text, number int, title text, state text, author text, url text,
+       "sourceUpdatedAt" timestamptz)
+     ORDER BY item."externalId", item."sourceUpdatedAt" DESC
+     ON CONFLICT (project_id, repository_id, kind, external_id) DO UPDATE
+       SET number = EXCLUDED.number,
+           title = EXCLUDED.title,
+           state = EXCLUDED.state,
+           author = EXCLUDED.author,
+           url = EXCLUDED.url,
+           source_updated_at = EXCLUDED.source_updated_at,
+           synced_at = now()
+       WHERE EXCLUDED.source_updated_at > github_activity_items.source_updated_at
+     RETURNING id`,
+    [...scope, JSON.stringify(rows)],
+  );
+  return saved.rows.length;
+}
+
 export async function syncGitHubRepository(
   db: SqlExecutor,
   userId: string,
@@ -117,7 +151,7 @@ export async function syncGitHubRepository(
   let syncedItems = 0;
   let hasStale = false;
 
-  for (const kind of SYNC_KINDS) {
+  const syncKind = async (kind: GitHubActivityKind) => {
     const startPage = await withUserContext(db, userId, async (tx) => {
       const existing = await tx.query<{ next_page: number; status: string }>(
         `SELECT next_page, status
@@ -148,47 +182,30 @@ export async function syncGitHubRepository(
     });
 
     let currentPage: number | null = startPage;
+    let isBackAtStart = false;
     while (currentPage !== null) {
       const pageNumber = currentPage;
       try {
-        const pageResult = await source.fetchPage(binding, kind, pageNumber);
-        await withUserContext(db, userId, async (tx) => {
-          for (const item of pageResult.items) {
-            const upsertRes = await tx.query<{ id: string }>(
-              `INSERT INTO github_activity_items
-                 (id, workspace_id, project_id, repository_id, kind, external_id, number, title, state, author, url, source_updated_at, synced_at)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::timestamptz, now())
-               ON CONFLICT (project_id, repository_id, kind, external_id) DO UPDATE
-                 SET number = EXCLUDED.number,
-                     title = EXCLUDED.title,
-                     state = EXCLUDED.state,
-                     author = EXCLUDED.author,
-                     url = EXCLUDED.url,
-                     source_updated_at = EXCLUDED.source_updated_at,
-                     synced_at = now()
-                 WHERE EXCLUDED.source_updated_at > github_activity_items.source_updated_at
-               RETURNING id`,
-              [
-                `gha-${randomUUID()}`,
-                workspaceId,
-                projectId,
-                repositoryId,
-                kind,
-                item.externalId,
-                item.number,
-                item.title,
-                item.state,
-                item.author,
-                item.url,
-                item.sourceUpdatedAt,
-              ],
-            );
-            if (upsertRes.rows.length > 0) {
-              syncedItems += 1;
-            }
+        const { items, nextPage } = await source.fetchPage(binding, kind, pageNumber);
+        let next = nextPage;
+        if (startPage > 1) {
+          // The list has moved since the interruption, so the pages before it are read again.
+          if (!isBackAtStart && next === null) {
+            isBackAtStart = true;
+            next = 1;
+          } else if (isBackAtStart && next !== null && next >= startPage) {
+            next = null;
           }
+        }
+        const saved = await withUserContext(db, userId, async (tx) => {
+          const changed = await saveActivity(tx, items, [
+            workspaceId,
+            projectId,
+            repositoryId,
+            kind,
+          ]);
 
-          if (pageResult.nextPage === null) {
+          if (next === null) {
             await tx.query(
               `UPDATE github_sync_cursors
                SET next_page = 1,
@@ -206,11 +223,13 @@ export async function syncGitHubRepository(
                    status = 'syncing',
                    updated_at = now()
                WHERE project_id = $1 AND repository_id = $2 AND kind = $3`,
-              [projectId, repositoryId, kind, pageResult.nextPage],
+              [projectId, repositoryId, kind, next],
             );
           }
+          return changed;
         });
-        currentPage = pageResult.nextPage;
+        syncedItems += saved;
+        currentPage = next;
       } catch (error: unknown) {
         hasStale = true;
         const safeReason = error instanceof Error ? error.name || "SyncError" : "SyncError";
@@ -228,7 +247,8 @@ export async function syncGitHubRepository(
         currentPage = null;
       }
     }
-  }
+  };
+  await Promise.all(SYNC_KINDS.map(syncKind));
 
   const cursors = await withUserContext(db, userId, async (tx) => {
     const res = await tx.query<CursorRow>(

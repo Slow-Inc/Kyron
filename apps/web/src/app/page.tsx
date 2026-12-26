@@ -3,6 +3,7 @@ import { PROVIDER_CATALOG } from "@kyron/contracts";
 import { headers } from "next/headers";
 import { WorkspaceShell } from "../components/workspace-shell";
 import type { WorkspaceTab } from "../lib/project-switcher";
+import type { SupabaseSettings } from "../lib/sign-in";
 import { loadSeededWorkspace } from "../lib/workspace-client";
 
 export const dynamic = "force-dynamic";
@@ -30,9 +31,15 @@ export default async function HomePage({ searchParams }: HomePageProps) {
   const result = await loadSeededWorkspace();
   let apiBaseUrl = "http://127.0.0.1:4000";
   let installerUrl: string | null = null;
+  let supabase: SupabaseSettings | null = null;
+  let hasSampleAccounts = false;
   try {
     const config = parseWebConfig(process.env);
     apiBaseUrl = config.API_BASE_URL;
+    if (config.SUPABASE_URL && config.SUPABASE_PUBLISHABLE_KEY) {
+      supabase = { url: config.SUPABASE_URL, publishableKey: config.SUPABASE_PUBLISHABLE_KEY };
+    }
+    hasSampleAccounts = !supabase && config.KYRON_ENV !== "production";
     const inDesktopApp = (await headers()).get("user-agent")?.includes("KyronDesktop/");
     if (!inDesktopApp) installerUrl = config.DESKTOP_DOWNLOAD_URL ?? null;
   } catch {
@@ -47,6 +54,8 @@ export default async function HomePage({ searchParams }: HomePageProps) {
     <WorkspaceShell
       apiBaseUrl={apiBaseUrl}
       installerUrl={installerUrl}
+      supabase={supabase}
+      hasSampleAccounts={hasSampleAccounts}
       providers={PROVIDER_CATALOG}
       initialSeed={result}
       initialTab={initialTab}

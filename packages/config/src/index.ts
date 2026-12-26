@@ -26,6 +26,13 @@ const PostgresUrlSchema = z
 
 const KyronEnvSchema = z.enum(["development", "test", "production"]);
 
+const optionalText = () =>
+  z
+    .string()
+    .optional()
+    .transform((value) => (value === "" ? undefined : value))
+    .pipe(z.string().trim().min(1, "must not be blank").optional());
+
 const ApiConfigFields = z.object({
   KYRON_ENV: KyronEnvSchema.default("production"),
   KYRON_SESSION_SECRET: z.string().trim().min(32, "must be at least 32 characters"),
@@ -91,22 +98,72 @@ const ApiConfigFields = z.object({
     .optional()
     .transform((value) => (value === "" ? undefined : value))
     .pipe(z.string().trim().min(1, "must not be blank").optional()),
+  GITHUB_APP_ID: optionalText().refine((value) => !value || /^\d+$/.test(value), {
+    message: "must be a number",
+  }),
+  GITHUB_APP_PRIVATE_KEY_PATH: optionalText(),
+  GOOGLE_CLIENT_ID: optionalText(),
+  GOOGLE_CLIENT_SECRET: optionalText(),
+  GOOGLE_REDIRECT_URI: z
+    .string()
+    .optional()
+    .transform((value) => (value === "" ? undefined : value))
+    .pipe(SecureUrlSchema.optional()),
+  /** Keeps the local database here between starts. Not used with DATABASE_URL. */
+  KYRON_LOCAL_DATA_DIR: optionalText(),
 });
 
+// Half a configuration would silently leave a service off.
+const SET_TOGETHER = [
+  ["OPENCODE_BASE_URL", "OPENCODE_SERVICE_AUTH"],
+  ["GITHUB_APP_ID", "GITHUB_APP_PRIVATE_KEY_PATH"],
+  ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REDIRECT_URI"],
+] as const;
+
 export const ApiConfigSchema = ApiConfigFields.superRefine((config, context) => {
-  // Half a configuration would silently leave the assistant off.
-  if (Boolean(config.OPENCODE_BASE_URL) === Boolean(config.OPENCODE_SERVICE_AUTH)) return;
-  const missing = config.OPENCODE_BASE_URL ? "OPENCODE_SERVICE_AUTH" : "OPENCODE_BASE_URL";
-  context.addIssue({
-    code: "custom",
-    path: [missing],
-    message: "OPENCODE_BASE_URL and OPENCODE_SERVICE_AUTH must be set together",
-  });
+  // Development makes its own secret. Elsewhere KYRON could not keep anyone's calendar.
+  const isDev = config.KYRON_ENV === "development";
+  if (!isDev && config.GOOGLE_CLIENT_ID && !config.KYRON_CALENDAR_ENCRYPTION_SECRET) {
+    context.addIssue({
+      code: "custom",
+      path: ["KYRON_CALENDAR_ENCRYPTION_SECRET"],
+      message: "is required with Google Calendar outside development",
+    });
+  }
+  for (const names of SET_TOGETHER) {
+    const missing = names.filter((name) => !config[name]);
+    if (missing.length === names.length) continue;
+    for (const name of missing) {
+      context.addIssue({
+        code: "custom",
+        path: [name],
+        message: `${names.slice(0, -1).join(", ")} and ${names.at(-1)} must be set together`,
+      });
+    }
+  }
 });
+
+/** The web app sends this key to every browser, so a secret one must stop it. */
+function isPublicSupabaseKey(key: string): boolean {
+  if (key.startsWith("sb_publishable_")) return true;
+  try {
+    const payload: unknown = JSON.parse(
+      Buffer.from(key.split(".")[1] ?? "", "base64url").toString("utf8"),
+    );
+    return (payload as { role?: unknown } | null)?.role === "anon";
+  } catch {
+    return false;
+  }
+}
 
 export const WebConfigSchema = z.object({
   KYRON_ENV: KyronEnvSchema.default("production"),
   API_BASE_URL: HttpUrlSchema.default("http://127.0.0.1:4000"),
+  /** With both, people sign in with a password. Otherwise only the sample accounts can. */
+  SUPABASE_URL: ApiConfigFields.shape.SUPABASE_URL,
+  SUPABASE_PUBLISHABLE_KEY: optionalText().refine((key) => !key || isPublicSupabaseKey(key), {
+    message: "must be the publishable key, not a secret key",
+  }),
   // Only a download button depends on it, so a bad value must not stop the web app.
   DESKTOP_DOWNLOAD_URL: z
     .string()

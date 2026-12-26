@@ -169,6 +169,7 @@ export {
 } from "./scheduling-inbox.ts";
 export * from "./schema.ts";
 export {
+  addTeamMember,
   assignOrUpdateTeamMember,
   listTeamAndIntegrationHealth,
   revokeTeamMember,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HealthResponseSchema, SeededWorkspaceSchema } from "./index.ts";
+import { EmailSchema, HealthResponseSchema, SeededWorkspaceSchema } from "./index.ts";
 
 describe("@kyron/contracts", () => {
   it("validates a seeded workspace where 100% progress can still have pending readiness checks", () => {
@@ -27,6 +27,13 @@ describe("@kyron/contracts", () => {
 
     expect(parsed.projects[0]?.progressPercent).toBe(100);
     expect(parsed.projects[0]?.readiness).toBe("pending_checks");
+  });
+
+  it("accepts an email of up to 254 characters", () => {
+    const longest = `me@${`${"b".repeat(61)}.`.repeat(4)}com`;
+    expect(longest).toHaveLength(254);
+    expect(EmailSchema.safeParse(longest).success).toBe(true);
+    expect(EmailSchema.safeParse(`a${longest}`).success).toBe(false);
   });
 
   it("validates health response schema", () => {

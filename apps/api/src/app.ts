@@ -1504,12 +1504,14 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     if (!parsed.success) return reply.code(400).send({ error: "Invalid Google answer" });
     try {
       const consent = await googleCalendar.finish(actor.userId, parsed.data);
-      const connection = await connectGoogleCalendar(
+      const { connection, replaced } = await connectGoogleCalendar(
         db,
         actor.userId,
         consent,
         calendarEncryptionSecret,
       );
+      // The new connection is saved, so a failure at Google changes nothing about it.
+      if (replaced) await googleCalendar.revoke(replaced);
       return reply.code(201).send({ connection });
     } catch (error) {
       if (error instanceof ConsentError) return reply.code(400).send({ error: error.message });
@@ -1532,7 +1534,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       return reply.code(400).send({ error: "Invalid Google Calendar connection payload" });
     }
     try {
-      const connection = await connectGoogleCalendar(
+      const { connection } = await connectGoogleCalendar(
         db,
         actor.userId,
         parsed.data,

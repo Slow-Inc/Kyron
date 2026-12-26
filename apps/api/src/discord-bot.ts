@@ -40,6 +40,7 @@ import {
   TEXT_CHANNEL_ONLY,
 } from "./discord-commands.ts";
 import { answerDiscordQuestion } from "./discord-handler.ts";
+import { type BotMessage, notice } from "./discord-messages.ts";
 
 export interface DiscordBotDeps {
   db: SqlExecutor;
@@ -48,9 +49,16 @@ export interface DiscordBotDeps {
   quota?: UsageQuotaTracker;
 }
 
-const NO_QUESTION = "พิมพ์คำถามเรื่องโครงการหลัง /kyron";
-const FAILED = "KYRON ทำคำสั่งนี้ไม่สำเร็จ กรุณาลองใหม่";
-const MAX_MESSAGE = 2000;
+const NO_QUESTION = notice(
+  "info",
+  "อยากรู้เรื่องอะไร",
+  "พิมพ์คำถามเรื่องโครงการต่อท้าย `@KYRON` หรือ `/kyron` ในข้อความเดียวกัน เช่น `งานไหนยังไม่เสร็จ` ดูวิธีใช้ทั้งหมดด้วย `/kyron-help`",
+);
+const FAILED = notice("danger", "ทำไม่สำเร็จ", "เกิดข้อผิดพลาดใน KYRON กรุณาลองใหม่");
+const roleMentioned = (botId: string) =>
+  `ข้อความนี้เรียก role ที่ชื่อเดียวกับบอต KYRON จึงอ่านคำถามไม่ได้ ตอนพิมพ์ \`@KYRON\` ให้เลือก <@${botId}> ที่มีป้าย APP หรือใช้ \`/kyron\` แทน`;
+/** For a message that only one person sees. */
+const PRIVATE = [MessageFlags.IsComponentsV2, MessageFlags.Ephemeral] as const;
 /** The most people that Discord lists in one request. */
 const MAX_MEMBERS = 1000;
 
@@ -68,6 +76,7 @@ export const DISCORD_COMMANDS: readonly ChatInputApplicationCommandData[] = [
       },
     ],
   },
+  { name: "kyron-help", description: "ดูวิธีใช้ KYRON และคำสั่งทั้งหมด" },
   {
     name: "kyron-link",
     description: "เชื่อมบัญชี Discord นี้กับบัญชี KYRON ของคุณ",
@@ -114,21 +123,6 @@ export function logDiscordError(action: string, error: unknown): void {
   console.error(`Discord ${action} failed: ${error instanceof Error ? error.name : "unknown"}`);
 }
 
-/** Cuts a reply into parts that Discord accepts, at the end of a line where possible. */
-export function splitReply(reply: string): string[] {
-  const parts: string[] = [];
-  let rest = reply;
-  while (rest.length > MAX_MESSAGE) {
-    const lineEnd = rest.lastIndexOf("\n", MAX_MESSAGE);
-    let end = lineEnd > 0 ? lineEnd : MAX_MESSAGE;
-    // An emoji can take two places. Do not cut between them.
-    if (lineEnd <= 0 && /[\uD800-\uDBFF]/.test(rest.charAt(end - 1))) end -= 1;
-    parts.push(rest.slice(0, end));
-    rest = rest.slice(end).trimStart();
-  }
-  return rest ? [...parts, rest] : parts;
-}
-
 function readCommand({
   commandName,
   options,
@@ -136,6 +130,7 @@ function readCommand({
   if (commandName === "kyron") {
     return { name: "ask", question: options.getString("question", true).trim() };
   }
+  if (commandName === "kyron-help") return { name: "help" };
   if (commandName === "kyron-link") {
     return { name: "link", code: options.getString("code", true) };
   }
@@ -153,13 +148,6 @@ function readChannel(interaction: ChatInputCommandInteraction): DiscordCommandEv
   }
   const { guildId, channelId, channel } = interaction;
   return { guildId, channelId, name: channel.name };
-}
-
-/** The text of a message without the mention of the bot, or null when it does not ask the bot. */
-function readQuestion({ author, webhookId, system, content, client }: Message): string | null {
-  if (author.bot || webhookId || system) return null;
-  const text = content.replace(new RegExp(`<@!?${client.user?.id}>`, "g"), "");
-  return text === content ? null : text.trim();
 }
 
 /** Everyone but this bot who can read the channel, or null when Discord does not tell. */
@@ -186,31 +174,39 @@ async function listReaders(channel: TextChannel): Promise<string[] | null> {
   }
 }
 
+/** What to reply to a message, or null when it is not for the bot. */
+async function answerMessage(deps: DiscordBotDeps, message: Message): Promise<BotMessage[] | null> {
+  const { author, channel, client, content, mentions } = message;
+  if (author.bot || message.webhookId || message.system) return null;
+  const question = content.replace(new RegExp(`<@!?${client.user.id}>`, "g"), "");
+  const mentionsBot = question !== content;
+  // Discord gives the bot a role with the same name, and people pick it by mistake.
+  const mentionsRole = mentions.roles.some((role) => role.tags?.botId === client.user.id);
+  if (!mentionsBot && !mentionsRole) return null;
+
+  if (!mentionsBot) return [notice("info", "เรียกบอตแทน role", roleMentioned(client.user.id))];
+  if (channel.type !== ChannelType.GuildText) return [TEXT_CHANNEL_ONLY];
+  if (!question.trim()) return [NO_QUESTION];
+  try {
+    return await answerDiscordQuestion(deps, {
+      discordUserId: author.id,
+      channelId: channel.id,
+      question: question.trim(),
+      listReaders: () => listReaders(channel),
+    });
+  } catch (error) {
+    logDiscordError("answer", error);
+    return [FAILED];
+  }
+}
+
 /** Answers a message that mentions the bot. Everyone in the channel sees the reply. */
 async function handleMessage(deps: DiscordBotDeps, message: Message): Promise<void> {
   try {
-    const question = readQuestion(message);
-    if (!question) return;
-    const { channel } = message;
-    let reply: string;
-    try {
-      reply =
-        channel.type === ChannelType.GuildText
-          ? await answerDiscordQuestion(deps, {
-              discordUserId: message.author.id,
-              channelId: message.channelId,
-              question,
-              listReaders: () => listReaders(channel),
-            })
-          : TEXT_CHANNEL_ONLY;
-    } catch (error) {
-      logDiscordError("answer", error);
-      reply = FAILED;
-    }
-    for (const [index, content] of splitReply(reply).entries()) {
+    const parts = (await answerMessage(deps, message)) ?? [];
+    for (const [index, part] of parts.entries()) {
       await message.reply({
-        content,
-        flags: MessageFlags.SuppressEmbeds,
+        ...part,
         failIfNotExists: false,
         // Discord sends one message for each nonce, even when two processes answer.
         nonce: `${message.id}-${index}`,
@@ -265,14 +261,15 @@ async function handleCard(
     });
   } catch (error) {
     logDiscordError("scheduling card", error);
-    result = FAILED;
+    result = { notice: FAILED };
   }
-  if (typeof result === "string") {
+  if ("notice" in result) {
     // The card stays as it is, so that its owner can still use it.
-    await interaction.followUp({ content: result, flags: MessageFlags.Ephemeral });
+    await interaction.followUp({ ...result.notice, flags: PRIVATE });
     return;
   }
-  await interaction.editReply(formatSchedulingCard(result));
+  // A card from before this design has its text here, and Discord does not allow both.
+  await interaction.editReply({ content: null, ...formatSchedulingCard(result.card) });
 }
 
 export async function handleInteraction(
@@ -296,20 +293,22 @@ export async function handleInteraction(
 
     // Discord waits only three seconds for the first answer.
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-    let reply: string;
+    let reply: BotMessage[];
     try {
       const discordUserId = interaction.user.id;
       const channel = readChannel(interaction);
       if (command.name !== "ask") {
-        reply = await runDiscordCommand(db, {
-          discordUserId,
-          channel,
-          canManageChannel:
-            interaction.memberPermissions?.has(PermissionFlagsBits.ManageChannels) ?? false,
-          command,
-        });
+        reply = [
+          await runDiscordCommand(db, {
+            discordUserId,
+            channel,
+            canManageChannel:
+              interaction.memberPermissions?.has(PermissionFlagsBits.ManageChannels) ?? false,
+            command,
+          }),
+        ];
       } else if (!command.question) {
-        reply = NO_QUESTION;
+        reply = [NO_QUESTION];
       } else if (channel) {
         reply = await answerDiscordQuestion(deps, {
           discordUserId,
@@ -319,25 +318,17 @@ export async function handleInteraction(
           listReaders: async () => [discordUserId],
         });
       } else {
-        reply = TEXT_CHANNEL_ONLY;
+        reply = [TEXT_CHANNEL_ONLY];
       }
     } catch (error) {
       logDiscordError("command", error);
-      reply = FAILED;
+      reply = [FAILED];
     }
-    const [first = "", ...rest] = splitReply(reply);
     const allowedMentions = { parse: [] };
-    await interaction.editReply({
-      content: first,
-      flags: MessageFlags.SuppressEmbeds,
-      allowedMentions,
-    });
-    for (const content of rest) {
-      await interaction.followUp({
-        content,
-        flags: MessageFlags.Ephemeral | MessageFlags.SuppressEmbeds,
-        allowedMentions,
-      });
+    const [first, ...rest] = reply;
+    await interaction.editReply({ ...first, allowedMentions });
+    for (const part of rest) {
+      await interaction.followUp({ ...part, flags: PRIVATE, allowedMentions });
     }
   } catch (error) {
     logDiscordError("reply", error);

@@ -100,7 +100,7 @@ function DocumentSearch({ workspace, project }: ProjectPageProps) {
                     <h3 className="font-semibold">
                       {hit.title}{" "}
                       <span className="font-normal text-muted">
-                        รุ่น {hit.revisionNumber} ส่วนที่ {hit.passageIndex}
+                        รุ่น {hit.revisionNumber} ส่วนที่ {hit.passageIndex + 1}
                       </span>
                     </h3>
                     <p className="max-w-[75ch]">{hit.snippet}</p>

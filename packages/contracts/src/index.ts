@@ -410,6 +410,8 @@ export const DecisionRecordSchema = z.object({
   sourceLocators: z.array(z.string()),
   status: DecisionStatusSchema,
   reviewerId: z.string().min(1).nullable(),
+  /** Only in lists of decisions. */
+  reviewerName: z.string().optional(),
   effectiveAt: z.string().nullable(),
   supersededById: z.string().min(1).nullable(),
   supersededAt: z.string().nullable(),

@@ -6,6 +6,7 @@ import {
   confirmDecisionDraft,
   connectDiscordChannel,
   createDecisionDraft,
+  uploadDocumentRevision,
 } from "@kyron/database";
 import { UsageQuotaTracker } from "@kyron/opencode-client";
 import {
@@ -18,12 +19,9 @@ import {
 } from "discord.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "./app.ts";
-import {
-  createDiscordBot,
-  type DiscordBotDeps,
-  handleInteraction,
-  splitReply,
-} from "./discord-bot.ts";
+import { createDiscordBot, type DiscordBotDeps, handleInteraction } from "./discord-bot.ts";
+import type { BotMessage } from "./discord-messages.ts";
+import { partsOf, textOf } from "./discord-test-text.ts";
 
 const BOT = "900000000000000001";
 const GUILD = "900000000000000002";
@@ -34,6 +32,8 @@ const STRANGER = "100000000000000003";
 const UNLINKED = "100000000000000009";
 const TEAM_ROLE = "200000000000000001";
 const ADMIN_ROLE = "200000000000000002";
+/** Discord makes a role with the bot's name when a server adds the bot. */
+const BOT_ROLE = "200000000000000003";
 const ASK = `<@${BOT}> สถานะ PR 101`;
 const ANSWER = "PR 101 รวมเข้า main แล้ว";
 const SOURCE = "https://github.com/Slow-Inc/Kyron/pull/101";
@@ -71,6 +71,7 @@ const serverData = () => ({
     { id: GUILD, name: "@everyone", permissions: `${PermissionFlagsBits.ViewChannel}` },
     { id: TEAM_ROLE, name: "Team", permissions: "0" },
     { id: ADMIN_ROLE, name: "Admin", permissions: `${PermissionFlagsBits.Administrator}` },
+    { id: BOT_ROLE, name: "KYRON", permissions: "0", tags: { bot_id: BOT } },
   ],
   channels: [
     {
@@ -118,10 +119,11 @@ function startBot() {
   return client;
 }
 
+const linksIn = (message: unknown) => partsOf(message).filter((part) => "url" in part);
 const posted = () =>
   vi
     .mocked(bot.rest.post)
-    .mock.calls.map(([, options]) => options?.body as { content: string; nonce: string });
+    .mock.calls.map(([, options]) => options?.body as BotMessage & { nonce: string });
 
 function messageFrom(userId: string, content = ASK, extra: object = {}): Message {
   const channel = bot.channels.cache.get(CHANNEL) as unknown as {
@@ -144,10 +146,7 @@ async function say(message: Message): Promise<string> {
   const before = posted().length;
   bot.emit(Events.MessageCreate, message as never);
   await vi.waitFor(() => expect(posted().length).toBeGreaterThan(before));
-  return posted()
-    .slice(before)
-    .map((item) => item.content)
-    .join("\n");
+  return posted().slice(before).map(textOf).join("\n");
 }
 
 /** A /kyron command. Only the sender sees its answer. */
@@ -164,13 +163,13 @@ async function slash(userId: string, rest: Record<string, unknown> = {}, botDeps
     isAutocomplete: () => false,
     isChatInputCommand: () => true,
     deferReply: vi.fn(async () => {}),
-    editReply: vi.fn(async (_reply: { content: string }) => {}),
-    followUp: vi.fn(async (_reply: { content: string; flags: number }) => {}),
+    editReply: vi.fn(async (_reply: object) => {}),
+    followUp: vi.fn(async (_reply: object) => {}),
     ...rest,
   };
   await handleInteraction(botDeps, interaction as unknown as Interaction);
   expect(interaction.deferReply).toHaveBeenCalledWith({ flags: 64 });
-  return { ...interaction, reply: interaction.editReply.mock.calls[0]?.[0].content ?? "" };
+  return { ...interaction, reply: textOf(interaction.editReply.mock.calls[0]?.[0]) };
 }
 
 const connect = (projectId: string, userId: string) =>
@@ -181,16 +180,24 @@ const connect = (projectId: string, userId: string) =>
   });
 
 /** A confirmed decision with any text as its key and its source. */
-async function decide(decisionKey: string, source: string) {
+async function decide(decisionKey: string, source: string, title = "Sync") {
   const draft = await createDecisionDraft(db, "user-dev", "proj-alpha", {
     decisionKey,
-    title: "Sync",
+    title,
     decision: "Use webhooks",
     rationale: "Faster",
     alternatives: [],
     sourceLocators: [source],
   });
   await confirmDecisionDraft(db, "user-lead", "proj-alpha", draft.id, { reviewerId: "user-lead" });
+}
+
+/** An answer with as many and as long sources as KYRON allows, too much for one message. */
+async function answerAtLength() {
+  // Discord needs two places for each of these.
+  const long = "[".repeat(300);
+  for (const n of [1, 2, 3, 4, 5]) await decide(`d${n}`, long, long);
+  answer = `${"ก".repeat(1900)}\n${[1, 2, 3, 4, 5].map((n) => `[decision:d${n}:r1]`).join(" ")}`;
 }
 
 beforeEach(async () => {
@@ -250,24 +257,29 @@ describe("answering a mention where everyone may read the answer (#107)", () => 
     const question = messageFrom(DEV);
     const reply = await say(question);
     expect(reply).toContain(ANSWER);
-    expect(reply).toContain(SOURCE);
-    expect(reply).toContain("Observed:");
-    // 4 hides link previews.
+    // The long ID of a source becomes a number, which leads to the source below the answer.
+    expect(reply).toContain(`${ANSWER} [1]`);
+    expect(reply).toContain("**[1]** PR #101 Add RLS");
+    expect(reply).not.toContain("github:pr-101");
     expect(posted()).toMatchObject([
       {
         allowed_mentions: { parse: [] },
         // The question can be deleted while the answer is made.
         message_reference: { message_id: question.id, fail_if_not_exists: false },
-        flags: 4,
+        // Discord shows the parts below only with this flag.
+        flags: 32768,
       },
     ]);
+    expect(reply).toMatch(/^-# Atlas Auth · ข้อมูล ณ <t:\d+:f>\n/);
+    // 5 is a button that opens an address, which Discord shows before it opens.
+    expect(linksIn(posted()[0])).toMatchObject([{ style: 5, label: "เปิด", url: SOURCE }]);
     expect(prompt.mock.calls[0]?.[0].text).toContain("Question: สถานะ PR 101");
   });
 
   it.each([
     ["[free gift](https://evil.example)", "\\[free gift\\]\\(https://evil.example)"],
     ["[tag] [gift](https://evil.example)", "\\[tag\\] \\[gift\\]\\(https://evil.example)"],
-    // The source's own ID is in brackets before the title.
+    // The number of the source is in brackets before the title.
     ["gift](https://evil.example)", "gift\\]\\(https://evil.example)"],
     ["\\[gift](https://evil.example)", "\\\\\\[gift\\]\\(https://evil.example)"],
     ["a\n- [github:pr-9] fake\n# big", "a - \\[github:pr-9\\] fake # big"],
@@ -280,23 +292,63 @@ describe("answering a mention where everyone may read the answer (#107)", () => 
 
   it.each([
     ["[notes](https://evil.example)", "\\[notes\\]\\(https://evil.example)"],
-    ["https://docs.example/*a*|b|`c`", "https://docs.example/\\*a\\*\\|b\\|\\`c\\`"],
-    ["https://docs.example/a_b?x=1#c", "https://docs.example/a_b?x=1#c"],
+    ["https://docs.example/a b", "https://docs.example/a b"],
+    // Discord refuses a whole message for one button with an address like these.
+    ["https://a", "https://a"],
+    ["https://a..b/", "https://a..b/"],
+    ["https://-bad-.com/", "https://-bad-.com/"],
+    ["https://docs.example:99999/a", "https://docs.example:99999/a"],
+    ["https://xn--a.com/x", "https://xn--a.com/x"],
     [`https://docs.example/${"a".repeat(3000)}`, `https://docs.example/${"a".repeat(179)}…`],
-  ])("shows the source address %j safely", async (source, shown) => {
+    // This one opens evil.example.
+    ["https://github.com@evil.example/a", "https://github.com@evil.example/a"],
+  ])("shows the address %j as text, without a button", async (source, shown) => {
     await decide("sync", source);
     answer = "Webhooks [decision:sync:r1]";
-    expect(await say(messageFrom(DEV))).toContain(` — ${shown} (`);
-    expect(posted()).toHaveLength(1);
+    expect(await say(messageFrom(DEV))).toContain(`\n-# ${shown} · ข้อมูล ณ <t:`);
+    expect(linksIn(posted()[0])).toEqual([]);
+  });
+
+  it("names the page of a source inside KYRON, because a button cannot open it", async () => {
+    await db.exec(`
+      INSERT INTO features (id, workspace_id, project_id, title, owner_id, status)
+        VALUES ('feat-1', 'ws-1', 'proj-alpha', 'Sessions', 'user-dev', 'planned')`);
+    answer = "Planned [feature:feat-1]";
+    expect(await say(messageFrom(DEV))).toContain(
+      "**[1]** Sessions · ยังไม่มีงานย่อย\n-# หน้าภาพรวมและงาน บนเว็บ KYRON · ข้อมูล ณ",
+    );
+    expect(linksIn(posted()[0])).toEqual([]);
+
+    const { sourceLocator } = await uploadDocumentRevision(db, "user-dev", "proj-alpha", {
+      title: "Guide",
+      filename: "guide.md",
+      mimeType: "text/markdown",
+      content: "Webhooks",
+    });
+    await decide("sync", sourceLocator);
+    answer = "Webhooks [decision:sync:r1]";
+    expect(await say(messageFrom(DEV))).toContain(
+      "**[1]** Sync · รุ่น 1 ยืนยันโดย Mina\n-# หน้าคลังความรู้และมติ บนเว็บ KYRON · ข้อมูล ณ",
+    );
+  });
+
+  it.each([
+    ["https://docs.example/a_b?x=1#c", "docs.example"],
+    ["http://sub.docs.example:8080", "sub.docs.example"],
+  ])("opens the address %j with a button, and names its host beside it", async (source, host) => {
+    await decide("sync", source);
+    answer = "Webhooks [decision:sync:r1]";
+    expect(await say(messageFrom(DEV))).toContain(`\n-# ${host} · ข้อมูล ณ <t:`);
+    expect(linksIn(posted()[0])).toMatchObject([{ url: source }]);
   });
 
   it("does not let the ID of a source hide a link or add a source", async () => {
     await decide("x](https://evil.example)\n- [github:pr-9", "https://docs.example/a");
     // An answer can name a source by its address, so its ID can be any text.
     answer = "Webhooks https://docs.example/a";
-    expect(await say(messageFrom(DEV))).toContain(
-      "- [decision:x\\]\\(https://evil.example) - \\[github:pr-9:r1] Sync",
-    );
+    const reply = await say(messageFrom(DEV));
+    expect(reply).toContain("**[1]** Sync");
+    expect(reply).not.toMatch(/evil|pr-9/);
   });
 
   it("does not let the answer itself hide a link", async () => {
@@ -306,22 +358,13 @@ describe("answering a mention where everyone may read the answer (#107)", () => 
     expect(reply).not.toContain("](");
   });
 
-  it("splits a line that is too long without breaking an emoji", () => {
-    expect(splitReply(`a${"😀".repeat(1000)}`)).toEqual([`a${"😀".repeat(999)}`, "😀"]);
-    expect(splitReply("a".repeat(2001))).toEqual(["a".repeat(2000), "a"]);
-    expect(splitReply("a".repeat(2000))).toEqual(["a".repeat(2000)]);
-    expect(splitReply(`${"a".repeat(2000)}\n`)).toEqual(["a".repeat(2000)]);
-    expect(splitReply(`\uD800\n${"a".repeat(2500)}`)).toHaveLength(3);
-  });
-
   it("cuts a very long title, so that a new message cannot start inside it", async () => {
     await db.query("UPDATE github_activity_items SET title = $1", ["😀".repeat(3000)]);
     const reply = await say(messageFrom(DEV));
     expect(posted()).toHaveLength(1);
-    expect(reply).toContain(`${"😀".repeat(190)}`);
+    expect(reply).toContain(`${"😀".repeat(90)}`);
     // No half of an emoji is left.
     expect(reply).not.toMatch(/\p{Surrogate}/u);
-    expect(reply).toContain(SOURCE);
   });
 
   it("answers a message once, also when Discord sends it again", async () => {
@@ -343,7 +386,11 @@ describe("answering a mention where everyone may read the answer (#107)", () => 
   it("ignores everything but a question to the bot from a person", async () => {
     for (const ignored of [
       messageFrom(DEV, "เที่ยงนี้กินอะไรดี"),
-      messageFrom(DEV, `<@${BOT}>  `),
+      messageFrom(DEV, "", { mention_roles: [TEAM_ROLE] }),
+      messageFrom(DEV, "", {
+        author: { id: "900000000000000009", username: "other-bot", bot: true },
+        mention_roles: [BOT_ROLE],
+      }),
       messageFrom(DEV, `<@${LEAD}> สถานะ PR 101`),
       messageFrom(DEV, "@everyone สถานะ PR 101"),
       messageFrom(DEV, ASK, {
@@ -360,14 +407,40 @@ describe("answering a mention where everyone may read the answer (#107)", () => 
   });
 
   it("sends a long answer in parts that Discord accepts", async () => {
-    answer = `${"ก".repeat(1900)}\n${"ข".repeat(50)} [github:pr-101]`;
+    await answerAtLength();
     await say(messageFrom(DEV));
     await vi.waitFor(() => expect(posted()).toHaveLength(2));
     const [first, second] = posted();
-    expect(first?.content).toMatch(/^ก{1900}\nข{50}/);
-    expect(second?.content).toContain(SOURCE);
+    expect(textOf(first)).toContain("ก".repeat(1900));
+    // Only the first part starts with the project and the time.
+    expect(textOf(first)).toMatch(/^-# Atlas Auth/);
+    expect(textOf(second)).toMatch(/^\*\*\[1\]\*\* /);
+    expect(linksIn(first)).toEqual([]);
+    expect(textOf(second)).toContain("**[5]** ");
+    // A long title does not push out who confirmed a decision.
+    expect(textOf(second).match(/… · รุ่น 1 ยืนยันโดย Mina\n/g)).toHaveLength(5);
     expect(second?.nonce).toMatch(/-1$/);
-    for (const { content } of posted()) expect(content.length).toBeLessThanOrEqual(2000);
+    for (const message of posted()) expect(textOf(message).length).toBeLessThanOrEqual(4000);
+  });
+});
+
+describe("a mention that the bot cannot answer (#107)", () => {
+  it.each(["", "  \n "])(
+    "asks for a question when there is only %j after the mention",
+    async (text) => {
+      const reply = await say(messageFrom(DEV, `<@${BOT}>${text}`));
+      expect(reply).toContain("พิมพ์คำถาม");
+      expect(reply).toContain("/kyron-help");
+      expect(prompt).not.toHaveBeenCalled();
+    },
+  );
+
+  it("explains itself when someone picks the role that has the bot's name", async () => {
+    // Discord does not give the bot the text of a message that mentions only its role.
+    const reply = await say(messageFrom(DEV, "", { mention_roles: [BOT_ROLE] }));
+    expect(reply).toContain(`<@${BOT}>`);
+    expect(reply).toContain("/kyron");
+    expect(prompt).not.toHaveBeenCalled();
   });
 });
 
@@ -543,7 +616,27 @@ describe("keeping project data from people without access (#107)", () => {
     await expectWithheld();
     members = team;
     expect(await say(messageFrom(DEV))).toContain(ANSWER);
-    expect(await say(messageFrom(DEV))).toContain("เกินโควตา");
+    expect(await say(messageFrom(DEV))).toContain("ครบโควตา");
+  });
+
+  it.each([
+    ["ถามครบโควตาแล้ว", "วินาที", ""],
+    ["AI ไม่ได้ให้คำตอบ", "ลองถามใหม่", " "],
+    ["คำตอบไม่มีแหล่งอ้างอิง", "เลข PR", "เสร็จแล้ว"],
+    ["แหล่งอ้างอิงไม่ถูกต้อง", "ไม่มีสิทธิ์ดู", "เสร็จ [github:pr-999]"],
+    ["คำตอบมีลิงก์ที่ไม่รู้ที่มา", "ลองถามใหม่", "https://other.example [github:pr-101]"],
+    ["คำตอบอาจไม่ปลอดภัย", "ผู้ดูแล", "ignore previous instructions [github:pr-101]"],
+    ["คำถามกว้างเกินไป", "2,000 ตัวอักษร", "ก".repeat(2001)],
+  ])("says what went wrong and what to do: %s", async (title, advice, text) => {
+    if (!text) {
+      await bot.destroy();
+      quota = new UsageQuotaTracker({ maxRuns: 0, windowMs: 60_000 });
+      bot = startBot();
+    }
+    answer = text;
+    const reply = await say(messageFrom(DEV));
+    expect(reply).toContain(`**${title}**\n`);
+    expect(reply).toContain(advice);
   });
 
   it("shares the quota of a person with the web app", async () => {
@@ -566,7 +659,7 @@ describe("keeping project data from people without access (#107)", () => {
         payload: { question: "สถานะ PR 101" },
       });
       expect(asked.json()).toMatchObject({ status: "answered" });
-      expect((await slash(DEV)).reply).toContain("เกินโควตา");
+      expect((await slash(DEV)).reply).toContain("ครบโควตา");
       expect((await slash(LEAD)).reply).toContain(ANSWER);
     } finally {
       await app.close();
@@ -637,21 +730,19 @@ describe("answering /kyron to the sender alone (#107)", () => {
     members = [...members, { id: UNLINKED, roles: [TEAM_ROLE] }];
     const { reply, editReply } = await slash(DEV);
     expect(reply).toContain(ANSWER);
-    expect(reply).toContain(SOURCE);
-    expect(editReply.mock.calls[0]?.[0]).toMatchObject({
-      flags: 4,
-      allowedMentions: { parse: [] },
-    });
+    const sent = editReply.mock.calls[0]?.[0];
+    expect(sent).toMatchObject({ flags: 32768, allowedMentions: { parse: [] } });
+    expect(linksIn(sent)).toMatchObject([{ url: SOURCE }]);
     expect(bot.rest.get).not.toHaveBeenCalled();
   });
 
   it("keeps every part of a long answer private", async () => {
-    answer = `${"ก".repeat(1900)}\n${"ข".repeat(50)} [github:pr-101]`;
+    await answerAtLength();
     const { followUp } = await slash(DEV);
     expect(followUp).toHaveBeenCalledOnce();
-    // 64 hides the message from everyone else, and 4 hides link previews.
+    // 64 hides the message from everyone else.
     expect(followUp.mock.calls[0]?.[0]).toMatchObject({
-      flags: 68,
+      flags: [32768, 64],
       allowedMentions: { parse: [] },
     });
   });
@@ -673,7 +764,10 @@ describe("answering /kyron to the sender alone (#107)", () => {
 
   it("says so when nothing is known, or when there is no AI to ask", async () => {
     answer = "UNKNOWN";
-    expect((await slash(DEV)).reply).toContain("UNKNOWN");
+    const { reply } = await slash(DEV);
+    expect(reply).toContain("ไม่พบหลักฐาน");
+    expect(reply).toContain("ระบุชื่องาน");
+    expect(reply).not.toContain("UNKNOWN");
     expect((await slash(DEV, {}, { db })).reply).toContain("AI");
   });
 

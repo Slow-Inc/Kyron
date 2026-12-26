@@ -1,8 +1,8 @@
 import { PGlite } from "@electric-sql/pglite";
 import { parseApiConfig } from "@kyron/config";
-import { applyMigrations } from "@kyron/database";
+import { applyMigrations, openUserAccount } from "@kyron/database";
 import type { FastifyRequest } from "fastify";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { buildApp } from "./app.ts";
 import {
   createSupabaseAuthVerifier,
@@ -138,10 +138,12 @@ describe("apps/api auth token & provider signature verification", () => {
       VALUES ('mem-1', 'ws-1', 'proj-1', 'user-1', 'owner');
     `);
 
+    const supabaseSettings = { mailer_autoconfirm: false, disable_signup: false };
     const verifier = createSupabaseAuthVerifier({
       supabaseUrl: "https://example.supabase.co/",
       publishableKey: "sb_publishable_test_key",
-      fetchImpl: async (_url, init) => {
+      fetchImpl: async (url, init) => {
+        if (String(url).endsWith("/auth/v1/settings")) return Response.json(supabaseSettings);
         const auth = (init?.headers as Record<string, string> | undefined)?.authorization;
         if (auth === "Bearer hdr.valid.sig") {
           return new Response(
@@ -182,6 +184,7 @@ describe("apps/api auth token & provider signature verification", () => {
               id: "supa-u2",
               email: "stranger@example.com",
               email_confirmed_at: "2026-12-20T00:00:00.000Z",
+              user_metadata: { full_name: " Somchai\n\u202e D ", name: "x" },
               is_anonymous: false,
             }),
             { status: 200 },
@@ -249,7 +252,7 @@ describe("apps/api auth token & provider signature verification", () => {
       });
       expect(projectsRes.statusCode).toBe(200);
 
-      // Invalid token -> 401; unprovisioned email -> 403.
+      // An invalid token is refused.
       const exchangeBad = await app.inject({
         method: "POST",
         url: "/api/v1/auth/supabase/session",
@@ -257,15 +260,62 @@ describe("apps/api auth token & provider signature verification", () => {
       });
       expect(exchangeBad.statusCode).toBe(401);
 
-      const exchangeUnprovisioned = await app.inject({
-        method: "POST",
-        url: "/api/v1/auth/supabase/session",
-        payload: { accessToken: "hdr.unprovisioned.sig" },
+      // A new person gets an account without a project.
+      const signUp = () =>
+        app.inject({
+          method: "POST",
+          url: "/api/v1/auth/supabase/session",
+          payload: { accessToken: "hdr.unprovisioned.sig" },
+        });
+      const first = (await signUp()).json();
+      expect(first.user).toMatchObject({ email: "stranger@example.com", displayName: "Somchai D" });
+      const seen = await app.inject({
+        method: "GET",
+        url: "/api/v1/projects",
+        headers: { authorization: `Bearer ${first.token}` },
       });
-      expect(exchangeUnprovisioned.statusCode).toBe(403);
+      expect(seen.json().projects).toEqual([]);
+      expect((await signUp()).json().user.id).toBe(first.user.id);
+
+      // The account that a manager made is used, and it takes the name of the person once.
+      await db.exec(
+        `INSERT INTO users (id, email, display_name) VALUES ('user-9', 'invited@example.com', 'invited')`,
+      );
+      const open = (name: string) => openUserAccount(db, "invited@example.com", name);
+      expect(await open("")).toMatchObject({ id: "user-9", displayName: "invited" });
+      expect(await open("Invited Person")).toMatchObject({
+        id: "user-9",
+        displayName: "Invited Person",
+      });
+      expect(await open("Somebody else")).toMatchObject({ displayName: "Invited Person" });
     } finally {
       await app.close();
       await db.close();
     }
+  });
+
+  it("trusts no Supabase email when Supabase takes registrations without confirming them", async () => {
+    const verify = async (settings: unknown, status = 200) => {
+      const verifier = createSupabaseAuthVerifier({
+        supabaseUrl: "https://example.supabase.co",
+        publishableKey: "sb_publishable_test_key",
+        fetchImpl: async (url) =>
+          String(url).endsWith("/settings")
+            ? Response.json(settings, { status })
+            : Response.json({
+                id: "supa-u1",
+                email: "u1@example.com",
+                email_confirmed_at: "2026-12-20T00:00:00.000Z",
+              }),
+      });
+      return (await verifier.verifyAccessToken("hdr.valid.sig")) !== null;
+    };
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await verify({ mailer_autoconfirm: false, disable_signup: false })).toBe(true);
+    expect(await verify({ mailer_autoconfirm: true, disable_signup: true })).toBe(true);
+    expect(await verify({ mailer_autoconfirm: true, disable_signup: false })).toBe(false);
+    expect(await verify({})).toBe(false);
+    expect(await verify({}, 500)).toBe(false);
+    expect(log).toHaveBeenCalledTimes(2);
   });
 });

@@ -1,0 +1,80 @@
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+
+/** The page of the web app that takes the answer of Google, Microsoft or GitHub. */
+const ANSWER_PATH = "/oauth/supabase/callback";
+const ANSWER_PARTS = ["code", "error", "error_code"];
+const WAIT_MS = 10 * 60_000;
+
+const DONE_PAGE = `<!doctype html><html lang="th"><meta charset="utf-8"><title>KYRON</title>
+<meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light dark">
+<body style="font:1rem system-ui;margin:4rem auto;max-width:30rem;padding:0 1rem">
+<h1 style="font-size:1.5rem">กลับไปที่แอป KYRON ได้เลย</h1><p>ปิดหน้านี้ได้</p></body></html>`;
+
+let waiting: Server | null = null;
+
+function stopWaiting(): void {
+  waiting?.close();
+  waiting = null;
+}
+
+/** Whether the web app of this server is leaving for the sign-in page of a provider. */
+export function isProviderSignIn(url: string, server: string): boolean {
+  if (!URL.canParse(url)) return false;
+  const { pathname, searchParams } = new URL(url);
+  return (
+    pathname.endsWith("/auth/v1/authorize") &&
+    searchParams.get("redirect_to") === `${server}${ANSWER_PATH}`
+  );
+}
+
+/**
+ * Lets the reader sign in with the computer's own browser, because Google refuses to do it inside
+ * an app. The browser brings the answer to an address on this computer, and `open` gets the page
+ * of the web app that can use it. Only that page has the secret that belongs to the answer, so an
+ * answer from somebody else is worth nothing.
+ */
+export async function signInWithBrowser(
+  url: string,
+  server: string,
+  openBrowser: (url: string) => void,
+  open: (url: string) => void,
+): Promise<void> {
+  stopWaiting();
+  const receiver = createServer((request, response) => {
+    const { pathname, searchParams } = new URL(request.url ?? "/", "http://127.0.0.1");
+    const answer = new URLSearchParams();
+    for (const part of ANSWER_PARTS) {
+      const value = searchParams.get(part);
+      if (value) answer.set(part, value);
+    }
+    const isAnswer = request.method === "GET" && pathname === ANSWER_PATH && answer.size > 0;
+    response.writeHead(isAnswer ? 200 : 404, {
+      "content-type": "text/html; charset=utf-8",
+      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      connection: "close",
+    });
+    response.end(isAnswer ? DONE_PAGE : undefined);
+    if (!isAnswer || waiting !== receiver) return;
+    stopWaiting();
+    open(`${server}${ANSWER_PATH}?${answer}`);
+  });
+  waiting = receiver;
+  await new Promise<void>((resolve, reject) => {
+    receiver.once("error", reject);
+    receiver.listen(0, "127.0.0.1", resolve);
+  });
+  // Another attempt may have begun meanwhile.
+  if (waiting !== receiver) {
+    receiver.close();
+    return;
+  }
+  const timer = setTimeout(() => receiver.close(), WAIT_MS);
+  receiver.once("close", () => clearTimeout(timer));
+  const target = new URL(url);
+  const { port } = receiver.address() as AddressInfo;
+  target.searchParams.set("redirect_to", `http://127.0.0.1:${port}${ANSWER_PATH}`);
+  openBrowser(target.href);
+}

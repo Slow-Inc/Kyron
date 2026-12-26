@@ -28,6 +28,7 @@ const electron = vi.hoisted(() => ({
 class FakeWindow extends EventEmitter {
   page = "";
   destroyed = false;
+  focused = false;
   openWindow: (details: { url: string }) => unknown = () => undefined;
   webContents = Object.assign(new EventEmitter(), {
     setWindowOpenHandler: (handler: FakeWindow["openWindow"]) => {
@@ -49,6 +50,12 @@ class FakeWindow extends EventEmitter {
     return (electron.windows as FakeWindow[]).find((window) => window.webContents === contents);
   }
   removeMenu() {}
+  isMinimized() {
+    return false;
+  }
+  focus() {
+    this.focused = true;
+  }
   isDestroyed() {
     return this.destroyed;
   }
@@ -229,6 +236,72 @@ describe("desktop app", () => {
       "https://example.com/",
     ]);
     expect(electron.windows).toHaveLength(1);
+  });
+
+  describe("signing in with Google, Microsoft or GitHub", () => {
+    const authorize = (server = SERVER) =>
+      `https://auth.example.com/auth/v1/authorize?${new URLSearchParams({
+        provider: "google",
+        redirect_to: `${server}/oauth/supabase/callback`,
+        code_challenge: "abc",
+      })}`;
+    const openedUrls = () => electron.openExternal.mock.calls.map(([url]) => new URL(url));
+    /** Leaves for the provider, and returns the address that waits for the answer. */
+    const leave = async (window: FakeWindow) => {
+      const before = openedUrls().length;
+      expect(window.go(authorize())).toBe(true);
+      await vi.waitFor(() => expect(openedUrls()).toHaveLength(before + 1));
+      return openedUrls().at(-1)?.searchParams.get("redirect_to") ?? "";
+    };
+    const start = async () => {
+      const window = await startApp(SERVER);
+      window.webContents.emit("did-navigate");
+      return window;
+    };
+
+    it("uses the computer's browser and brings only the answer back to the app", async () => {
+      const window = await start();
+      const answerUrl = await leave(window);
+      expect(answerUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/oauth\/supabase\/callback$/);
+      expect(openedUrls()[0]?.searchParams.get("code_challenge")).toBe("abc");
+
+      // Something else on this computer asks first.
+      expect((await fetch(new URL("/favicon.ico", answerUrl))).status).toBe(404);
+      expect((await fetch(answerUrl)).status).toBe(404);
+      expect(window.page).toBe(SERVER);
+
+      const reply = await fetch(`${answerUrl}?code=c%261&next=https://evil.test`);
+      expect(await reply.text()).toContain("กลับไปที่แอป KYRON");
+      expect(window.page).toBe(`${SERVER}/oauth/supabase/callback?code=c%261`);
+      expect(window.focused).toBe(true);
+      await expect(fetch(`${answerUrl}?code=again`)).rejects.toThrow();
+    });
+
+    it("brings a refusal back as well, and forgets an attempt that was started again", async () => {
+      const window = await start();
+      const first = await leave(window);
+      const second = await leave(window);
+      await expect(fetch(`${first}?code=old`)).rejects.toThrow();
+      await fetch(`${second}?error=access_denied&error_code=signup_disabled`);
+      expect(window.page).toBe(
+        `${SERVER}/oauth/supabase/callback?error=access_denied&error_code=signup_disabled`,
+      );
+    });
+
+    it("gives no answer to a server that is no longer open", async () => {
+      const window = await start();
+      const answerUrl = await leave(window);
+      connect("https://new.example.com", SETUP_URL);
+      await fetch(`${answerUrl}?code=c1`);
+      expect(window.page).toBe(SERVER);
+      expect(lastWindow().page).toBe("https://new.example.com");
+    });
+
+    it("treats the sign-in page of another web app as any other link", async () => {
+      const window = await start();
+      expect(window.go(authorize("https://other.example.com"))).toBe(true);
+      expect(openedUrls().map(String)).toEqual([authorize("https://other.example.com")]);
+    });
   });
 
   it("returns to the setup page when the server redirects away or cannot be reached", async () => {

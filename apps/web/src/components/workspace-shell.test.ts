@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
+
+import { createHash } from "node:crypto";
 import { PROVIDER_CATALOG } from "@kyron/contracts";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceTab } from "../lib/project-switcher";
-import { readOpenProject } from "../lib/session";
+import { keepSession, readOpenProject } from "../lib/session";
 import { WorkspaceShell } from "./workspace-shell";
 
 const PROJECT = {
@@ -183,7 +185,7 @@ afterEach(async () => {
 describe("before sign-in", () => {
   it("leaves room for the download link only when there is one", async () => {
     const installer = "https://example.com/KYRON-Setup.exe";
-    const panel = () => main().querySelector("#login-email")?.closest("form")?.parentElement;
+    const panel = () => main().querySelector("#login-email")?.closest("section")?.parentElement;
     await openShell("overview", installer);
     expect(panel()?.querySelector(`a[href="${installer}"]`)).not.toBeNull();
     expect(panel()?.classList.contains("md:grid-cols-2")).toBe(true);
@@ -1719,8 +1721,19 @@ describe("staying signed in", () => {
   });
 });
 
-describe("signing in with a password", () => {
+describe("signing in through Supabase", () => {
   const SUPABASE = { url: "https://auth.test", publishableKey: "public-key" };
+  const ALL_ON = {
+    external: { google: true, azure: true, github: true, email: true, discord: true },
+    disable_signup: false,
+    mailer_autoconfirm: false,
+  };
+  const problem = (error_code: string, status = 400) => Response.json({ error_code }, { status });
+  const assign = vi.fn();
+  beforeEach(() => {
+    assign.mockClear();
+    vi.spyOn(window.location, "assign").mockImplementation(assign);
+  });
   const submit = () =>
     act(async () => {
       const form = main().querySelector("#login-email")?.closest("form");
@@ -1754,7 +1767,8 @@ describe("signing in with a password", () => {
       [() => new Response(null, { status: 400 }), {}, "อีเมลหรือรหัสผ่านไม่ถูกต้อง"],
       [() => new Response(null, { status: 429 }), {}, "บ่อยเกินไป"],
       [() => new Response(null, { status: 503 }), {}, "ระบบเข้าสู่ระบบขัดข้อง"],
-      [{ access_token: "x" }, () => new Response(null, { status: 403 }), "ยังไม่ได้เพิ่มบัญชีนี้"],
+      [() => problem("email_not_confirmed"), {}, "ยังไม่ได้ยืนยันอีเมลนี้"],
+      [{ access_token: "x" }, () => new Response(null, { status: 401 }), "KYRON ไม่รับ"],
       [{ access_token: "x" }, () => new Response(null, { status: 500 }), "เข้าสู่ระบบไม่สำเร็จ"],
       [() => Promise.reject(new TypeError("offline")), {}, "เชื่อมต่อ"],
     ] as const) {
@@ -1763,6 +1777,155 @@ describe("signing in with a password", () => {
       await submit();
       expect(main().querySelector("#login-error")?.textContent).toContain(text);
     }
+  });
+
+  it("shows nothing but the sign-in until an account is open", async () => {
+    await openShell("onboarding", null, SUPABASE);
+    expect(document.querySelector("nav")).toBeNull();
+    expect(main().querySelectorAll("section")).toHaveLength(1);
+    api["POST /auth/v1/token"] = { access_token: "supabase-token" };
+    api["POST /auth/supabase/session"] = api["POST /auth/session"];
+    await submit();
+    expect(document.querySelector("nav")).not.toBeNull();
+    expect(document.activeElement).toBe(main());
+    await click(button("ออกจากระบบ"));
+    expect(document.querySelector("nav")).toBeNull();
+    expect(main().querySelector("#login-email")).not.toBeNull();
+  });
+
+  it("offers only what is turned on in Supabase", async () => {
+    const labels = () =>
+      [...main().querySelectorAll("button")].map((item) => item.textContent?.trim());
+    api["GET /auth/v1/settings"] = ALL_ON;
+    await openShell("overview", null, SUPABASE);
+    expect(labels()).toEqual(["เข้าสู่ระบบ", "Google", "Microsoft", "GitHub", "สมัครบัญชี"]);
+    for (const [settings, expected] of [
+      [{ ...ALL_ON, external: { github: true, email: true } }, ["เข้าสู่ระบบ", "GitHub", "สมัครบัญชี"]],
+      [{ ...ALL_ON, external: { google: true } }, ["Google"]],
+      [{ ...ALL_ON, external: { email: true }, disable_signup: true }, ["เข้าสู่ระบบ"]],
+      [{ ...ALL_ON, external: { email: true }, mailer_autoconfirm: true }, ["เข้าสู่ระบบ"]],
+      [() => new Response(null, { status: 500 }), ["เข้าสู่ระบบ"]],
+    ] as const) {
+      await resetShell();
+      api["GET /auth/v1/settings"] = settings;
+      await openShell("overview", null, SUPABASE);
+      expect(labels()).toEqual(expected);
+    }
+  });
+
+  it("goes to the provider with a secret that stays in this tab", async () => {
+    api["GET /auth/v1/settings"] = ALL_ON;
+    await openShell("overview", null, SUPABASE);
+    await click(button("Google", main()));
+    await vi.waitFor(() => expect(assign).toHaveBeenCalledTimes(1));
+    const url = new URL(String(assign.mock.calls[0]?.[0]));
+    expect(url.origin + url.pathname).toBe("https://auth.test/auth/v1/authorize");
+    const sent = Object.fromEntries(url.searchParams);
+    expect(sent).toMatchObject({
+      provider: "google",
+      redirect_to: `${window.location.origin}/oauth/supabase/callback`,
+      code_challenge_method: "s256",
+      prompt: "select_account",
+    });
+    const { verifier } = JSON.parse(sessionStorage.getItem("kyron.sign-in") ?? "{}");
+    expect(verifier).toMatch(/^[\w-]{43}$/);
+    expect(url.href).not.toContain(verifier);
+    expect(sent.code_challenge).toBe(createHash("sha256").update(verifier).digest("base64url"));
+
+    await click(button("Microsoft", main()));
+    await vi.waitFor(() => expect(assign).toHaveBeenCalledTimes(2));
+    expect(new URL(String(assign.mock.calls[1]?.[0])).searchParams.get("scopes")).toBe("email");
+    expect(JSON.parse(sessionStorage.getItem("kyron.sign-in") ?? "{}").verifier).not.toBe(verifier);
+    // In the Windows app the page stays, so it must say where to go on.
+    expect(main().textContent).toContain("ทำต่อในเบราว์เซอร์");
+  });
+
+  it("registers by email, and says the same whether or not the email had an account", async () => {
+    api["GET /auth/v1/settings"] = ALL_ON;
+    api["POST /auth/v1/signup"] = { id: "x" };
+    await openShell("overview", null, SUPABASE);
+    await click(button("สมัครบัญชี", main()));
+    expect(document.activeElement?.id).toBe("login-email");
+    await fill("#login-name", " Somchai ");
+    await fill("#login-email", "new@example.com");
+    await fill("#login-password", "a long password");
+    await submit();
+    await vi.waitFor(() => expect(main().textContent).toContain("ตรวจอีเมลเพื่อยืนยันบัญชี"));
+    const [url, init] =
+      vi.mocked(fetch).mock.calls.find(([target]) => String(target).includes("/signup")) ?? [];
+    expect(new URL(String(url)).searchParams.get("redirect_to")).toBe(
+      `${window.location.origin}/oauth/confirmed`,
+    );
+    expect(JSON.parse(String(init?.body))).toEqual({
+      email: "new@example.com",
+      password: "a long password",
+      data: { full_name: "Somchai" },
+      code_challenge: expect.any(String),
+      code_challenge_method: "s256",
+    });
+    expect(calls("POST /auth/supabase/session")).toBe(0);
+    // Back at the sign-in form, with the email but without the password.
+    expect(main().querySelector("#login-name")).toBeNull();
+    expect(main().querySelector<HTMLInputElement>("#login-email")?.value).toBe("new@example.com");
+    expect(main().querySelector<HTMLInputElement>("#login-password")?.value).toBe("");
+  });
+
+  it("keeps the registration form when Supabase refuses", async () => {
+    api["GET /auth/v1/settings"] = ALL_ON;
+    await openShell("overview", null, SUPABASE);
+    await click(button("สมัครบัญชี", main()));
+    await fill("#login-name", "Somchai");
+    for (const [code, text] of [
+      ["weak_password", "เดาง่าย"],
+      ["signup_disabled", "ปิดรับสมัคร"],
+      ["over_email_send_rate_limit", "ส่งอีเมลบ่อยเกินไป"],
+      ["something_new", "สมัครไม่สำเร็จ"],
+    ] as const) {
+      api["POST /auth/v1/signup"] = () => problem(code, 422);
+      await submit();
+      await vi.waitFor(() =>
+        expect(main().querySelector("#login-error")?.textContent).toContain(text),
+      );
+    }
+    expect(main().querySelector<HTMLInputElement>("#login-name")?.value).toBe("Somchai");
+  });
+
+  it("brings the forms back after a sign-in on another page", async () => {
+    api["GET /auth/v1/settings"] = ALL_ON;
+    keepSession({ token: "t", userId: "u1", userLabel: "Lead" });
+    await openShell("overview", null, SUPABASE);
+    await click(button("เพิ่มฟีเจอร์", main()));
+    await fill("#feature-title", "Half written");
+    api["GET /projects/p1"] = () => new Response(null, { status: 401 });
+    api["GET /progress"] = () => new Response(null, { status: 401 });
+    await click(button("รีเฟรชข้อมูล"));
+    expect(main().textContent).toContain("เซสชันหมดอายุ");
+    await click(button("GitHub", main()));
+    await vi.waitFor(() => expect(assign).toHaveBeenCalled());
+
+    // The answer page keeps the new session and opens this page again.
+    api["GET /projects/p1"] = { project: PROJECT };
+    api["GET /progress"] = {
+      projectId: "p1",
+      scope: "all_tasks",
+      completedTasks: 0,
+      totalTasks: 0,
+      progressPercent: null,
+      uncertainties: [],
+      freshness: FRESH,
+      features: [],
+    };
+    keepSession({ token: "t2", userId: "u1", userLabel: "Lead" });
+    await reloadPage();
+    expect(main().querySelector<HTMLInputElement>("#feature-title")?.value).toBe("Half written");
+    expect(sessionStorage.getItem("kyron.drafts")).toBeNull();
+  });
+
+  it("tells a new account how to get into a project", async () => {
+    api["GET /projects"] = { projects: [] };
+    await signIn();
+    expect(main().textContent).toContain("lead@example.com");
+    expect(main().textContent).toContain("หน้าจัดการทีม");
   });
 });
 

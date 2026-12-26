@@ -62,6 +62,11 @@ const PROJECT_PAGES: Record<Exclude<WorkspaceTab, OpenTab>, ComponentType<Projec
   team: TeamPage,
 };
 
+const SIGN_IN_PAGE = {
+  title: "ยินดีต้อนรับ",
+  description: "รู้ว่าเกิดอะไรขึ้น เข้าใจว่าทำไม ใช้บัญชีเดียวกันได้ทั้งบนเว็บและในแอป Windows",
+};
+
 export interface WorkspaceShellProps {
   apiBaseUrl: string;
   installerUrl: string | null;
@@ -94,7 +99,9 @@ export function WorkspaceShell({
   const { tab, token, userLabel, projects, projectList, loadProjectList, switcher } = workspace;
   const { activeProject, selectProject, reloadProject, views, viewsError, liveState } = workspace;
   const menuRef = useRef<HTMLDialogElement>(null);
-  const page = PAGES[tab];
+  // With real accounts, people see nothing but the sign-in until they have one open.
+  const isSignInPage = !token && supabase !== null;
+  const page = isSignInPage ? SIGN_IN_PAGE : PAGES[tab];
 
   const handleTabChange = (nextTab: WorkspaceTab) => {
     menuRef.current?.close();
@@ -107,6 +114,7 @@ export function WorkspaceShell({
 
   /** What replaces the page content until the project can be shown, or null when it can. */
   const renderBlocker = () => {
+    if (isSignInPage) return null;
     if (!token) {
       if (tab === "overview")
         return hasSampleAccounts ? <OverviewPreview seed={initialSeed} /> : null;
@@ -151,7 +159,8 @@ export function WorkspaceShell({
     if (!activeProject) {
       return (
         <EmptyState title="ยังไม่มีโครงการ">
-          ขอให้ Owner หรือ Maintainer เพิ่มบัญชีนี้เข้าโครงการ แล้วเข้าสู่ระบบอีกครั้ง
+          บัญชีนี้คือ {userLabel} ส่งอีเมลนี้ให้ Owner หรือ Maintainer ของโครงการ เพื่อเพิ่มคุณที่หน้าจัดการทีม
+          แล้วเข้าสู่ระบบอีกครั้ง
         </EmptyState>
       );
     }
@@ -172,29 +181,33 @@ export function WorkspaceShell({
         ข้ามไปยังเนื้อหาหลัก
       </a>
 
-      <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 flex-col gap-5 overflow-y-auto border-r border-line bg-surface px-3 py-5 lg:flex">
-        <div className="px-3">
-          <Brand />
-        </div>
-        {projects.length > 0 && (
-          <div>
-            <ProjectSwitcher
-              projects={projects}
-              selectedId={switcher.selectedProjectId}
-              onSelect={selectProject}
-            />
+      {!isSignInPage && (
+        <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 flex-col gap-5 overflow-y-auto border-r border-line bg-surface px-3 py-5 lg:flex">
+          <div className="px-3">
+            <Brand />
           </div>
-        )}
-        <WorkspaceNav current={tab} onSelect={handleTabChange} />
-        {userLabel && (
-          <div className="mt-auto">
-            <Account userLabel={userLabel} onSignOut={handleSignOut} />
-          </div>
-        )}
-      </aside>
+          {projects.length > 0 && (
+            <div>
+              <ProjectSwitcher
+                projects={projects}
+                selectedId={switcher.selectedProjectId}
+                onSelect={selectProject}
+              />
+            </div>
+          )}
+          <WorkspaceNav current={tab} onSelect={handleTabChange} />
+          {userLabel && (
+            <div className="mt-auto">
+              <Account userLabel={userLabel} onSignOut={handleSignOut} />
+            </div>
+          )}
+        </aside>
+      )}
 
       <div className="min-w-0 flex-1">
-        <header className="border-b border-line bg-surface px-4 py-2.5 md:px-6 lg:hidden">
+        <header
+          className={`border-b border-line bg-surface px-4 py-2.5 md:px-6 ${isSignInPage ? "" : "lg:hidden"}`}
+        >
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
             <Brand />
             <div className="flex min-w-0 max-w-72 flex-1 basis-28">
@@ -212,7 +225,7 @@ export function WorkspaceShell({
           id="main-content"
           ref={workspace.mainRef}
           tabIndex={-1}
-          className="mx-auto max-w-[75rem] space-y-6 px-4 [&>section+section]:mt-8 pt-6 pb-[calc(var(--bottom-bar)+2rem)] outline-none md:px-6 lg:px-8 lg:pt-8 xl:px-12"
+          className={`mx-auto ${isSignInPage ? (installerUrl ? "max-w-4xl" : "max-w-xl") : "max-w-[75rem]"} space-y-6 px-4 [&>section+section]:mt-8 pt-6 pb-[calc(var(--bottom-bar)+2rem)] outline-none md:px-6 lg:px-8 lg:pt-8 xl:px-12`}
         >
           <header className="flex flex-wrap items-end justify-between gap-4">
             <div className="min-w-0 flex-1 basis-72 space-y-1">
@@ -284,22 +297,26 @@ export function WorkspaceShell({
 
           {blocker}
 
-          {!blocker && OpenPage && <OpenPage workspace={workspace} />}
+          {!blocker && !isSignInPage && OpenPage && <OpenPage workspace={workspace} />}
           {!blocker && ProjectPage && activeProject && views && (
             <ProjectPage workspace={workspace} project={activeProject} views={views} />
           )}
         </main>
       </div>
 
-      <MobileBar
-        current={tab}
-        onSelect={handleTabChange}
-        onOpenMenu={() => menuRef.current?.showModal()}
-      />
-      <MenuSheet ref={menuRef}>
-        <WorkspaceNav current={tab} onSelect={handleTabChange} />
-        {userLabel && <Account userLabel={userLabel} onSignOut={handleSignOut} />}
-      </MenuSheet>
+      {!isSignInPage && (
+        <>
+          <MobileBar
+            current={tab}
+            onSelect={handleTabChange}
+            onOpenMenu={() => menuRef.current?.showModal()}
+          />
+          <MenuSheet ref={menuRef}>
+            <WorkspaceNav current={tab} onSelect={handleTabChange} />
+            {userLabel && <Account userLabel={userLabel} onSignOut={handleSignOut} />}
+          </MenuSheet>
+        </>
+      )}
       <ConfirmDialog request={workspace.confirmRequest} onClose={workspace.closeConfirm} />
       <Toast message={workspace.message} onClose={workspace.closeToast} />
     </div>

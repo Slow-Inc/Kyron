@@ -1,4 +1,5 @@
 import { BrowserWindow, shell } from "electron";
+import { isProviderSignIn, signInWithBrowser } from "../browser-sign-in";
 import { isExternalLink } from "../server-address";
 import { backgroundColor, currentWindow, replaceWindow } from "../window";
 import { createSetup } from "./setup";
@@ -26,6 +27,16 @@ export function openServer(server: string): void {
   const leaveApp = (url: string) => {
     if (isExternalLink(url)) void shell.openExternal(url);
   };
+  const signIn = (url: string) => {
+    const openAnswer = (page: string) => {
+      if (currentWindow() !== window) return;
+      window.loadURL(page).catch(() => {});
+      if (window.isMinimized()) window.restore();
+      window.focus();
+    };
+    // Without a local address for the answer, the browser signs in to the web app instead.
+    signInWithBrowser(url, server, leaveApp, openAnswer).catch(() => leaveApp(url));
+  };
   const stayOnServer = (event: {
     preventDefault: () => void;
     url: string;
@@ -35,7 +46,8 @@ export function openServer(server: string): void {
     const origin = URL.canParse(event.url) ? new URL(event.url).origin : "";
     if (origin === server) return;
     event.preventDefault();
-    if (loaded) leaveApp(event.url);
+    if (loaded && isProviderSignIn(event.url, server)) signIn(event.url);
+    else if (loaded) leaveApp(event.url);
     // The server itself redirects to another address, so there is no page to show.
     else setImmediate(() => showSetup({ redirect: origin }));
   };

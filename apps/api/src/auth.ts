@@ -3,14 +3,31 @@ import { type ProviderId, ProviderIdSchema } from "@kyron/contracts";
 import { findUserByEmail, resolveUserByIdentity, type SqlExecutor } from "@kyron/database";
 import type { FastifyRequest } from "fastify";
 
+export interface SupabaseUser {
+  id: string;
+  email: string;
+  /** What the person calls themselves. Only a label, because anybody can choose any name. */
+  displayName: string;
+}
+
 export interface SupabaseAuthVerifier {
-  verifyAccessToken(accessToken: string): Promise<{ id: string; email: string } | null>;
+  verifyAccessToken(accessToken: string): Promise<SupabaseUser | null>;
 }
 
 export interface SupabaseAuthVerifierOptions {
   supabaseUrl: string;
   publishableKey: string;
   fetchImpl?: typeof fetch;
+}
+
+const MAX_NAME_LENGTH = 80;
+
+function readDisplayName(metadata: unknown): string {
+  const { full_name, name } = (metadata ?? {}) as { full_name?: unknown; name?: unknown };
+  const chosen = [full_name, name].find((value) => typeof value === "string" && value.trim());
+  // Control and direction characters could make a name look like another text.
+  const text = String(chosen ?? "").replace(/[\p{Cc}\p{Cf}\s]+/gu, " ");
+  return [...text.trim()].slice(0, MAX_NAME_LENGTH).join("").trim();
 }
 
 /**
@@ -23,12 +40,39 @@ export function createSupabaseAuthVerifier(
 ): SupabaseAuthVerifier {
   const baseUrl = options.supabaseUrl.replace(/\/+$/, "");
   const fetchFn = options.fetchImpl ?? fetch;
+  let emailsCheckedUntil = 0;
+
+  /**
+   * An account belongs to whoever confirms its email. When Supabase takes registrations without
+   * that step, a confirmed email proves nothing, so no Supabase sign-in counts.
+   */
+  const confirmsEmails = async (): Promise<boolean> => {
+    if (Date.now() < emailsCheckedUntil) return true;
+    const res = await fetchFn(`${baseUrl}/auth/v1/settings`, {
+      headers: { apikey: options.publishableKey },
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!res.ok) return false;
+    const settings = (await res.json()) as {
+      mailer_autoconfirm?: unknown;
+      disable_signup?: unknown;
+    };
+    if (settings.mailer_autoconfirm !== false && settings.disable_signup !== true) {
+      console.error(
+        "Supabase sign-in is refused: turn on Confirm email in Supabase Authentication, or turn sign-ups off.",
+      );
+      return false;
+    }
+    emailsCheckedUntil = Date.now() + 60_000;
+    return true;
+  };
 
   return {
-    async verifyAccessToken(accessToken: string): Promise<{ id: string; email: string } | null> {
+    async verifyAccessToken(accessToken: string): Promise<SupabaseUser | null> {
       const token = accessToken.trim();
       if (!token) return null;
       try {
+        if (!(await confirmsEmails())) return null;
         const res = await fetchFn(`${baseUrl}/auth/v1/user`, {
           method: "GET",
           headers: {
@@ -43,6 +87,7 @@ export function createSupabaseAuthVerifier(
           email?: unknown;
           email_confirmed_at?: unknown;
           is_anonymous?: unknown;
+          user_metadata?: unknown;
         };
         if (data.is_anonymous === true) return null;
         if (typeof data.id !== "string" || !data.id.trim()) return null;
@@ -50,7 +95,11 @@ export function createSupabaseAuthVerifier(
         if (typeof data.email_confirmed_at !== "string" || !data.email_confirmed_at.trim()) {
           return null;
         }
-        return { id: data.id.trim(), email: data.email.trim().toLowerCase() };
+        return {
+          id: data.id.trim(),
+          email: data.email.trim().toLowerCase(),
+          displayName: readDisplayName(data.user_metadata),
+        };
       } catch {
         return null;
       }

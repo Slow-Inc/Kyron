@@ -2026,9 +2026,10 @@ describe("meeting times", () => {
         409,
         { outcome: "calendar_unavailable", unreadableParticipants: ["u1", "u2"] },
         "คุณ, Dev",
-        "กดจองอีกครั้ง",
+        "กดปุ่มเดิมอีกครั้ง",
       ],
       [502, { error: "uncertain" }, "บัญชี Google เดิม", "กดปุ่มเดิมอีกครั้ง"],
+      [409, { error: "Somebody left" }, "ไม่ได้จองนัดใหม่", "ถามผู้จัด"],
       [403, { error: "Not connected" }, "Not connected"],
     ] as const) {
       api["POST /r1/book"] = () => Response.json(reply, { status });
@@ -2067,6 +2068,8 @@ describe("meeting times", () => {
     show({ status: "approved" });
     await signIn("scheduling");
     expect(button("เสนอเวลาใหม่", main())).toBeDefined();
+    // The clock of this computer can be fast, and then the server still books.
+    expect(main().textContent).toContain("ปุ่มนี้จะจองนัดให้เลย");
     api["POST /r1/book"] = () =>
       Response.json({ error: "Scheduling request has expired" }, { status: 409 });
     await click(look());
@@ -2095,7 +2098,8 @@ describe("meeting times", () => {
     await click(button("เสนอเวลาใหม่", main()));
     await submit();
     const alert = document.querySelector("[role=alert]")?.textContent;
-    for (const text of ["จองไว้แล้ว", "รีเฟรช", "ออกจากโครงการ"]) expect(alert).toContain(text);
+    for (const text of ["จองไว้แล้ว", "ยังรอคำตอบ", "รีเฟรช", "ออกจากโครงการ"])
+      expect(alert).toContain(text);
   });
 
   it("does not count a request as waiting after the last day to answer", async () => {

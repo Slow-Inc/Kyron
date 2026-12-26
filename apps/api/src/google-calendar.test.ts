@@ -206,6 +206,10 @@ describe("using a connected calendar", () => {
     await findTimes();
     const status = await call("GET", "/calendar/google/status", "user-lead");
     expect(status.body.connection.status).toBe("revoked");
+    const stored = await db.query(
+      "SELECT encrypted_tokens FROM calendar_connections WHERE user_id = 'user-lead'",
+    );
+    expect(stored.rows).toEqual([{ encrypted_tokens: "" }]);
   });
 
   it("closes a connection that has ended and has no refresh token", async () => {

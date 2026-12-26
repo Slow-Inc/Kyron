@@ -54,7 +54,7 @@ function NewTimeForm({
       hint="ทุกคนต้องตอบใหม่ คำตอบของเวลาเดิมจะไม่นับ"
       saved="เสนอเวลาใหม่และแจ้งผู้เข้าร่วมแล้ว"
       reasons={{
-        409: "นัดนี้จองไว้แล้ว คำขอเปลี่ยนไปแล้ว หรือมีคนในคำขอออกจากโครงการแล้ว กรุณารีเฟรชข้อมูลเพื่อดูสถานะล่าสุด ถ้ามีคนออกแล้วให้สร้างคำขอใหม่ แต่ถ้าเคยกดจองไว้ ให้ถามผู้จัดก่อนว่ามีนัดในปฏิทินแล้วหรือไม่",
+        409: "นัดนี้จองไว้แล้ว คำขอยังรอคำตอบหรือเปลี่ยนไปแล้ว หรือมีคนในคำขอออกจากโครงการแล้ว กรุณารีเฟรชข้อมูลเพื่อดูสถานะล่าสุด ถ้ามีคนออกแล้วให้สร้างคำขอใหม่ แต่ถ้าเคยกดจองไว้ ให้ถามผู้จัดก่อนว่ามีนัดในปฏิทินแล้วหรือไม่",
         502: "ยังตรวจไม่ได้ว่ามีนัดนี้ในปฏิทินแล้วหรือไม่ ให้ผู้จัดเชื่อม Google Calendar ด้วยบัญชีเดิม แล้วลองใหม่ ถ้าใช้บัญชีเดิมไม่ได้แล้ว ให้ผู้จัดเปิดปฏิทินดูว่ามีนัดนี้หรือไม่ ถ้าไม่มีค่อยสร้างคำขอใหม่",
       }}
       start={suggestTime()}
@@ -109,7 +109,7 @@ export function SchedulingPage({ workspace, project, views }: ProjectPageProps) 
       )
       .join(", ");
 
-  const bookRequest = async (requestId: string, isLate = false) => {
+  const bookRequest = async (requestId: string) => {
     try {
       const res = await request(
         `/api/v1/projects/${project.id}/scheduling/requests/${requestId}/book`,
@@ -125,7 +125,7 @@ export function SchedulingPage({ workspace, project, views }: ProjectPageProps) 
       if (!res.ok) {
         if (body.outcome === "calendar_unavailable") {
           fail(
-            `ยังจองไม่ได้ เพราะอ่านปฏิทินไม่ได้: ${namesOf(body.unreadableParticipants ?? [])} ตรวจว่าเชื่อม Google Calendar ในหน้าเชื่อมต่อแอปแล้ว แล้วกดจองอีกครั้ง ทุกคนไม่ต้องตอบใหม่`,
+            `ยังจองไม่ได้ เพราะอ่านปฏิทินไม่ได้: ${namesOf(body.unreadableParticipants ?? [])} ตรวจว่าเชื่อม Google Calendar ในหน้าเชื่อมต่อแอปแล้ว แล้วกดปุ่มเดิมอีกครั้ง ทุกคนไม่ต้องตอบใหม่`,
           );
         } else if (body.outcome === "conflict") {
           const busy = namesOf(body.conflictingParticipants ?? []);
@@ -136,7 +136,7 @@ export function SchedulingPage({ workspace, project, views }: ProjectPageProps) 
           fail(
             "ยังไม่รู้ว่ามีนัดนี้ในปฏิทินแล้วหรือไม่ ให้ผู้จัดเชื่อมต่อด้วยบัญชี Google เดิม แล้วกดปุ่มเดิมอีกครั้ง ระบบจะตรวจก่อนเพื่อไม่ให้เกิดนัดซ้ำ ถ้าใช้บัญชีเดิมไม่ได้แล้ว ให้ผู้จัดเปิดปฏิทินดูว่ามีนัดนี้หรือไม่ ถ้าไม่มีค่อยสร้างคำขอใหม่",
           );
-        } else if (isLate && res.status === 409) {
+        } else if (res.status === 409) {
           fail(
             "ไม่ได้จองนัดใหม่ เพราะคำขอหมดเวลา เปลี่ยนไปแล้ว หรือมีคนในคำขอออกจากโครงการแล้ว ถ้ารายการยังไม่ขึ้นว่าจองแล้ว ให้เสนอเวลาใหม่ หรือสร้างคำขอใหม่ถ้ามีคนออกแล้ว แต่ถ้าผู้จัดเป็นคนที่ออก ให้ถามผู้จัดก่อนว่ามีนัดในปฏิทินแล้วหรือไม่",
           );
@@ -251,10 +251,13 @@ export function SchedulingPage({ workspace, project, views }: ProjectPageProps) 
                 )}
                 {mayBeBooked && isOrganizer && (
                   <>
-                    <Button {...actionProps(`book:${req.id}`, () => bookRequest(req.id, true))}>
+                    <Button {...actionProps(`book:${req.id}`, () => bookRequest(req.id))}>
                       ตรวจว่ามีนัดในปฏิทินแล้วหรือไม่
                     </Button>
-                    <p className="text-xs text-muted">ถ้าเคยกดจองแล้วไม่รู้ผล ให้ตรวจก่อนเสนอเวลาใหม่</p>
+                    <p className="text-xs text-muted">
+                      ถ้าเคยกดจองแล้วไม่รู้ผล ให้ตรวจก่อนเสนอเวลาใหม่ ถ้าเวลาตอบยังไม่หมดตามเวลาของเซิร์ฟเวอร์
+                      ปุ่มนี้จะจองนัดให้เลย
+                    </p>
                   </>
                 )}
                 {NEEDS_NEW_TIME.includes(status) &&

@@ -107,13 +107,15 @@ export function buildEvidenceTraceChains(
   return chains.sort((a, b) => a.decisionKey.localeCompare(b.decisionKey));
 }
 
+/** The API replaces the draft's evidence with this list, so it has the old sources and the new. */
 export function buildConfirmDecisionPayload(
   sessionUserId: string,
-  sourceLocator?: string,
+  current: readonly string[],
+  added?: string,
 ): { reviewerId: string; sourceLocators?: string[] } {
-  const trimmedLocator = sourceLocator?.trim();
+  const locators = [...new Set([...current, added?.trim() ?? ""])].filter(Boolean);
   return {
     reviewerId: sessionUserId,
-    ...(trimmedLocator ? { sourceLocators: [trimmedLocator] } : {}),
+    ...(locators.length > 0 ? { sourceLocators: locators } : {}),
   };
 }

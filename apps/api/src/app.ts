@@ -188,8 +188,19 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     },
   );
 
-  app.addHook("onSend", async (_request, reply, payload) => {
-    reply.header("access-control-allow-origin", config.WEB_ORIGIN);
+  // In development the web app may be open as localhost or as 127.0.0.1.
+  const allowedOrigins = new Set([config.WEB_ORIGIN]);
+  const webUrl = new URL(config.WEB_ORIGIN);
+  const loopbackHosts = ["localhost", "127.0.0.1"];
+  if (config.KYRON_ENV === "development" && loopbackHosts.includes(webUrl.hostname)) {
+    const port = webUrl.port && `:${webUrl.port}`;
+    for (const host of loopbackHosts) allowedOrigins.add(`${webUrl.protocol}//${host}${port}`);
+  }
+
+  app.addHook("onSend", async (request, reply, payload) => {
+    const { origin } = request.headers;
+    const allowOrigin = origin && allowedOrigins.has(origin) ? origin : config.WEB_ORIGIN;
+    reply.header("access-control-allow-origin", allowOrigin);
     reply.header("access-control-allow-methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
     reply.header(
       "access-control-allow-headers",

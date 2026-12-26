@@ -149,6 +149,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   document.body.replaceChildren();
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -484,6 +485,514 @@ describe("connecting Discord", () => {
     api["GET /discord/channels"] = () => new Response(null, { status: 500 });
     await signIn("integrations");
     expect(main().textContent).toContain("โหลดรายชื่อห้องไม่สำเร็จ");
+  });
+});
+
+describe("adding data", () => {
+  const FEATURE = {
+    featureId: "f1",
+    title: "Sign-in",
+    status: "in_progress",
+    completedTasks: 0,
+    totalTasks: 1,
+    progressPercent: 0,
+    uncertainties: [],
+  };
+  const task = (id: string, extra = {}) => ({
+    id,
+    projectId: "p1",
+    featureId: "f1",
+    parentTaskId: null,
+    title: `Task ${id}`,
+    ownerId: "u1",
+    status: "todo",
+    weight: 1,
+    version: 1,
+    ...extra,
+  });
+  const DOC = {
+    id: "rev1",
+    documentId: "doc1",
+    projectId: "p1",
+    title: "Auth notes",
+    revisionNumber: 1,
+    filename: "auth.md",
+    mimeType: "text/markdown",
+    sha256: "0".repeat(64),
+    sourceLocator: "kyron://doc1/1",
+    content: "Rotate the secret.",
+  };
+  const MEETING = {
+    meeting: {
+      id: "m1",
+      title: "Kickoff",
+      purpose: "Plan",
+      audience: "team",
+      retentionDays: 90,
+      stopControl: "none",
+      captureState: "finalized",
+      consentedUserIds: [],
+      expectedParticipantIds: ["u2"],
+      consentRound: 1,
+    },
+    sourceLabel: "manual_import",
+    tracks: [],
+    transcriptSegments: [],
+    minutes: [],
+  };
+  const form = () => main().querySelector<HTMLFormElement>("form[data-add-form]");
+  const submit = () =>
+    act(async () => {
+      form()?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+  const sent = (path: string) => {
+    const call = vi
+      .mocked(fetch)
+      .mock.calls.findLast(([url, init]) => init?.method === "POST" && String(url).endsWith(path));
+    return call && JSON.parse(String(call[1]?.body));
+  };
+  const tick = (value: string) =>
+    click(main().querySelector<HTMLElement>(`input[type=checkbox][value="${value}"]`) ?? undefined);
+  const options = (selector: string) =>
+    [...main().querySelectorAll(`${selector} option`)].map((item) => item.textContent);
+
+  beforeEach(() => {
+    api["GET /progress"] = { ...(api["GET /progress"] as object), features: [FEATURE] };
+    api["GET /tasks"] = { tasks: [task("t1"), task("t2", { parentTaskId: "t1" })] };
+    api["GET /my-work"] = {
+      tasks: [],
+      progressPercent: null,
+      completedWeight: 0,
+      totalWeight: 0,
+      countedTaskCount: 0,
+      excludedParentCount: 0,
+    };
+    api["GET /documents/revisions"] = { revisions: [DOC] };
+    api["GET /meetings"] = { history: [MEETING] };
+  });
+
+  it("adds a feature, shows the new data and puts focus back on the button", async () => {
+    api["POST /features"] = () => Response.json({ feature: {} }, { status: 201 });
+    await signIn();
+    await click(button("เพิ่มฟีเจอร์", main()));
+    expect(document.activeElement?.id).toBe("feature-title");
+    await fill("#feature-title", " Billing ");
+    await fill("#feature-ownerId", "u2");
+    const loads = calls("GET /progress");
+    await submit();
+    expect(sent("/projects/p1/features")).toEqual({
+      title: "Billing",
+      description: "",
+      ownerId: "u2",
+    });
+    expect(calls("GET /progress")).toBe(loads + 1);
+    expect(document.body.textContent).toContain("เพิ่มฟีเจอร์แล้ว");
+    expect(form()).toBeNull();
+    expect(document.activeElement).toBe(button("เพิ่มฟีเจอร์", main()));
+  });
+
+  it("keeps what was typed when saving fails, and says why in Thai", async () => {
+    await signIn();
+    await click(button("เพิ่มฟีเจอร์", main()));
+    await fill("#feature-title", "Billing");
+    for (const [reply, reason] of [
+      [() => Response.json({ error: "x" }, { status: 403 }), "ไม่มีสิทธิ์"],
+      [() => Response.json({ error: "x" }, { status: 401 }), "คัดลอกข้อความ"],
+      [() => Response.json({ error: "Owner is gone" }, { status: 400 }), "Owner is gone"],
+      [() => Promise.reject(new TypeError("offline")), "กดปุ่มรีเฟรชข้อมูล"],
+    ] as const) {
+      api["POST /features"] = reply;
+      await submit();
+      expect(document.querySelector("[role=alert]")?.textContent).toContain(reason);
+      expect(main().querySelector<HTMLInputElement>("#feature-title")?.value).toBe("Billing");
+    }
+  });
+
+  it("sends nothing while a required field is blank, and points at it", async () => {
+    await signIn();
+    await click(button("เพิ่มฟีเจอร์", main()));
+    await fill("#feature-title", "   ");
+    await submit();
+    expect(calls("POST /features")).toBe(0);
+    expect(document.querySelector("[role=alert]")?.textContent).toContain("ชื่อฟีเจอร์");
+    expect(document.activeElement?.id).toBe("feature-title");
+  });
+
+  it("adds a task under a main task of the chosen feature only", async () => {
+    api["GET /progress"] = {
+      ...(api["GET /progress"] as object),
+      features: [FEATURE, { ...FEATURE, featureId: "f2", title: "Billing" }],
+    };
+    api["POST /tasks"] = { task: {} };
+    await signIn();
+    await click(button("เพิ่มงาน", main()));
+    await fill("#task-title", "Write tests");
+    await fill("#task-featureId", "f1");
+    expect(options("#task-parentTaskId")).toEqual(["ไม่มี เป็นงานหลัก", "Task t1"]);
+    await fill("#task-parentTaskId", "t1");
+    await fill("#task-featureId", "f2");
+    expect(main().querySelector<HTMLSelectElement>("#task-parentTaskId")?.value).toBe("");
+    await fill("#task-featureId", "f1");
+    await fill("#task-parentTaskId", "t1");
+    await fill("#task-weight", "3");
+    await submit();
+    expect(sent("/tasks")).toEqual({
+      title: "Write tests",
+      featureId: "f1",
+      parentTaskId: "t1",
+      ownerId: null,
+      weight: 3,
+    });
+  });
+
+  it("does not take the focus from a reader who has gone on with something else", async () => {
+    let finish = () => {};
+    api["POST /features"] = () =>
+      new Promise<Response>((resolve) => {
+        finish = () => resolve(Response.json({ feature: {} }, { status: 201 }));
+      });
+    await signIn();
+    await click(button("เพิ่มฟีเจอร์", main()));
+    await fill("#feature-title", "Billing");
+    await submit();
+    const scope = main().querySelector<HTMLElement>("#progress-scope");
+    await act(async () => scope?.focus());
+    await act(async () => finish());
+    expect(form()).toBeNull();
+    expect(document.activeElement).toBe(scope);
+  });
+
+  it("gives a task from my work to the reader, and needs a feature first", async () => {
+    api["POST /tasks"] = { task: {} };
+    await signIn("my-work");
+    await click(button("เพิ่มงาน", main()));
+    expect(main().querySelector("#my-task-ownerId")).toBeNull();
+    await fill("#my-task-title", "Mine");
+    await submit();
+    expect(sent("/tasks")).toMatchObject({ featureId: "f1", ownerId: "u1" });
+
+    await resetShell();
+    api["GET /progress"] = { ...(api["GET /progress"] as object), features: [] };
+    await signIn("my-work");
+    expect(button("เพิ่มงาน", main())).toBeUndefined();
+    expect(main().textContent).toContain("ต้องมีฟีเจอร์ก่อน");
+  });
+
+  it("adds the first API plan and explains a duplicate", async () => {
+    api["POST /api-plans"] = () => Response.json({ error: "exists" }, { status: 409 });
+    await signIn("api");
+    expect(main().textContent).toContain("ยังไม่มีแผน API");
+    await click(button("เพิ่มแผน API", main()));
+    await fill("#api-plan-method", "POST");
+    await fill("#api-plan-path", "v1/payments");
+    await submit();
+    expect(calls("POST /api-plans")).toBe(0);
+    expect(document.querySelector("[role=alert]")?.textContent).toContain("/");
+    await fill("#api-plan-path", "/v1/payments");
+    await fill("#api-plan-environment", "staging");
+    await submit();
+    expect(sent("/api-plans")).toEqual({
+      method: "POST",
+      path: "/v1/payments",
+      environment: "staging",
+      featureId: null,
+      ownerId: null,
+    });
+    expect(document.querySelector("[role=alert]")?.textContent).toContain("มีแผน API");
+  });
+
+  it("adds a typed document, and a new revision that keeps the document's title", async () => {
+    api["POST /documents/revisions"] = { revision: {} };
+    await signIn("knowledge");
+    await click(button("เพิ่มเอกสาร", main()));
+    await fill("#document-title", "สรุป");
+    await fill("#document-content", "เนื้อหา");
+    await submit();
+    expect(sent("/documents/revisions")).toEqual({
+      title: "สรุป",
+      filename: "document.md",
+      mimeType: "text/markdown",
+      content: "เนื้อหา",
+    });
+    await click(button("เพิ่มเอกสาร", main()));
+    await fill("#document-documentId", "doc1");
+    expect(main().querySelector("#document-title")).toBeNull();
+    await fill("#document-content", "Rotate it twice.");
+    await submit();
+    expect(sent("/documents/revisions")).toEqual({
+      documentId: "doc1",
+      title: "Auth notes",
+      filename: "auth.md",
+      mimeType: "text/markdown",
+      content: "Rotate it twice.",
+    });
+  });
+
+  it("stores the typed text of a PDF's new revision as text", async () => {
+    api["GET /documents/revisions"] = {
+      revisions: [{ ...DOC, filename: "auth.v2.pdf", mimeType: "application/pdf" }],
+    };
+    api["POST /documents/revisions"] = { revision: {} };
+    await signIn("knowledge");
+    await click(button("เพิ่มเอกสาร", main()));
+    await fill("#document-documentId", "doc1");
+    await fill("#document-content", "Rotate it twice.");
+    await submit();
+    expect(sent("/documents/revisions")).toMatchObject({
+      documentId: "doc1",
+      filename: "auth.v2.txt",
+      mimeType: "text/plain",
+    });
+  });
+
+  it("refuses typed text that is too large, counted in bytes", async () => {
+    await signIn("knowledge");
+    await click(button("เพิ่มเอกสาร", main()));
+    await fill("#document-title", "Long");
+    await fill("#document-content", "ก".repeat(200_000));
+    await submit();
+    expect(calls("POST /documents/revisions")).toBe(0);
+    expect(document.querySelector("[role=alert]")?.textContent).toContain("512");
+  });
+
+  it("reads a chosen file, and refuses one that it cannot store as text", async () => {
+    api["POST /documents/revisions"] = { revision: {} };
+    await signIn("knowledge");
+    await click(button("เพิ่มเอกสาร", main()));
+    const choose = async (file: File) => {
+      const input = main().querySelector<HTMLInputElement>("#document-file");
+      if (!input) throw new Error("no file field");
+      Object.defineProperty(input, "files", { value: [file], configurable: true });
+      await act(async () => {
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+    };
+    const content = () => main().querySelector<HTMLTextAreaElement>("#document-content")?.value;
+    // A browser reports no change when the same file is chosen again, unless the field was emptied.
+    const emptied = vi.fn();
+    const field = main().querySelector<HTMLInputElement>("#document-file") ?? undefined;
+    if (field) Object.defineProperty(field, "value", { set: emptied, configurable: true });
+    await click(field);
+    expect(emptied).toHaveBeenCalledWith("");
+    const alert = () => document.querySelector("[role=alert]")?.textContent;
+    await choose(new File(["%PDF"], "plan.pdf"));
+    expect(alert()).toContain(".md");
+    await choose(new File([new Uint8Array([0xa1, 0xd2, 0xc3])], "old-thai.txt"));
+    expect(alert()).toContain("UTF-8");
+    await choose(new File(["ก".repeat(200_000)], "big.txt"));
+    expect(alert()).toContain("512");
+    expect(content()).toBe("");
+    await choose(new File(['{"a":1}'], "config.JSON"));
+    expect(content()).toBe('{"a":1}');
+    expect(main().querySelector<HTMLInputElement>("#document-title")?.value).toBe("config");
+    await submit();
+    expect(sent("/documents/revisions")).toEqual({
+      title: "config",
+      filename: "config.JSON",
+      mimeType: "application/json",
+      content: '{"a":1}',
+    });
+  });
+
+  it("keeps what the reader does while a file is still being read", async () => {
+    await signIn("knowledge");
+    const choose = async () => {
+      const input = main().querySelector<HTMLInputElement>("#document-file");
+      if (!input) throw new Error("no file field");
+      let finish: (text: string) => void = () => {};
+      const file = new File(["x"], "plan.md");
+      file.text = () => new Promise((resolve) => (finish = resolve));
+      Object.defineProperty(input, "files", { value: [file], configurable: true });
+      await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
+      return () => act(async () => finish("from the file"));
+    };
+    await click(button("เพิ่มเอกสาร", main()));
+    const finishFirst = await choose();
+    await fill("#document-title", "My own title");
+    await finishFirst();
+    expect(main().querySelector<HTMLInputElement>("#document-title")?.value).toBe("My own title");
+    expect(main().querySelector<HTMLTextAreaElement>("#document-content")?.value).toBe(
+      "from the file",
+    );
+    const finishSecond = await choose();
+    await click(button("ยกเลิก", main()));
+    await finishSecond();
+    expect(main().querySelector("[data-add-form]")).toBeNull();
+  });
+
+  it("drafts a decision with its evidence under a key that no decision has", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-26T09:00:00.000Z"));
+    api["POST /decisions"] = { decision: {} };
+    await signIn("knowledge");
+    await click(button("เสนอมติ", main()));
+    await fill("#decision-title", "ใช้ Signed Webhook");
+    await fill("#decision-decision", "Sign every webhook");
+    await fill("#decision-rationale", "Proves the sender");
+    await fill("#decision-alternatives", "Polling\n\n mTLS ");
+    await tick("kyron://doc1/1");
+    await submit();
+    const first = sent("/decisions");
+    expect(first).toMatchObject({
+      title: "ใช้ Signed Webhook",
+      decision: "Sign every webhook",
+      rationale: "Proves the sender",
+      alternatives: ["Polling", "mTLS"],
+      sourceLocators: ["kyron://doc1/1"],
+    });
+    expect(first.decisionKey).toMatch(/^signed-webhook-[a-z0-9-]+$/);
+    await click(button("เสนอมติ", main()));
+    await fill("#decision-title", "ใช้ Signed Webhook");
+    await fill("#decision-decision", "Sign every webhook");
+    await fill("#decision-rationale", "In the same millisecond");
+    await submit();
+    expect(sent("/decisions").rationale).toBe("In the same millisecond");
+    expect(sent("/decisions").decisionKey).not.toBe(first.decisionKey);
+  });
+
+  it("keeps the evidence of a draft that still opens, with or without another one", async () => {
+    const [cited, gone, added] = [1, 2, 3].map(
+      (number) => `kyron://projects/p1/documents/doc${number}/revisions/1`,
+    );
+    api["GET /documents/revisions"] = {
+      revisions: [
+        { ...DOC, sourceLocator: cited },
+        { ...DOC, id: "rev3", documentId: "doc3", sourceLocator: added },
+      ],
+    };
+    api["GET /decisions"] = {
+      decisions: [
+        {
+          id: "d1",
+          projectId: "p1",
+          decisionKey: "webhook",
+          revisionNumber: 1,
+          title: "Webhook",
+          decision: "Sign it",
+          rationale: "Proof",
+          alternatives: [],
+          sourceLocators: [cited, gone, "https://example.com/pr/1"],
+          status: "draft",
+          reviewerId: null,
+          effectiveAt: null,
+          createdAt: "2026-12-22T09:00:00.000Z",
+        },
+      ],
+    };
+    api["POST /confirm"] = { decision: {} };
+    await signIn("knowledge");
+    await fill("#evidence-d1", added ?? "");
+    await click(button("ยืนยันมติพร้อมแนบหลักฐาน", main()));
+    expect(sent("/confirm").sourceLocators).toEqual([cited, "https://example.com/pr/1", added]);
+    await fill("#evidence-d1", "");
+    await click(button("ยืนยันมติพร้อมแนบหลักฐาน", main()));
+    expect(sent("/confirm").sourceLocators).toEqual([cited, "https://example.com/pr/1"]);
+  });
+
+  it("records a finished meeting with the people who may take part", async () => {
+    const team = api["GET /team/admin"] as { members: object[] };
+    api["GET /team/admin"] = {
+      ...team,
+      members: [
+        ...team.members,
+        {
+          userId: "u3",
+          email: "v@example.com",
+          displayName: "V",
+          role: "viewer",
+          status: "active",
+        },
+        {
+          userId: "u4",
+          email: "x@example.com",
+          displayName: "X",
+          role: "member",
+          status: "revoked",
+        },
+      ],
+    };
+    api["POST /meetings"] = { meeting: {} };
+    await signIn("meetings");
+    await click(button("บันทึกประชุม", main()));
+    const people = [...main().querySelectorAll<HTMLInputElement>("form input[type=checkbox]")];
+    expect(people.map((item) => item.value).filter((value) => value !== "on")).toEqual(["u2"]);
+    await fill("#meeting-title", "Retro");
+    await fill("#meeting-purpose", "Learn");
+    await submit();
+    expect(calls("POST /meetings")).toBe(0);
+    expect(document.querySelector("[role=alert]")?.textContent).toContain("ผู้เข้าร่วม");
+    await tick("u2");
+    await submit();
+    expect(sent("/meetings")).toMatchObject({
+      title: "Retro",
+      purpose: "Learn",
+      retentionDays: 90,
+      sourceKind: "manual_import",
+      expectedParticipantIds: ["u2"],
+    });
+  });
+
+  it("writes minutes for one meeting", async () => {
+    api["POST /meetings/m1/minutes"] = { minutes: {} };
+    await signIn("meetings");
+    expect(main().textContent).toContain("ผู้เข้าร่วม 1 คน, ไม่ได้บันทึกเสียง");
+    expect(main().textContent).not.toContain("ยินยอมแล้ว");
+    await click(button("เขียนรายงาน", main()));
+    await fill("#minutes-m1-summary", "We agreed.");
+    await submit();
+    expect(sent("/meetings/m1/minutes")).toEqual({ summary: "We agreed." });
+  });
+
+  it("offers no form to a viewer", async () => {
+    api["GET /projects/p1"] = { project: { ...PROJECT, role: "viewer" } };
+    for (const tab of ["overview", "my-work", "api", "knowledge", "meetings"] as const) {
+      await signIn(tab);
+      expect(main().querySelector("[data-add-button]"), tab).toBeNull();
+      await resetShell();
+    }
+  });
+
+  it("keeps a draft while the reader looks elsewhere, but not for the next account", async () => {
+    api["GET /projects"] = { projects: [PROJECT, { ...PROJECT, id: "p2", name: "Beacon" }] };
+    api["GET /projects/p2"] = { project: { ...PROJECT, id: "p2", name: "Beacon" } };
+    const openProject = (id: string) =>
+      act(async () => {
+        const select = document.querySelector<HTMLSelectElement>("aside select");
+        if (!select) throw new Error("no project list");
+        select.value = id;
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    const typed = () => main().querySelector<HTMLInputElement>("#feature-title")?.value;
+    await signIn();
+    await click(button("เพิ่มฟีเจอร์", main()));
+    await fill("#feature-title", "Billing");
+    await click(button("งานของฉัน"));
+    await click(button("ภาพรวมและงาน"));
+    expect(typed()).toBe("Billing");
+    await openProject("p2");
+    expect(typed()).toBeUndefined();
+    await openProject("p1");
+    expect(typed()).toBe("Billing");
+    await click(button("ออกจากระบบ"));
+    await signIn();
+    expect(typed()).toBeUndefined();
+  });
+
+  it("keeps the text that was typed after the save was sent", async () => {
+    let release = () => {};
+    api["POST /features"] = () =>
+      new Promise<Response>((resolve) => {
+        release = () => resolve(Response.json({}));
+      });
+    await signIn();
+    await click(button("เพิ่มฟีเจอร์", main()));
+    await fill("#feature-title", "Billing");
+    await submit();
+    await submit();
+    expect(calls("POST /features")).toBe(1);
+    await fill("#feature-title", "Reports");
+    await act(async () => release());
+    expect(main().querySelector<HTMLInputElement>("#feature-title")?.value).toBe("Reports");
   });
 });
 
@@ -996,5 +1505,500 @@ describe("KYRON answers", () => {
     expect(main().textContent).toContain("PR 101 is merged");
     await click(button("ออกจากระบบ"));
     expect(main().textContent).not.toContain("PR 101 is merged");
+  });
+});
+
+describe("buttons that need a role", () => {
+  const as = (role: string) => {
+    api["GET /projects/p1"] = { project: { ...PROJECT, role } };
+  };
+
+  it("lets a viewer read tasks and minutes without changing them", async () => {
+    const minutes = (id: string, status: string) => ({
+      id,
+      status,
+      revisionNumber: 1,
+      summary: `Minutes ${id}`,
+      proposals: [],
+    });
+    api["GET /meetings"] = {
+      history: [
+        {
+          meeting: { id: "m1", title: "Kickoff", expectedParticipantIds: [], consentedUserIds: [] },
+          sourceLabel: "manual_import",
+          tracks: [],
+          transcriptSegments: [],
+          minutes: [minutes("x1", "draft"), minutes("x2", "published")],
+        },
+      ],
+    };
+    for (const [role, allowed] of [
+      ["member", true],
+      ["viewer", false],
+    ] as const) {
+      as(role);
+      await signIn("meetings");
+      expect(main().textContent).toContain("Minutes x1");
+      expect(button("เผยแพร่เข้าการค้นหา", main()) !== undefined).toBe(allowed);
+      expect(button("ถอนรายงาน", main()) !== undefined).toBe(allowed);
+      await resetShell();
+    }
+  });
+
+  it("lets a viewer read a task without changing its status", async () => {
+    const TASK = {
+      id: "t1",
+      projectId: "p1",
+      featureId: "f1",
+      parentTaskId: null,
+      title: "Write tests",
+      ownerId: "u1",
+      status: "todo",
+      weight: 1,
+      version: 1,
+    };
+    api["GET /tasks"] = { tasks: [TASK] };
+    api["GET /my-work"] = {
+      tasks: [{ taskId: "t1", title: TASK.title, status: "todo", weight: 1, featureId: "f1" }],
+      progressPercent: 0,
+      completedWeight: 0,
+      totalWeight: 1,
+      countedTaskCount: 1,
+      excludedParentCount: 0,
+    };
+    for (const [role, allowed] of [
+      ["member", true],
+      ["viewer", false],
+    ] as const) {
+      as(role);
+      await signIn("my-work");
+      expect(main().textContent).toContain("Write tests");
+      expect(main().textContent?.includes("อัปเดตสถานะงาน"), role).toBe(allowed);
+      await resetShell();
+    }
+  });
+});
+
+describe("API examples", () => {
+  const PLAN = {
+    id: "a1",
+    projectId: "p1",
+    featureId: "f1",
+    method: "GET",
+    path: "/v1/orders",
+    environment: "staging",
+    ownerId: "u1",
+    readiness: "ready",
+    version: 1,
+  };
+  beforeEach(() => {
+    api["GET /api-plans"] = { plans: [PLAN] };
+  });
+
+  it("copies with the browser's clipboard", async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    document.execCommand = vi.fn(() => false);
+    await signIn("api");
+    button("คัดลอกโค้ด", main())?.focus();
+    await click(button("คัดลอกโค้ด", main()));
+    expect(writeText).toHaveBeenCalledWith(main().querySelector("pre")?.textContent);
+    expect(document.execCommand).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("คัดลอกตัวอย่างโค้ดแล้ว");
+    expect(document.activeElement).toBe(button("คัดลอกโค้ด", main()));
+  });
+
+  it("copies on a page without the clipboard", async () => {
+    vi.stubGlobal("navigator", { ...navigator, clipboard: undefined });
+    let copied = "";
+    document.execCommand = vi.fn(() => {
+      copied = (document.activeElement as HTMLTextAreaElement).value;
+      return true;
+    });
+    await signIn("api");
+    button("คัดลอกโค้ด", main())?.focus();
+    await click(button("คัดลอกโค้ด", main()));
+    expect(document.activeElement).toBe(button("คัดลอกโค้ด", main()));
+    expect(copied).toContain("/v1/orders");
+    expect(document.querySelector("textarea")).toBeNull();
+    expect(document.body.textContent).toContain("คัดลอกตัวอย่างโค้ดแล้ว");
+  });
+
+  it("says when the browser did not copy", async () => {
+    vi.stubGlobal("navigator", { ...navigator, clipboard: undefined });
+    const refuse = () => {
+      throw new Error("not allowed");
+    };
+    for (const copy of [() => false, refuse]) {
+      document.execCommand = vi.fn(copy);
+      await signIn("api");
+      await click(button("คัดลอกโค้ด", main()));
+      expect(document.querySelector("textarea")).toBeNull();
+      expect(document.querySelector("[role=alert]")?.textContent).toContain("คัดลอกไม่สำเร็จ");
+      expect(document.body.textContent).not.toContain("คัดลอกตัวอย่างโค้ดแล้ว");
+      await resetShell();
+    }
+  });
+
+  it("quotes a path so that a shell or a script reads it as text", async () => {
+    const path = "/v1/items?$top=5&q=$(id)'\"";
+    api["GET /api-plans"] = { plans: [{ ...PLAN, path }] };
+    await signIn("api");
+    const base = "https://your-api.example.com";
+    expect(main().querySelector("pre")?.textContent).toContain(
+      `curl -X GET '${base}/v1/items?$top=5&q=$(id)'\\''"' \\`,
+    );
+    await click(button("TypeScript fetch", main()));
+    expect(main().querySelector("pre")?.textContent).toContain(
+      `fetch(${JSON.stringify(base + path)}, {`,
+    );
+  });
+
+  it("calls a web address only", async () => {
+    await signIn("api");
+    for (const [address, allowed] of [
+      ["shop", false],
+      ["ftp://shop.test", false],
+      ["javascript:alert(1)", false],
+      ["https://shop.test?a=1", false],
+      ["https://shop.test/#top", false],
+      ["https://shop.test?", false],
+      ["https://shop.test/#", false],
+      ["https://user:pass@shop.test", false],
+      ["http://shop.test", true],
+    ] as const) {
+      await fill("#api-base-url", address);
+      expect(button("ทดลองเรียก API", main())?.disabled, address).toBe(!allowed);
+    }
+  });
+
+  it("calls the team's own address, without the KYRON sign-in", async () => {
+    api["GET /v1/orders"] = { orders: [] };
+    await signIn("api");
+    expect(button("ทดลองเรียก API", main())?.disabled).toBe(true);
+    expect(main().querySelector("pre")?.textContent).not.toContain("api.test");
+    await fill("#api-base-url", "https://shop.test/");
+    expect(main().querySelector("pre")?.textContent).toContain("https://shop.test/v1/orders");
+    await click(button("ทดลองเรียก API", main()));
+    const call = vi.mocked(fetch).mock.calls.at(-1);
+    expect(String(call?.[0])).toBe("https://shop.test/v1/orders");
+    expect(JSON.stringify(call?.[1] ?? {}).toLowerCase()).not.toContain("authorization");
+    expect(call?.[1]).toMatchObject({ credentials: "omit", referrerPolicy: "no-referrer" });
+    expect(main().textContent).toContain("HTTP 200");
+    await fill("#api-base-url", "https://other.test");
+    expect(main().textContent, "the result of another address").not.toContain("HTTP 200");
+  });
+
+  it("shows a reply that is not JSON as it is, and explains a call that failed", async () => {
+    api["GET /v1/orders"] = () => new Response("<h1>Not here</h1>", { status: 404 });
+    await signIn("api");
+    await fill("#api-base-url", "https://shop.test");
+    await click(button("ทดลองเรียก API", main()));
+    expect(main().textContent).toContain("HTTP 404");
+    expect(main().textContent).toContain("<h1>Not here</h1>");
+    api["GET /v1/orders"] = () => Promise.reject(new TypeError("Failed to fetch"));
+    await click(button("ทดลองเรียก API", main()));
+    expect(document.querySelector("[role=alert]")?.textContent).toContain("(CORS)");
+    expect(main().textContent).not.toContain("HTTP 404");
+    expect(button("ทดลองเรียก API", main())?.disabled).toBe(false);
+  });
+
+  it("shows the result of a trial only at the path that was called", async () => {
+    api["GET /api-plans"] = { plans: [PLAN, { ...PLAN, id: "a2", path: "/v1/users" }] };
+    let answer = () => {};
+    api["GET /v1/orders"] = () =>
+      new Promise<Response>((resolve) => {
+        answer = () => resolve(Response.json({ orders: [] }));
+      });
+    await signIn("api");
+    await fill("#api-base-url", "https://shop.test");
+    await click(button("ทดลองเรียก API", main()));
+    await click(button("GET /v1/users", main()));
+    await act(async () => answer());
+    expect(main().textContent).not.toContain("HTTP 200");
+  });
+
+  it("lists the evidence of the plan's own environment, or says that it did not load", async () => {
+    const evidence = (environment: string) => ({
+      id: environment,
+      projectId: "p1",
+      apiPlanId: "a1",
+      environment,
+      stage: "verified",
+      sourceType: "ci",
+      sourceRef: `run-${environment}`,
+      notes: "",
+      observedAt: "2026-12-22T09:00:00.000Z",
+    });
+    const report = (environment: string) => ({ evidence: [evidence(environment)] });
+    api["GET /readiness"] = {
+      targetEnvironment: "staging",
+      byEnvironment: { staging: report("staging"), production: report("production") },
+    };
+    await signIn("api");
+    expect(main().textContent).toContain("run-staging");
+    expect(main().textContent).not.toContain("run-production");
+    await resetShell();
+    api["GET /readiness"] = () => new Response(null, { status: 500 });
+    await signIn("api");
+    expect(main().textContent).toContain("โหลดหลักฐานไม่สำเร็จ");
+    expect(main().textContent).not.toContain("ยังไม่มีหลักฐาน");
+  });
+
+  it("never shows the evidence of one plan at another", async () => {
+    api["GET /api-plans"] = { plans: [PLAN, { ...PLAN, id: "a2", path: "/v1/users" }] };
+    const report = (sourceRef: string) =>
+      Response.json({
+        targetEnvironment: "staging",
+        byEnvironment: {
+          staging: {
+            evidence: [
+              {
+                id: sourceRef,
+                stage: "verified",
+                sourceType: "ci",
+                sourceRef,
+                observedAt: "2026-12-22T09:00:00.000Z",
+              },
+            ],
+          },
+        },
+      });
+    const wait: Record<string, () => void> = {};
+    for (const id of ["a1", "a2"]) {
+      api[`GET /${id}/readiness`] = () =>
+        new Promise<Response>((resolve) => {
+          wait[id] = () => resolve(report(`run-${id}`));
+        });
+    }
+    await signIn("api");
+    await act(async () => wait.a1?.());
+    expect(main().textContent).toContain("run-a1");
+    await click(button("GET /v1/users", main()));
+    expect(main().textContent, "while the other plan loads").not.toContain("run-a1");
+    await click(button("GET /v1/orders", main()));
+    await act(async () => wait.a1?.());
+    await act(async () => wait.a2?.());
+    expect(main().textContent, "after a late reply").toContain("run-a1");
+    expect(main().textContent).not.toContain("run-a2");
+  });
+
+  it("does not offer to call an API that would change something", async () => {
+    api["GET /api-plans"] = { plans: [{ ...PLAN, method: "POST" }] };
+    await signIn("api");
+    expect(button("ทดลองเรียก API", main())).toBeUndefined();
+  });
+});
+
+describe("the status of my task", () => {
+  const TASK = { id: "t1", projectId: "p1", featureId: "f1", title: "Sign in", weight: 1 };
+  const task = (version: number, status: string) => ({
+    tasks: [{ ...TASK, parentTaskId: null, version, status }],
+  });
+  const work = (status: string) => ({
+    tasks: [{ taskId: "t1", title: "Sign in", weight: 1, status, countedInTotal: true }],
+    progressPercent: 0,
+    completedWeight: 0,
+    totalWeight: 1,
+    countedTaskCount: 1,
+    excludedParentCount: 0,
+  });
+
+  it("is sent with the version that the reader saw, and the page then shows it", async () => {
+    api["GET /tasks"] = task(1, "todo");
+    api["GET /my-work"] = work("todo");
+    api["PATCH /tasks/t1"] = { task: {} };
+    await signIn("my-work");
+    api["GET /tasks"] = task(2, "in_progress");
+    await click(button("กำลังทำ", main()));
+    const patch = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === "PATCH");
+    expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ version: 1, status: "in_progress" });
+    expect(main().textContent).toContain("v2");
+  });
+
+  it.each([
+    ["a refusal", () => Response.json({ error: "Read only" }, { status: 403 }), "(403): Read only"],
+    ["a server error", () => new Response(null, { status: 500 }), "(500)"],
+    ["no connection", () => Promise.reject(new Error("offline")), "เชื่อมต่อ API"],
+  ])("stays as it was after %s, and the page says why", async (_name, reply, text) => {
+    api["GET /tasks"] = task(1, "todo");
+    api["GET /my-work"] = work("todo");
+    api["PATCH /tasks/t1"] = reply;
+    await signIn("my-work");
+    const loads = calls("GET /my-work");
+    await click(button("กำลังทำ", main()));
+    expect(document.querySelector("[role=alert]")?.textContent).toContain(text);
+    expect(calls("GET /my-work")).toBe(loads);
+    expect(document.body.textContent).not.toContain("อัปเดตสถานะเป็น");
+    expect(button("กำลังทำ", main())?.disabled).toBe(false);
+  });
+
+  it.each([
+    ["is saved", () => Response.json({ task: {} })],
+    ["fails", () => new Response(null, { status: 500 })],
+  ])("keeps the keyboard at the buttons when it %s", async (_name, reply) => {
+    api["GET /tasks"] = task(1, "todo");
+    api["GET /my-work"] = work("todo");
+    api["PATCH /tasks/t1"] = () => {
+      // A browser takes the focus from a button that is turned off.
+      (document.activeElement as HTMLElement).blur();
+      return reply();
+    };
+    await signIn("my-work");
+    button("กำลังทำ", main())?.focus();
+    await click(button("กำลังทำ", main()));
+    expect(document.activeElement?.contains(button("ติดขัด", main()) ?? null)).toBe(true);
+    expect(document.activeElement?.getAttribute("role")).toBe("group");
+  });
+
+  it("shows the newest version when someone else changed the task first", async () => {
+    api["GET /tasks"] = task(1, "todo");
+    api["GET /my-work"] = work("todo");
+    await signIn("my-work");
+    api["PATCH /tasks/t1"] = () => new Response(null, { status: 409 });
+    api["GET /tasks"] = task(2, "blocked");
+    api["GET /my-work"] = work("blocked");
+    await click(button("กำลังทำ", main()));
+    expect(main().textContent).toContain("v2");
+    expect(document.body.textContent).toContain("มีคนแก้งานนี้ไปก่อนแล้ว");
+  });
+
+  it("does not open another task when this one was given to someone else", async () => {
+    const other = { ...TASK, id: "t2", title: "Other work", parentTaskId: null };
+    const mine = work("todo").tasks[0];
+    api["GET /tasks"] = {
+      tasks: [...task(1, "todo").tasks, { ...other, version: 1, status: "todo" }],
+    };
+    api["GET /my-work"] = {
+      ...work("todo"),
+      tasks: [mine, { ...mine, taskId: "t2", title: "Other work" }],
+    };
+    await signIn("my-work");
+    api["PATCH /tasks/t1"] = () => new Response(null, { status: 409 });
+    api["GET /my-work"] = {
+      ...work("todo"),
+      tasks: [{ ...mine, taskId: "t2", title: "Other work" }],
+    };
+    await click(button("กำลังทำ", main()));
+    expect(main().textContent).toContain("Other work");
+    expect(button("กำลังทำ", main())).toBeUndefined();
+    await click(button("Other work", main()));
+    expect(button("กำลังทำ", main())).toBeDefined();
+  });
+});
+
+describe("overview", () => {
+  const decision = (id: string, status: string, day: number) => ({
+    id,
+    title: `Decision ${id}`,
+    status,
+    createdAt: `2026-12-${day}T09:00:00.000Z`,
+  });
+
+  it("puts the newest decisions that still count first", async () => {
+    api["GET /decisions"] = {
+      decisions: [
+        decision("old", "confirmed", 10),
+        decision("replaced", "superseded", 21),
+        decision("new", "confirmed", 20),
+        decision("draft", "draft", 15),
+      ],
+    };
+    await signIn();
+    const shown = [...(main().textContent ?? "").matchAll(/Decision (\w+?)(?=ยืนยัน|ร่าง|ถูก)/g)];
+    expect(shown.map(([, id]) => id)).toEqual(["new", "draft", "old"]);
+  });
+
+  it("counts each state of the API plans, and a new plan is not confirmed yet", async () => {
+    const plan = (id: string, readiness: string) => ({
+      id,
+      projectId: "p1",
+      featureId: "f1",
+      method: "GET",
+      path: `/v1/${id}`,
+      environment: "staging",
+      ownerId: "u1",
+      readiness,
+      version: 1,
+    });
+    api["GET /api-plans"] = { plans: [plan("new", "unknown")] };
+    await signIn();
+    expect(main().textContent).toContain("พร้อม 0 · รอตรวจรับ 0 · ติดขัด 0 · ยังไม่ยืนยัน 1");
+    expect(main().textContent).toContain("ที่ยังไม่พร้อมส่งมอบ 1 เส้นทาง");
+    await resetShell();
+    const states = ["ready", "pending_checks", "blocked", "blocked", "unknown"];
+    api["GET /api-plans"] = { plans: states.map((state, index) => plan(`p${index}`, state)) };
+    await signIn();
+    expect(main().textContent).toContain("พร้อม 1 · รอตรวจรับ 1 · ติดขัด 2 · ยังไม่ยืนยัน 1");
+    expect(main().textContent).toContain("ที่ยังไม่พร้อมส่งมอบ 4 เส้นทาง");
+    await resetShell();
+    api["GET /api-plans"] = { plans: [plan("done", "ready")] };
+    await signIn();
+    expect(main().textContent).not.toContain("ที่ยังไม่พร้อมส่งมอบ");
+  });
+
+  it("lists what waits for the reader, and opens the page for it", async () => {
+    const list = () =>
+      [...main().querySelectorAll("section")].find((item) =>
+        item.querySelector("h2")?.textContent?.includes("รายการที่ควรติดตาม"),
+      );
+    const myTask = (id: string, status: string) => ({ taskId: id, title: id, weight: 1, status });
+    api["GET /decisions"] = {
+      decisions: [decision("a", "draft", 10), decision("b", "confirmed", 11)],
+    };
+    api["GET /my-work"] = {
+      tasks: [myTask("t1", "todo"), myTask("t2", "blocked"), myTask("t3", "done")],
+      progressPercent: 0,
+      completedWeight: 0,
+      totalWeight: 3,
+      countedTaskCount: 3,
+      excludedParentCount: 0,
+    };
+    await signIn();
+    expect(list()?.querySelectorAll("li")).toHaveLength(3);
+    expect(list()?.textContent).toContain("มีคำขอนัดหมายรอคุณตอบ 1 รายการ");
+    expect(list()?.textContent).toContain("มีร่างมติรอยืนยัน 1 รายการ");
+    expect(list()?.textContent).toContain("คุณมีงานที่ยังไม่เสร็จ 2 งาน");
+    await click(button("ไปหน้าการนัดหมาย", list()));
+    expect(main().querySelector("h1")?.textContent).toContain("นัดหมาย");
+    await resetShell();
+    api["GET /inbox/scheduling"] = { items: [] };
+    api["GET /decisions"] = { decisions: [] };
+    api["GET /my-work"] = { ...(api["GET /my-work"] as object), tasks: [] };
+    await signIn();
+    expect(list()).toBeUndefined();
+  });
+
+  it("counts a document once, and does not call GitHub synced before the first time", async () => {
+    const revision = (id: string, documentId: string, revisionNumber: number) => ({
+      id,
+      documentId,
+      revisionNumber,
+      projectId: "p1",
+      title: documentId,
+      sourceLocator: `kyron://${id}`,
+    });
+    api["GET /documents/revisions"] = {
+      revisions: [revision("r1", "a", 1), revision("r2", "a", 2), revision("r3", "b", 1)],
+    };
+    api["GET /github/activity"] = {
+      items: [],
+      total: 0,
+      freshness: { status: "idle", isStale: false, lastSyncedAt: null },
+    };
+    await signIn();
+    expect(main().textContent).toContain("2 เอกสาร");
+    expect(main().textContent).toContain("0 repository · ยังไม่เคยซิงก์");
+  });
+
+  it("does not call another page of GitHub the latest", async () => {
+    api["GET /github/activity"] = { items: [ACTIVITY], total: 40, freshness: FRESH };
+    await signIn();
+    expect(main().textContent).toContain("กิจกรรม GitHub ล่าสุด");
+    await click(button("ความเคลื่อนไหว GitHub"));
+    await click(button("ถัดไป", main()));
+    await click(button("ภาพรวมและงาน"));
+    expect(main().textContent).not.toContain("กิจกรรม GitHub ล่าสุด");
+    expect(main().textContent).toContain("กิจกรรม GitHub หน้า 2");
   });
 });

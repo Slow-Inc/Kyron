@@ -29,6 +29,7 @@ import {
   type WorkspaceTab,
 } from "../lib/project-switcher";
 import { loadProjectDashboardViews, type ProjectDashboardViews } from "../lib/project-views";
+import type { FormValues } from "./add-form";
 import type { ConfirmRequest, ToastMessage } from "./ui";
 
 export interface KyronReply {
@@ -97,7 +98,7 @@ const refreshResult = (views: ProjectDashboardViews) => ({
 });
 
 interface RequestOptions {
-  method?: "GET" | "POST" | "PUT" | "DELETE";
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
 }
 
@@ -165,6 +166,10 @@ export function useWorkspace({
   /** Empties the account ID after it was sent, unless the reader has typed something else since. */
   const clearLinkExternalId = (sent: string) =>
     setDrafts((prev) => (prev.linkExternalId === sent ? { ...prev, linkExternalId: "" } : prev));
+  // What is typed in the forms that add data, by project. The next account must not see it.
+  const [allFormDrafts, setAllFormDrafts] = useState<
+    Record<string, Record<string, FormValues | undefined>>
+  >({});
   // Kept with its sign-in, so the code of one account is never shown to the next one.
   const [linkCode, setLinkCode] = useState<{ token: string; code: DiscordLinkCode } | null>(null);
   const discordLinkCode = linkCode && linkCode.token === token ? linkCode.code : null;
@@ -186,6 +191,7 @@ export function useWorkspace({
   const openRef = useRef({ token, projectId: openProjectId });
   const setOpen = useCallback((nextToken: string | null, projectId: string | null) => {
     const left = openRef.current.token !== nextToken || openRef.current.projectId !== projectId;
+    if (openRef.current.token !== nextToken) setAllFormDrafts({});
     openRef.current = { token: nextToken, projectId };
     if (!left) return;
     // Nobody waits for these questions any more, even if the reader comes back.
@@ -197,6 +203,27 @@ export function useWorkspace({
   }, []);
   const isStillOpen = () =>
     openRef.current.token === token && openRef.current.projectId === openProjectId;
+
+  const formDrafts = (openProjectId && allFormDrafts[openProjectId]) || {};
+  const changeFormDraft = (
+    name: string,
+    change: (values: FormValues | undefined) => FormValues | undefined,
+  ) => {
+    if (!openProjectId || openRef.current.token !== token) return;
+    setAllFormDrafts((prev) => {
+      const drafts = prev[openProjectId] ?? {};
+      return { ...prev, [openProjectId]: { ...drafts, [name]: change(drafts[name]) } };
+    });
+  };
+  /** Opens a form with these values. Without values it closes the form. */
+  const setFormDraft = (name: string, values: FormValues | undefined) =>
+    changeFormDraft(name, () => values);
+  /** Changes some values. A form that was closed in the meantime stays closed. */
+  const editFormDraft = (name: string, edit: (values: FormValues) => FormValues) =>
+    changeFormDraft(name, (values) => values && { ...values, ...edit(values) });
+  /** Closes a form after it was sent, unless the reader has typed something else since. */
+  const clearFormDraft = (name: string, sent: FormValues) =>
+    changeFormDraft(name, (values) => (values === sent ? undefined : values));
 
   const showMessage = (message: ToastMessage) => {
     if (isStillOpen()) setActionMessage(message);
@@ -251,8 +278,10 @@ export function useWorkspace({
     providers.find((entry) => entry.provider === id)?.label ?? id;
 
   /** Calls the API as the signed-in account. */
-  const request = (path: string, options?: RequestOptions) =>
-    callApi(apiBaseUrl, token, path, options);
+  const request = useCallback(
+    (path: string, options?: RequestOptions) => callApi(apiBaseUrl, token, path, options),
+    [apiBaseUrl, token],
+  );
 
   const syncUrl = useCallback((nextTab: WorkspaceTab, projectId: string | null) => {
     if (typeof window === "undefined") return;
@@ -573,6 +602,10 @@ export function useWorkspace({
     drafts,
     setDraft,
     clearLinkExternalId,
+    formDrafts,
+    setFormDraft,
+    editFormDraft,
+    clearFormDraft,
     discordLinkCode,
     showDiscordLinkCode,
     inspectSource,

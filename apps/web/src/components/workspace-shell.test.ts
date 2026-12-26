@@ -119,6 +119,7 @@ beforeEach(() => {
       freshness: FRESH,
       features: [],
     },
+    "GET /features": { features: [] },
     "GET /api-plans": { plans: [] },
     "GET /github/activity": { items: [], total: 0, freshness: FRESH },
     "GET /github/repositories": { repositories: [] },
@@ -649,6 +650,284 @@ describe("adding data", () => {
     expect(calls("POST /features")).toBe(0);
     expect(document.querySelector("[role=alert]")?.textContent).toContain("ชื่อฟีเจอร์");
     expect(document.activeElement?.id).toBe("feature-title");
+  });
+
+  describe("correcting and deleting a saved item (#141)", () => {
+    const SAVED_FEATURE = {
+      id: "f1",
+      projectId: "p1",
+      title: "Sign-in",
+      description: "Old text",
+      ownerId: "u2",
+      status: "planned",
+      version: 3,
+    };
+    const PLAN = {
+      id: "a1",
+      projectId: "p1",
+      featureId: "f1",
+      method: "GET",
+      path: "/v1/me",
+      environment: "development",
+      ownerId: null,
+      readiness: "ready",
+      version: 2,
+    };
+    const patched = (path: string) => {
+      const call = vi
+        .mocked(fetch)
+        .mock.calls.findLast(
+          ([url, init]) => init?.method === "PATCH" && String(url).endsWith(path),
+        );
+      return call && JSON.parse(String(call[1]?.body));
+    };
+    const value = (selector: string) =>
+      main().querySelector<HTMLInputElement>(selector)?.value ?? null;
+    const alertText = () => document.querySelector("[role=alert]")?.textContent ?? "";
+    const openFeature = async () => {
+      await signIn();
+      await click(button("Sign-in", main()));
+    };
+    const question = () =>
+      document.querySelector("dialog[aria-labelledby=confirm-title]") as HTMLElement;
+    const confirm = (label: string) => click(button(label, question()));
+
+    beforeEach(() => {
+      api["GET /features"] = { features: [SAVED_FEATURE] };
+      api["GET /api-plans"] = { plans: [PLAN] };
+      api["PATCH /features/f1"] = { feature: {} };
+      api["PATCH /tasks/t1"] = { task: {} };
+      api["PATCH /api-plans/a1"] = { plan: {} };
+    });
+
+    it("shows a feature with every task in it, and closes it again", async () => {
+      await openFeature();
+      expect(main().textContent).toContain("Old text");
+      expect(main().textContent).toContain("งานในฟีเจอร์นี้ (2)");
+      await click(button("Sign-in", main()));
+      expect(main().textContent).not.toContain("Old text");
+    });
+
+    it("starts with the saved values and sends only what changed", async () => {
+      await openFeature();
+      await click(button("แก้ไขฟีเจอร์", main()));
+      expect(value("#edit-f1-title")).toBe("Sign-in");
+      expect(value("#edit-f1-description")).toBe("Old text");
+      expect(value("#edit-f1-ownerId")).toBe("u2");
+      await fill("#edit-f1-title", " Login ");
+      await submit();
+      expect(patched("/projects/p1/features/f1")).toEqual({ version: 3, title: "Login" });
+      expect(document.body.textContent).toContain("แก้ไขฟีเจอร์แล้ว");
+      expect(form()).toBeNull();
+    });
+
+    it.each([
+      ["f1", "description", " New text ", { description: "New text" }],
+      ["f1", "ownerId", "", { ownerId: null }],
+      ["f1", "status", "in_progress", { status: "in_progress" }],
+      ["t1", "title", "Other", { title: "Other" }],
+      ["t1", "ownerId", "u2", { ownerId: "u2" }],
+      ["t1", "weight", "5", { weight: 5 }],
+      ["t2", "parentTaskId", "", { parentTaskId: null }],
+      ["a1", "method", "POST", { method: "POST" }],
+      ["a1", "environment", "production", { environment: "production" }],
+      ["a1", "featureId", "", { featureId: null }],
+      ["a1", "ownerId", "u2", { ownerId: "u2" }],
+    ])("saves a change of %s %s and nothing else", async (id, field, typed, change) => {
+      api["PATCH /tasks/t2"] = { task: {} };
+      const [path, opener, version] = (
+        {
+          f1: ["features/f1", "แก้ไขฟีเจอร์ Sign-in", 3],
+          t1: ["tasks/t1", "แก้ไขงาน Task t1", 1],
+          t2: ["tasks/t2", "แก้ไขงาน Task t2", 1],
+          a1: ["api-plans/a1", "แก้ไขแผน API GET /v1/me", 2],
+        } as Record<string, [string, string, number]>
+      )[id] as [string, string, number];
+      if (id === "a1") await signIn("api");
+      else await openFeature();
+      await click(main().querySelector<HTMLElement>(`[aria-label="${opener}"]`) ?? undefined);
+      await fill(`#edit-${id}-${field}`, typed);
+      await submit();
+      expect(patched(path)).toEqual({ version, ...change });
+    });
+
+    it("keeps the draft when a change is refused or the API does not answer", async () => {
+      await openFeature();
+      await click(button("แก้ไขฟีเจอร์", main()));
+      await fill("#edit-f1-title", "Login");
+      for (const [reply, reason] of [
+        [() => Response.json({ error: "x" }, { status: 403 }), "แก้ไม่ได้"],
+        [() => Promise.reject(new TypeError("offline")), "เชื่อมต่อ API ไม่สำเร็จ"],
+      ] as const) {
+        api["PATCH /features/f1"] = reply;
+        await submit();
+        expect(alertText()).toContain(reason);
+        expect(value("#edit-f1-title")).toBe("Login");
+      }
+      api["PATCH /features/f1"] = { feature: {} };
+      await submit();
+      expect(patched("/features/f1")).toEqual({ version: 3, title: "Login" });
+      expect(form()).toBeNull();
+    });
+
+    it("sends nothing when nothing changed", async () => {
+      await openFeature();
+      await click(button("แก้ไขฟีเจอร์", main()));
+      await fill("#edit-f1-title", "Login");
+      await fill("#edit-f1-title", "Sign-in");
+      await submit();
+      expect(calls("PATCH /features/f1")).toBe(0);
+      expect(form()).toBeNull();
+    });
+
+    it("keeps the draft when somebody else was first, and saves on the newest version", async () => {
+      await openFeature();
+      await click(button("แก้ไขฟีเจอร์", main()));
+      await fill("#edit-f1-title", "Login");
+      api["PATCH /features/f1"] = () =>
+        Response.json({ error: "Stale feature version" }, { status: 409 });
+      api["GET /features"] = {
+        features: [{ ...SAVED_FEATURE, title: "Theirs", description: "New text", version: 4 }],
+      };
+      await submit();
+      expect(alertText()).toContain("ถูกแก้หลังจากที่เปิดฟอร์มนี้");
+      expect(value("#edit-f1-title")).toBe("Login");
+      expect(value("#edit-f1-description")).toBe("New text");
+      api["PATCH /features/f1"] = { feature: {} };
+      await submit();
+      expect(patched("/features/f1")).toEqual({ version: 4, title: "Login" });
+    });
+
+    it("asks to look again when the page already has a newer version", async () => {
+      await openFeature();
+      await click(button("แก้ไขฟีเจอร์", main()));
+      await fill("#edit-f1-title", "Login");
+      api["GET /features"] = { features: [{ ...SAVED_FEATURE, title: "Theirs", version: 4 }] };
+      await click(button("รีเฟรชข้อมูล"));
+      await submit();
+      expect(calls("PATCH /features/f1")).toBe(0);
+      expect(alertText()).toContain("ถูกแก้หลังจากที่เปิดฟอร์มนี้");
+      await submit();
+      expect(patched("/features/f1")).toEqual({ version: 4, title: "Login" });
+    });
+
+    it("keeps a draft with its own item", async () => {
+      api["GET /progress"] = {
+        ...(api["GET /progress"] as object),
+        features: [FEATURE, { ...FEATURE, featureId: "f2", title: "Billing" }],
+      };
+      api["GET /features"] = {
+        features: [SAVED_FEATURE, { ...SAVED_FEATURE, id: "f2", title: "Billing" }],
+      };
+      await openFeature();
+      await click(button("แก้ไขฟีเจอร์", main()));
+      await fill("#edit-f1-title", "Login");
+      await click(button("Billing", main()));
+      expect(form()).toBeNull();
+      await click(button("แก้ไขฟีเจอร์", main()));
+      expect(value("#edit-f2-title")).toBe("Billing");
+      await click(button("Sign-in", main()));
+      expect(value("#edit-f1-title")).toBe("Login");
+    });
+
+    it("moves a task, and keeps a main task with subtasks at the top", async () => {
+      api["GET /progress"] = {
+        ...(api["GET /progress"] as object),
+        features: [FEATURE, { ...FEATURE, featureId: "f2", title: "Billing" }],
+      };
+      await openFeature();
+      await click(button("แก้ไขงาน", main()));
+      expect(options("#edit-t1-parentTaskId")).toEqual(["ไม่มี เป็นงานหลัก"]);
+      await fill("#edit-t1-featureId", "f2");
+      await submit();
+      expect(patched("/tasks/t1")).toEqual({ version: 1, featureId: "f2" });
+    });
+
+    it("keeps an owner whose name this account cannot see", async () => {
+      api["GET /projects"] = { projects: [{ ...PROJECT, role: "member" }] };
+      api["GET /projects/p1"] = { project: { ...PROJECT, role: "member" } };
+      api["GET /team/admin"] = () => Response.json({ error: "x" }, { status: 403 });
+      await openFeature();
+      await click(button("แก้ไขฟีเจอร์", main()));
+      expect(value("#edit-f1-ownerId")).toBe("u2");
+      expect(options("#edit-f1-ownerId")).toContain("ผู้รับผิดชอบคนเดิม");
+    });
+
+    it("tells a duplicate API plan from a changed one", async () => {
+      await signIn("api");
+      await click(button("แก้ไขแผน API", main()));
+      await fill("#edit-a1-path", "/v1/you");
+      api["PATCH /api-plans/a1"] = () => Response.json({ error: "Duplicate" }, { status: 409 });
+      await submit();
+      expect(patched("/api-plans/a1")).toEqual({ version: 2, path: "/v1/you" });
+      expect(alertText()).toContain("อยู่แล้ว");
+      expect(value("#edit-a1-path")).toBe("/v1/you");
+    });
+
+    it("asks before it deletes, and says what goes with the item", async () => {
+      api["DELETE /features/f1"] = { deleted: true };
+      await openFeature();
+      await click(button("ลบฟีเจอร์", main()));
+      const dialog = question().textContent;
+      expect(dialog).toContain("Sign-in");
+      expect(dialog).toContain("งานทั้งหมด 2 งาน");
+      expect(dialog).toContain("แผน API 1 รายการ");
+      expect(calls("DELETE /features/f1")).toBe(0);
+      api["GET /features"] = { features: [] };
+      await confirm("ลบฟีเจอร์");
+      expect(calls("DELETE /features/f1")).toBe(1);
+      expect(document.body.textContent).toContain('ลบฟีเจอร์ "Sign-in" แล้ว');
+      expect(main().textContent).not.toContain("Old text");
+      expect(document.activeElement).toBe(main());
+    });
+
+    it("names the subtasks that go with a task, and what a refusal means", async () => {
+      const mine = { taskId: "t1", title: "Task t1", status: "todo", weight: 1 };
+      api["GET /my-work"] = {
+        ...(api["GET /my-work"] as object),
+        tasks: [{ ...mine, countedInTotal: true }],
+      };
+      await signIn("my-work");
+      for (const [status, text] of [
+        [404, "ถูกลบไปก่อนแล้ว"],
+        [403, "ไม่มีสิทธิ์ลบ"],
+        [500, "ลบงานไม่สำเร็จ"],
+      ] as const) {
+        api["DELETE /tasks/t1"] = () => Response.json({ error: "x" }, { status });
+        await click(button("ลบงาน", main()));
+        expect(question().textContent).toContain("งานย่อย 1 งาน");
+        await confirm("ลบงาน");
+        expect(document.body.textContent).toContain(text);
+      }
+    });
+
+    it("says when the API does not answer a deletion, and can try again", async () => {
+      api["DELETE /features/f1"] = () => Promise.reject(new TypeError("offline"));
+      await openFeature();
+      await click(button("ลบฟีเจอร์", main()));
+      await confirm("ลบฟีเจอร์");
+      expect(alertText()).toContain("เชื่อมต่อ API ไม่สำเร็จ");
+      expect(button("ลบฟีเจอร์", main())?.disabled).toBe(false);
+      api["DELETE /features/f1"] = { deleted: true };
+      await click(button("ลบฟีเจอร์", main()));
+      await confirm("ลบฟีเจอร์");
+      expect(document.body.textContent).toContain('ลบฟีเจอร์ "Sign-in" แล้ว');
+    });
+
+    it("gives a viewer no button to correct or delete", async () => {
+      api["GET /projects"] = { projects: [{ ...PROJECT, role: "viewer" }] };
+      api["GET /projects/p1"] = { project: { ...PROJECT, role: "viewer" } };
+      for (const tab of ["overview", "my-work", "api"] as const) {
+        await signIn(tab);
+        if (tab === "overview") await click(button("Sign-in", main()));
+        const labels = [...main().querySelectorAll("button")].map((item) => item.textContent);
+        expect(
+          labels.filter((label) => /แก้ไข|ลบ/.test(label ?? "")),
+          tab,
+        ).toEqual([]);
+        await resetShell();
+      }
+    });
   });
 
   it("adds a task under a main task of the chosen feature only", async () => {

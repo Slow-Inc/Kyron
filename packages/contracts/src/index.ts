@@ -195,6 +195,8 @@ export const CreateTaskRequestSchema = z.object({
 
 export const UpdateTaskRequestSchema = z.object({
   version: z.number().int().min(1),
+  featureId: z.string().trim().min(1).optional(),
+  parentTaskId: z.string().trim().min(1).nullable().optional(),
   title: z.string().trim().min(1).optional(),
   ownerId: z.string().trim().min(1).nullable().optional(),
   status: TaskStatusSchema.optional(),

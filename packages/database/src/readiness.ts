@@ -93,6 +93,23 @@ export function computeEnvironmentReadiness(
   };
 }
 
+/** What the saved evidence proves for one environment. */
+export async function readProvenReadiness(
+  tx: SqlExecutor,
+  projectId: string,
+  apiPlanId: string,
+  environment: ApiEnvironment,
+): Promise<ReadinessState> {
+  const result = await tx.query<EvidenceRow>(
+    `SELECT id, project_id, api_plan_id, environment, stage, source_type, source_ref, notes, observed_at
+     FROM api_readiness_evidence
+     WHERE api_plan_id = $1 AND project_id = $2 AND environment = $3
+     ORDER BY observed_at ASC, id ASC`,
+    [apiPlanId, projectId, environment],
+  );
+  return computeEnvironmentReadiness(environment, result.rows.map(mapEvidence)).readiness;
+}
+
 export interface ApiPlanReadinessReport {
   apiPlanId: string;
   projectId: string;
@@ -144,20 +161,10 @@ export async function recordReadinessEvidence(
 
       // Recompute target environment readiness on api_plans when matching environment changes.
       if (input.environment === plan.environment) {
-        const envRows = await tx.query<EvidenceRow>(
-          `SELECT id, project_id, api_plan_id, environment, stage, source_type, source_ref, notes, observed_at
-           FROM api_readiness_evidence
-           WHERE api_plan_id = $1 AND project_id = $2 AND environment = $3
-           ORDER BY observed_at ASC, id ASC`,
-          [apiPlanId, projectId, input.environment],
-        );
-        const computed = computeEnvironmentReadiness(
-          input.environment,
-          envRows.rows.map(mapEvidence),
-        );
+        const readiness = await readProvenReadiness(tx, projectId, apiPlanId, input.environment);
         await tx.query(
           `UPDATE api_plans SET readiness = $1, updated_at = now() WHERE id = $2 AND project_id = $3`,
-          [computed.readiness, apiPlanId, projectId],
+          [readiness, apiPlanId, projectId],
         );
       }
 

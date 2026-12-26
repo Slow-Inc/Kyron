@@ -44,6 +44,15 @@ export interface GoogleCalendar {
   bookingProvider: CalendarBookingProvider;
 }
 
+function readEmail(idToken = ""): string | undefined {
+  try {
+    const claims = Buffer.from(idToken.split(".")[1] ?? "", "base64url").toString();
+    return (JSON.parse(claims) as { email?: string } | null)?.email;
+  } catch {
+    return undefined;
+  }
+}
+
 export function createGoogleCalendar({
   clientId,
   clientSecret,
@@ -127,11 +136,9 @@ export function createGoogleCalendar({
         throw new ConsentError("Google did not give lasting access, so allow it again");
       }
       // It came straight from Google over TLS, so its signature does not need another check.
-      const claims = JSON.parse(
-        Buffer.from(reply.id_token?.split(".")[1] ?? "", "base64url").toString() || "{}",
-      ) as { email?: string };
-      if (!claims.email) throw new ConsentError("Google did not say which account this is");
-      return { ...toTokens(reply), accountEmail: claims.email, scopes };
+      const accountEmail = readEmail(reply.id_token);
+      if (!accountEmail) throw new ConsentError("Google did not say which account this is");
+      return { ...toTokens(reply), accountEmail, scopes };
     },
 
     async refresh(tokens) {

@@ -145,6 +145,8 @@ describe("connecting a Google Calendar", () => {
     for (const reply of [
       { status: 400, body: GRANTED.body },
       { body: { ...GRANTED.body, id_token: undefined } },
+      { body: { ...GRANTED.body, id_token: "x.bm90IGpzb24.x" } },
+      { body: { ...GRANTED.body, id_token: "x.bnVsbA.x" } },
       { body: { ...GRANTED.body, refresh_token: undefined } },
     ]) {
       const state = stateOf(await start("user-dev"));

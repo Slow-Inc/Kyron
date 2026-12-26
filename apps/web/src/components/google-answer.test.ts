@@ -69,6 +69,7 @@ describe("coming back from Google", () => {
   it.each([
     [400, "คำขอนี้หมดเวลา"],
     [401, "เซสชันหมดอายุ"],
+    [403, "คำขอนี้หมดเวลา"],
     [502, "ตอบกลับผิดพลาด"],
   ])("explains a refusal (%i)", async (status, text) => {
     vi.mocked(fetch).mockResolvedValue(new Response(null, { status }));

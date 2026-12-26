@@ -340,6 +340,7 @@ describe("P3-05 (#41): Dashboard views distinguish ready, empty, stale, denied a
     ).toMatchObject({ ok: false, kind: "error" });
 
     for (const [status, kind] of [
+      [401, "denied"],
       [403, "denied"],
       [500, "error"],
     ] as const) {

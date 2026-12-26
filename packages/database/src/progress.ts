@@ -9,6 +9,7 @@ import {
 } from "@kyron/contracts";
 import { AccessDeniedError } from "./access.ts";
 import { type SqlExecutor, withUserContext } from "./migrate.ts";
+import { oldestSync } from "./project-helpers.ts";
 
 export interface ProgressFeatureInput {
   id: string;
@@ -128,18 +129,7 @@ export async function getProjectProgressProjection(
           : cursorsRes.rows.some((row) => row.status === "idle")
             ? "idle"
             : "fresh";
-    const syncedDates = cursorsRes.rows
-      .map((row) =>
-        row.last_synced_at instanceof Date
-          ? row.last_synced_at.toISOString()
-          : row.last_synced_at
-            ? String(row.last_synced_at)
-            : null,
-      )
-      .filter((value): value is string => value !== null)
-      .sort();
-    // The oldest one, because everything together is only as fresh as that.
-    const lastSyncedAt = syncedDates[0] ?? null;
+    const lastSyncedAt = oldestSync(cursorsRes.rows.map((row) => row.last_synced_at));
 
     const tasks: ProgressTaskInput[] = tasksRes.rows.map((row) => ({
       id: row.id,

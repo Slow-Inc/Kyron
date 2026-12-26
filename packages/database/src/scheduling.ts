@@ -830,10 +830,11 @@ async function bookApprovedSchedulingRequestUnlocked(
   // expired or somebody has left: the reply may have been lost. This prevents duplicates.
   if (!req.booking_account_email) await assertCanBook();
   const organizerCreds = await openOrganizerCalendar(db, actorUserId, req, options);
-  const lostBooking = await findLostBooking(db, actorUserId, loaded, organizerCreds, options);
-  if (lostBooking) return lostBooking;
-
-  await assertCanBook();
+  if (req.booking_account_email) {
+    const lostBooking = await findLostBooking(db, actorUserId, loaded, organizerCreds, options);
+    if (lostBooking) return lostBooking;
+    await assertCanBook();
+  }
 
   // 3. Recheck free/busy availability for organizer and every participant right before booking.
   const checkCalendar = async (participantId: string): Promise<"free" | "busy" | "unreadable"> => {
@@ -874,13 +875,10 @@ async function bookApprovedSchedulingRequestUnlocked(
   const conflictingParticipants = attendeesToRecheck.filter((_, i) => checks[i] === "busy");
   const unreadableParticipants = attendeesToRecheck.filter((_, i) => checks[i] === "unreadable");
 
-  // The organizer can be busy because of this very meeting, when the calendar shows it late.
-  if (conflictingParticipants.includes(req.organizer_id)) {
+  if (conflictingParticipants.length > 0) {
+    // They can be busy because of this very meeting, when the calendar shows it late.
     const lateBooking = await findLostBooking(db, actorUserId, loaded, organizerCreds, options);
     if (lateBooking) return lateBooking;
-  }
-
-  if (conflictingParticipants.length > 0) {
     return {
       outcome: "conflict",
       request: await saveConflict(db, actorUserId, loaded),

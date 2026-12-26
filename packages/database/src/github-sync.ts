@@ -11,6 +11,7 @@ import {
 import { AccessDeniedError } from "./access.ts";
 import { assertApprovedGitHubRepoAccess } from "./github-bindings.ts";
 import { type SqlExecutor, withUserContext } from "./migrate.ts";
+import { oldestSync } from "./project-helpers.ts";
 
 export interface GitHubActivitySourceRecord {
   externalId: string;
@@ -368,12 +369,7 @@ export async function listGitHubActivity(
             : cursors.some((cursor) => cursor.status === "idle")
               ? "idle"
               : "fresh";
-    const syncedDates = cursors
-      .map((cursor) => cursor.lastSyncedAt)
-      .filter((value): value is string => value !== null)
-      .sort();
-    // The oldest one, because everything together is only as fresh as that.
-    const lastSyncedAt = syncedDates[0] ?? null;
+    const lastSyncedAt = oldestSync(cursors.map((cursor) => cursor.lastSyncedAt));
 
     return {
       items: itemsRes.rows.map(mapActivity),

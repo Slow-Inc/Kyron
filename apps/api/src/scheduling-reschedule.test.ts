@@ -15,6 +15,8 @@ const events = new Set<string>();
 let google: "works" | "loses replies" | "is slow" | "hides events" | "is down" = "works";
 let createCalls = 0;
 let isBusy = false;
+/** Only these people are busy. */
+let busyPeople: string[] = [];
 /** The people whose calendar Google does not show. */
 let unreadable: string[] = [];
 /** The organizer deleted the event in Google, so its ID cannot be used again. */
@@ -32,7 +34,7 @@ const app = buildApp(parseApiConfig({ KYRON_ENV: "test", KYRON_SESSION_SECRET: S
       await meanwhile();
       return unreadable.includes(userId)
         ? { ok: false, reason: "timeout" }
-        : { ok: true, busy: isBusy ? [{ start, end }] : [] };
+        : { ok: true, busy: isBusy || busyPeople.includes(userId) ? [{ start, end }] : [] };
     },
   },
   calendarBookingProvider: {
@@ -106,6 +108,10 @@ beforeAll(async () => {
       ('m2', 'ws-1', 'proj-1', 'user-org', 'member'),
       ('m3', 'ws-1', 'proj-1', 'user-dev', 'member');
   `);
+});
+// So that a failed test does not make the next ones fail too.
+afterEach(async () => {
+  await db.query("UPDATE project_memberships SET revoked_at = NULL");
 });
 afterAll(async () => {
   await app.close();
@@ -344,6 +350,7 @@ describe("a booking whose reply was lost", () => {
     isDeleted = false;
     meanwhile = async () => {};
     whileCreating = async () => {};
+    busyPeople = [];
   });
   const statusOf = async (id: string) =>
     (await db.query("SELECT status FROM scheduling_requests WHERE id = $1", [id])).rows[0];
@@ -503,11 +510,14 @@ describe("a booking whose reply was lost", () => {
   });
 
   it("is not a conflict with itself when Google shows it late", async () => {
-    const id = await loseReply();
-    now = new Date("2026-12-20T10:00:00.000Z");
-    google = "is slow";
-    isBusy = true;
-    const booked = await post("user-org", `/${id}/book`);
-    expect(booked).toMatchObject({ status: 200, request: { status: "booked" } });
+    for (const shownTo of ["user-org", "user-dev"]) {
+      const id = await loseReply();
+      now = new Date("2026-12-20T10:00:00.000Z");
+      google = "is slow";
+      busyPeople = [shownTo];
+      const booked = await post("user-org", `/${id}/book`);
+      expect(booked, shownTo).toMatchObject({ status: 200, request: { status: "booked" } });
+      busyPeople = [];
+    }
   });
 });

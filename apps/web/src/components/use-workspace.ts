@@ -548,6 +548,7 @@ export function useWorkspace({
     if (!expiresAt) return;
     let isCurrent = true;
     // The clock of this computer can be wrong, so the server says whether the sign-in is over.
+    // With a slow clock the page asks later, but until then the server refuses every request.
     const check = async () => {
       const isOver = await callAs(token, "/api/v1/projects").then(
         (res) => res.status === 401,

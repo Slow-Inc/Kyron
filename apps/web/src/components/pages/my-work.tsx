@@ -1,5 +1,5 @@
 import type { TaskStatus } from "@kyron/contracts";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { isProjectEditor } from "../../lib/decision-approval";
 import { UNCERTAINTY_LABELS, WORK_STATUS } from "../statuses";
 import { Button, EmptyState, Panel, SectionTitle, StatusBadge, Tag } from "../ui";
@@ -12,11 +12,15 @@ export function MyWorkPage({ workspace, project, views }: ProjectPageProps) {
   const { myWork } = views;
   const { request, refresh, actionProps, succeed, fail } = workspace;
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const statusRef = useRef<HTMLDivElement>(null);
 
   if (!myWork) return <EmptyState title="ยังไม่มีข้อมูลงานของฉันในโครงการนี้" />;
 
+  // A chosen task may leave the list. Then no other one takes its place under the reader's hand.
   const selectedMyTask =
-    myWork.tasks.find((item) => item.taskId === selectedTaskId) ?? myWork.tasks[0] ?? null;
+    (selectedTaskId
+      ? myWork.tasks.find((item) => item.taskId === selectedTaskId)
+      : myWork.tasks[0]) ?? null;
   const taskDetail = views.tasks.find((item) => item.id === selectedMyTask?.taskId) ?? null;
   const parentTask = taskDetail?.parentTaskId
     ? (views.tasks.find((item) => item.id === taskDetail.parentTaskId) ?? null)
@@ -29,6 +33,7 @@ export function MyWorkPage({ workspace, project, views }: ProjectPageProps) {
     : null;
 
   const updateTaskStatus = async (taskId: string, version: number, status: TaskStatus) => {
+    setSelectedTaskId(taskId);
     try {
       const res = await request(`/api/v1/projects/${project.id}/tasks/${taskId}`, {
         method: "PATCH",
@@ -48,6 +53,9 @@ export function MyWorkPage({ workspace, project, views }: ProjectPageProps) {
       await refresh();
     } catch {
       fail("เชื่อมต่อ API สำหรับอัปเดตงานไม่สำเร็จ");
+    } finally {
+      // The buttons were off meanwhile, so the browser took the focus from the one that was used.
+      if (document.activeElement === document.body) statusRef.current?.focus();
     }
   };
 
@@ -215,8 +223,17 @@ export function MyWorkPage({ workspace, project, views }: ProjectPageProps) {
               )}
 
               {taskDetail && isProjectEditor(project.role) && (
-                <div className="space-y-2 border-t border-line pt-4">
-                  <p className="text-xs font-medium text-muted">อัปเดตสถานะงาน</p>
+                // biome-ignore lint/a11y/useSemanticElements: a fieldset would need its own reset.
+                <div
+                  ref={statusRef}
+                  role="group"
+                  aria-labelledby="task-status-label"
+                  tabIndex={-1}
+                  className="space-y-2 border-t border-line pt-4"
+                >
+                  <p id="task-status-label" className="text-xs font-medium text-muted">
+                    อัปเดตสถานะงาน
+                  </p>
                   <div className="flex flex-wrap gap-2">
                     {TASK_STATUS_OPTIONS.map((status) => (
                       <Button

@@ -30,10 +30,16 @@ type SnippetTab = "curl" | "fetch" | "response";
 /** The plans are for the team's own API, which has its own address and its own sign-in. */
 const PLACEHOLDER_BASE = "https://your-api.example.com";
 
-/** The address without its last slash, or null when it is not a web address. */
+/** Text that a shell reads as it is, also when a path has $ or a quote in it. */
+const shellQuote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
+
+/** The address without its last slash, or null when a path cannot follow it. */
 function readBaseUrl(text: string): string | null {
   const value = text.trim();
-  if (!URL.canParse(value) || !/^https?:$/.test(new URL(value).protocol)) return null;
+  if (!URL.canParse(value)) return null;
+  const { protocol, search, hash, username, password } = new URL(value);
+  // A path is added at the end, and the browser refuses to call an address with a password.
+  if (!/^https?:$/.test(protocol) || search || hash || username || password) return null;
   return value.replace(/\/+$/, "");
 }
 
@@ -52,14 +58,14 @@ function buildCurlSnippet(baseUrl: string, plan: ApiEndpointPlan): string {
   const url = `${baseUrl}${plan.path}`;
   const body = samplePayloadFor(plan);
   const lines = [
-    `curl -X ${plan.method} "${url}" \\`,
+    `curl -X ${plan.method} ${shellQuote(url)} \\`,
     `  -H "Authorization: Bearer $API_TOKEN" \\`,
     `  -H "Accept: application/json"`,
   ];
   if (body) {
     lines[lines.length - 1] += " \\";
     lines.push(`  -H "Content-Type: application/json" \\`);
-    lines.push(`  -d '${JSON.stringify(body)}'`);
+    lines.push(`  -d ${shellQuote(JSON.stringify(body))}`);
   }
   return lines.join("\n");
 }
@@ -71,7 +77,7 @@ function buildFetchSnippet(baseUrl: string, plan: ApiEndpointPlan): string {
     ? `{\n    authorization: \`Bearer \${token}\`,\n    "content-type": "application/json",\n  }`
     : `{\n    authorization: \`Bearer \${token}\`,\n  }`;
   return [
-    `const response = await fetch("${url}", {`,
+    `const response = await fetch(${JSON.stringify(url)}, {`,
     `  method: "${plan.method}",`,
     `  headers: ${headers},`,
     ...(body ? [`  body: JSON.stringify(${JSON.stringify(body, null, 2)}),`] : []),
@@ -346,7 +352,7 @@ function PlanEvidence({ workspace, plan }: PageProps & { plan: ApiEndpointPlan }
               className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-line px-3 py-2 text-xs"
             >
               <div className="flex min-w-0 flex-wrap items-center gap-2 [overflow-wrap:anywhere]">
-                <Tag tone="success">{item.stage}</Tag>
+                <Tag>{item.stage}</Tag>
                 <span className="text-muted">{item.sourceType}</span>
                 {/^https?:\/\//i.test(item.sourceRef) ? (
                   <a href={item.sourceRef} target="_blank" rel="noreferrer" className={sourceClass}>

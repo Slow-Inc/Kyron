@@ -129,7 +129,7 @@ export function AddForm({
       await (changesProject ? workspace.reloadAfterChange() : workspace.refresh());
     } catch {
       // The reply was lost, so the item may exist already.
-      fail("เชื่อมต่อ API ไม่สำเร็จ กรุณารีเฟรชดูก่อนว่าบันทึกแล้วหรือยัง ข้อมูลที่กรอกยังอยู่");
+      fail("เชื่อมต่อ API ไม่สำเร็จ กดปุ่มรีเฟรชข้อมูลในหน้านี้เพื่อดูว่าบันทึกแล้วหรือยัง ข้อความที่กรอกยังอยู่");
     }
   };
 

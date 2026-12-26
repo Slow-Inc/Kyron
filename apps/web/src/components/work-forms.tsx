@@ -60,7 +60,8 @@ export function TaskForm({ workspace, views, forMe = false }: FormProps & { forM
   return (
     <AddForm
       workspace={workspace}
-      name="task"
+      // Two forms, because an owner chosen in one does not count in the other.
+      name={forMe ? "my-task" : "task"}
       label="เพิ่มงาน"
       hint={forMe ? "งานนี้จะเป็นของคุณ" : undefined}
       saved="เพิ่มงานแล้ว"

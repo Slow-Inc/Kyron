@@ -174,6 +174,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   document.body.replaceChildren();
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -629,7 +630,7 @@ describe("adding data", () => {
     for (const [reply, reason] of [
       [() => Response.json({ error: "x" }, { status: 403 }), "ไม่มีสิทธิ์"],
       [() => Response.json({ error: "Owner is gone" }, { status: 400 }), "Owner is gone"],
-      [() => Promise.reject(new TypeError("offline")), "เชื่อมต่อ API ไม่สำเร็จ"],
+      [() => Promise.reject(new TypeError("offline")), "กดปุ่มรีเฟรชข้อมูล"],
     ] as const) {
       api["POST /features"] = reply;
       await submit();
@@ -696,8 +697,8 @@ describe("adding data", () => {
     api["POST /tasks"] = { task: {} };
     await signIn("my-work");
     await click(button("เพิ่มงาน", main()));
-    expect(main().querySelector("#task-ownerId")).toBeNull();
-    await fill("#task-title", "Mine");
+    expect(main().querySelector("#my-task-ownerId")).toBeNull();
+    await fill("#my-task-title", "Mine");
     await submit();
     expect(sent("/tasks")).toMatchObject({ featureId: "f1", ownerId: "u1" });
 
@@ -758,6 +759,33 @@ describe("adding data", () => {
     });
   });
 
+  it("stores the typed text of a PDF's new revision as text", async () => {
+    api["GET /documents/revisions"] = {
+      revisions: [{ ...DOC, filename: "auth.v2.pdf", mimeType: "application/pdf" }],
+    };
+    api["POST /documents/revisions"] = { revision: {} };
+    await signIn("knowledge");
+    await click(button("เพิ่มเอกสาร", main()));
+    await fill("#document-documentId", "doc1");
+    await fill("#document-content", "Rotate it twice.");
+    await submit();
+    expect(sent("/documents/revisions")).toMatchObject({
+      documentId: "doc1",
+      filename: "auth.v2.txt",
+      mimeType: "text/plain",
+    });
+  });
+
+  it("refuses typed text that is too large, counted in bytes", async () => {
+    await signIn("knowledge");
+    await click(button("เพิ่มเอกสาร", main()));
+    await fill("#document-title", "Long");
+    await fill("#document-content", "ก".repeat(200_000));
+    await submit();
+    expect(calls("POST /documents/revisions")).toBe(0);
+    expect(document.querySelector("[role=alert]")?.textContent).toContain("512");
+  });
+
   it("reads a chosen file, and refuses one that it cannot store as text", async () => {
     api["POST /documents/revisions"] = { revision: {} };
     await signIn("knowledge");
@@ -772,6 +800,12 @@ describe("adding data", () => {
       });
     };
     const content = () => main().querySelector<HTMLTextAreaElement>("#document-content")?.value;
+    // A browser reports no change when the same file is chosen again, unless the field was emptied.
+    const emptied = vi.fn();
+    const field = main().querySelector<HTMLInputElement>("#document-file") ?? undefined;
+    if (field) Object.defineProperty(field, "value", { set: emptied, configurable: true });
+    await click(field);
+    expect(emptied).toHaveBeenCalledWith("");
     const alert = () => document.querySelector("[role=alert]")?.textContent;
     await choose(new File(["%PDF"], "plan.pdf"));
     expect(alert()).toContain(".md");
@@ -819,6 +853,7 @@ describe("adding data", () => {
   });
 
   it("drafts a decision with its evidence under a key that no decision has", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-26T09:00:00.000Z"));
     api["POST /decisions"] = { decision: {} };
     await signIn("knowledge");
     await click(button("เสนอมติ", main()));
@@ -836,7 +871,50 @@ describe("adding data", () => {
       alternatives: ["Polling", "mTLS"],
       sourceLocators: ["kyron://doc1/1"],
     });
-    expect(first.decisionKey).toMatch(/^signed-webhook-[a-z0-9]+$/);
+    expect(first.decisionKey).toMatch(/^signed-webhook-[a-z0-9-]+$/);
+    await click(button("เสนอมติ", main()));
+    await fill("#decision-title", "ใช้ Signed Webhook");
+    await fill("#decision-decision", "Sign every webhook");
+    await fill("#decision-rationale", "In the same millisecond");
+    await submit();
+    expect(sent("/decisions").rationale).toBe("In the same millisecond");
+    expect(sent("/decisions").decisionKey).not.toBe(first.decisionKey);
+  });
+
+  it("keeps the evidence of a draft when the reviewer adds a document", async () => {
+    const [cited, gone, added] = [1, 2, 3].map(
+      (number) => `kyron://projects/p1/documents/doc${number}/revisions/1`,
+    );
+    api["GET /documents/revisions"] = {
+      revisions: [
+        { ...DOC, sourceLocator: cited },
+        { ...DOC, id: "rev3", documentId: "doc3", sourceLocator: added },
+      ],
+    };
+    api["GET /decisions"] = {
+      decisions: [
+        {
+          id: "d1",
+          projectId: "p1",
+          decisionKey: "webhook",
+          revisionNumber: 1,
+          title: "Webhook",
+          decision: "Sign it",
+          rationale: "Proof",
+          alternatives: [],
+          sourceLocators: [cited, gone, "https://example.com/pr/1"],
+          status: "draft",
+          reviewerId: null,
+          effectiveAt: null,
+          createdAt: "2026-12-22T09:00:00.000Z",
+        },
+      ],
+    };
+    api["POST /confirm"] = { decision: {} };
+    await signIn("knowledge");
+    await fill("#evidence-d1", added ?? "");
+    await click(button("ยืนยันมติพร้อมแนบหลักฐาน", main()));
+    expect(sent("/confirm").sourceLocators).toEqual([cited, "https://example.com/pr/1", added]);
   });
 
   it("records a finished meeting with the people who may take part", async () => {
@@ -1981,6 +2059,52 @@ describe("API examples", () => {
     expect(document.body.textContent).toContain("คัดลอกตัวอย่างโค้ดแล้ว");
   });
 
+  it("says when the browser did not copy", async () => {
+    vi.stubGlobal("navigator", { ...navigator, clipboard: undefined });
+    const refuse = () => {
+      throw new Error("not allowed");
+    };
+    for (const copy of [() => false, refuse]) {
+      document.execCommand = vi.fn(copy);
+      await signIn("api");
+      await click(button("คัดลอกโค้ด", main()));
+      expect(document.querySelector("textarea")).toBeNull();
+      expect(document.querySelector("[role=alert]")?.textContent).toContain("คัดลอกไม่สำเร็จ");
+      expect(document.body.textContent).not.toContain("คัดลอกตัวอย่างโค้ดแล้ว");
+      await resetShell();
+    }
+  });
+
+  it("quotes a path so that a shell or a script reads it as text", async () => {
+    const path = "/v1/items?$top=5&q=$(id)'\"";
+    api["GET /api-plans"] = { plans: [{ ...PLAN, path }] };
+    await signIn("api");
+    const base = "https://your-api.example.com";
+    expect(main().querySelector("pre")?.textContent).toContain(
+      `curl -X GET '${base}/v1/items?$top=5&q=$(id)'\\''"' \\`,
+    );
+    await click(button("TypeScript fetch", main()));
+    expect(main().querySelector("pre")?.textContent).toContain(
+      `fetch(${JSON.stringify(base + path)}, {`,
+    );
+  });
+
+  it("calls a web address only", async () => {
+    await signIn("api");
+    for (const [address, allowed] of [
+      ["shop", false],
+      ["ftp://shop.test", false],
+      ["javascript:alert(1)", false],
+      ["https://shop.test?a=1", false],
+      ["https://shop.test/#top", false],
+      ["https://user:pass@shop.test", false],
+      ["http://shop.test", true],
+    ] as const) {
+      await fill("#api-base-url", address);
+      expect(button("ทดลองเรียก API", main())?.disabled, address).toBe(!allowed);
+    }
+  });
+
   it("calls the team's own address, without the KYRON sign-in", async () => {
     api["GET /v1/orders"] = { orders: [] };
     await signIn("api");
@@ -2044,21 +2168,68 @@ describe("API examples", () => {
   });
 });
 
-describe("work that someone else changed", () => {
+describe("the status of my task", () => {
   const TASK = { id: "t1", projectId: "p1", featureId: "f1", title: "Sign in", weight: 1 };
+  const task = (version: number, status: string) => ({
+    tasks: [{ ...TASK, parentTaskId: null, version, status }],
+  });
+  const work = (status: string) => ({
+    tasks: [{ taskId: "t1", title: "Sign in", weight: 1, status, countedInTotal: true }],
+    progressPercent: 0,
+    completedWeight: 0,
+    totalWeight: 1,
+    countedTaskCount: 1,
+    excludedParentCount: 0,
+  });
 
-  it("shows the newest version after a refusal", async () => {
-    const task = (version: number, status: string) => ({
-      tasks: [{ ...TASK, parentTaskId: null, version, status }],
-    });
-    const work = (status: string) => ({
-      tasks: [{ taskId: "t1", title: "Sign in", weight: 1, status, countedInTotal: true }],
-      progressPercent: 0,
-      completedWeight: 0,
-      totalWeight: 1,
-      countedTaskCount: 1,
-      excludedParentCount: 0,
-    });
+  it("is sent with the version that the reader saw, and the page then shows it", async () => {
+    api["GET /tasks"] = task(1, "todo");
+    api["GET /my-work"] = work("todo");
+    api["PATCH /tasks/t1"] = { task: {} };
+    await signIn("my-work");
+    api["GET /tasks"] = task(2, "in_progress");
+    await click(button("กำลังทำ", main()));
+    const patch = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === "PATCH");
+    expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ version: 1, status: "in_progress" });
+    expect(main().textContent).toContain("v2");
+  });
+
+  it.each([
+    ["a refusal", () => Response.json({ error: "Read only" }, { status: 403 }), "(403): Read only"],
+    ["a server error", () => new Response(null, { status: 500 }), "(500)"],
+    ["no connection", () => Promise.reject(new Error("offline")), "เชื่อมต่อ API"],
+  ])("stays as it was after %s, and the page says why", async (_name, reply, text) => {
+    api["GET /tasks"] = task(1, "todo");
+    api["GET /my-work"] = work("todo");
+    api["PATCH /tasks/t1"] = reply;
+    await signIn("my-work");
+    const loads = calls("GET /my-work");
+    await click(button("กำลังทำ", main()));
+    expect(document.querySelector("[role=alert]")?.textContent).toContain(text);
+    expect(calls("GET /my-work")).toBe(loads);
+    expect(document.body.textContent).not.toContain("อัปเดตสถานะเป็น");
+    expect(button("กำลังทำ", main())?.disabled).toBe(false);
+  });
+
+  it.each([
+    ["is saved", () => Response.json({ task: {} })],
+    ["fails", () => new Response(null, { status: 500 })],
+  ])("keeps the keyboard at the buttons when it %s", async (_name, reply) => {
+    api["GET /tasks"] = task(1, "todo");
+    api["GET /my-work"] = work("todo");
+    api["PATCH /tasks/t1"] = () => {
+      // A browser takes the focus from a button that is turned off.
+      (document.activeElement as HTMLElement).blur();
+      return reply();
+    };
+    await signIn("my-work");
+    button("กำลังทำ", main())?.focus();
+    await click(button("กำลังทำ", main()));
+    expect(document.activeElement?.contains(button("ติดขัด", main()) ?? null)).toBe(true);
+    expect(document.activeElement?.getAttribute("role")).toBe("group");
+  });
+
+  it("shows the newest version when someone else changed the task first", async () => {
     api["GET /tasks"] = task(1, "todo");
     api["GET /my-work"] = work("todo");
     await signIn("my-work");
@@ -2068,6 +2239,29 @@ describe("work that someone else changed", () => {
     await click(button("กำลังทำ", main()));
     expect(main().textContent).toContain("v2");
     expect(document.body.textContent).toContain("มีคนแก้งานนี้ไปก่อนแล้ว");
+  });
+
+  it("does not open another task when this one was given to someone else", async () => {
+    const other = { ...TASK, id: "t2", title: "Other work", parentTaskId: null };
+    const mine = work("todo").tasks[0];
+    api["GET /tasks"] = {
+      tasks: [...task(1, "todo").tasks, { ...other, version: 1, status: "todo" }],
+    };
+    api["GET /my-work"] = {
+      ...work("todo"),
+      tasks: [mine, { ...mine, taskId: "t2", title: "Other work" }],
+    };
+    await signIn("my-work");
+    api["PATCH /tasks/t1"] = () => new Response(null, { status: 409 });
+    api["GET /my-work"] = {
+      ...work("todo"),
+      tasks: [{ ...mine, taskId: "t2", title: "Other work" }],
+    };
+    await click(button("กำลังทำ", main()));
+    expect(main().textContent).toContain("Other work");
+    expect(button("กำลังทำ", main())).toBeUndefined();
+    await click(button("Other work", main()));
+    expect(button("กำลังทำ", main())).toBeDefined();
   });
 });
 
@@ -2091,6 +2285,88 @@ describe("overview", () => {
     await signIn();
     const shown = [...(main().textContent ?? "").matchAll(/Decision (\w+?)(?=ยืนยัน|ร่าง|ถูก)/g)];
     expect(shown.map(([, id]) => id)).toEqual(["new", "draft", "old"]);
+  });
+
+  it("counts each state of the API plans, and a new plan is not confirmed yet", async () => {
+    const plan = (id: string, readiness: string) => ({
+      id,
+      projectId: "p1",
+      featureId: "f1",
+      method: "GET",
+      path: `/v1/${id}`,
+      environment: "staging",
+      ownerId: "u1",
+      readiness,
+      version: 1,
+    });
+    api["GET /api-plans"] = { plans: [plan("new", "unknown")] };
+    await signIn();
+    expect(main().textContent).toContain("พร้อม 0 · รอตรวจรับ 0 · ติดขัด 0 · ยังไม่ยืนยัน 1");
+    expect(main().textContent).toContain("ที่ยังไม่พร้อมส่งมอบ 1 เส้นทาง");
+    await resetShell();
+    const states = ["ready", "pending_checks", "blocked", "blocked", "unknown"];
+    api["GET /api-plans"] = { plans: states.map((state, index) => plan(`p${index}`, state)) };
+    await signIn();
+    expect(main().textContent).toContain("พร้อม 1 · รอตรวจรับ 1 · ติดขัด 2 · ยังไม่ยืนยัน 1");
+    expect(main().textContent).toContain("ที่ยังไม่พร้อมส่งมอบ 4 เส้นทาง");
+    await resetShell();
+    api["GET /api-plans"] = { plans: [plan("done", "ready")] };
+    await signIn();
+    expect(main().textContent).not.toContain("ที่ยังไม่พร้อมส่งมอบ");
+  });
+
+  it("lists what waits for the reader, and opens the page for it", async () => {
+    const list = () =>
+      [...main().querySelectorAll("section")].find((item) =>
+        item.querySelector("h2")?.textContent?.includes("รายการที่ควรติดตาม"),
+      );
+    const myTask = (id: string, status: string) => ({ taskId: id, title: id, weight: 1, status });
+    api["GET /decisions"] = {
+      decisions: [decision("a", "draft", 10), decision("b", "confirmed", 11)],
+    };
+    api["GET /my-work"] = {
+      tasks: [myTask("t1", "todo"), myTask("t2", "blocked"), myTask("t3", "done")],
+      progressPercent: 0,
+      completedWeight: 0,
+      totalWeight: 3,
+      countedTaskCount: 3,
+      excludedParentCount: 0,
+    };
+    await signIn();
+    expect(list()?.querySelectorAll("li")).toHaveLength(3);
+    expect(list()?.textContent).toContain("มีคำขอนัดหมายรอคุณตอบ 1 รายการ");
+    expect(list()?.textContent).toContain("มีร่างมติรอยืนยัน 1 รายการ");
+    expect(list()?.textContent).toContain("คุณมีงานที่ยังไม่เสร็จ 2 งาน");
+    await click(button("ไปหน้าการนัดหมาย", list()));
+    expect(main().querySelector("h1")?.textContent).toContain("นัดหมาย");
+    await resetShell();
+    api["GET /inbox/scheduling"] = { items: [] };
+    api["GET /decisions"] = { decisions: [] };
+    api["GET /my-work"] = { ...(api["GET /my-work"] as object), tasks: [] };
+    await signIn();
+    expect(list()).toBeUndefined();
+  });
+
+  it("counts a document once, and does not call GitHub synced before the first time", async () => {
+    const revision = (id: string, documentId: string, revisionNumber: number) => ({
+      id,
+      documentId,
+      revisionNumber,
+      projectId: "p1",
+      title: documentId,
+      sourceLocator: `kyron://${id}`,
+    });
+    api["GET /documents/revisions"] = {
+      revisions: [revision("r1", "a", 1), revision("r2", "a", 2), revision("r3", "b", 1)],
+    };
+    api["GET /github/activity"] = {
+      items: [],
+      total: 0,
+      freshness: { status: "idle", isStale: false, lastSyncedAt: null },
+    };
+    await signIn();
+    expect(main().textContent).toContain("2 เอกสาร");
+    expect(main().textContent).toContain("0 repository · ยังไม่เคยซิงก์");
   });
 
   it("does not call another page of GitHub the latest", async () => {

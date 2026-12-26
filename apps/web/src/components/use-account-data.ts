@@ -2,8 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import type { PageProps } from "./use-workspace";
 
 /**
- * Loads something that belongs to the account and not to a project, and loads it again with each
- * refresh. Data of one sign-in or path is never returned for another one.
+ * Loads one path as the signed-in account, apart from the project's own data, and loads it again
+ * with each refresh. Data of one sign-in or path is never returned for another one.
  */
 export function useAccountData<T>({ workspace }: PageProps, path: string) {
   const { token, request, views } = workspace;

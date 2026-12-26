@@ -77,6 +77,10 @@ export function DocumentForm({ workspace, views }: FormProps) {
               type="file"
               accept=".md,.txt,.json"
               aria-describedby={id("file-hint")}
+              // Without this the browser ignores a file that is chosen again after a correction.
+              onClick={(event) => {
+                event.currentTarget.value = "";
+              }}
               onChange={async (event) => {
                 const file = event.target.files?.[0];
                 const content = file && (await readFile(file));
@@ -101,7 +105,9 @@ export function DocumentForm({ workspace, views }: FormProps) {
       toRequest={({ documentId, title = "", filename, content = "" }) => {
         if (new TextEncoder().encode(content).length > MAX_BYTES) return TOO_LARGE;
         const previous = documents.find((doc) => doc.documentId === documentId);
-        const name = filename || previous?.filename || "document.md";
+        const kept = previous?.filename ?? "document.md";
+        // The form sends text, so a new revision of a PDF becomes a text file.
+        const name = filename || (mimeTypeOf(kept) ? kept : kept.replace(/\.[^.]*$/, ".txt"));
         return {
           path: "documents/revisions",
           body: {
@@ -119,7 +125,8 @@ export function DocumentForm({ workspace, views }: FormProps) {
 
 /**
  * A key that no other decision has, so a new decision never becomes a revision of an old one.
- * crypto.randomUUID is missing on a plain http address, such as one on a local network.
+ * crypto.randomUUID is missing on a plain http address, such as one on a local network, but
+ * getRandomValues is not.
  */
 const newDecisionKey = (title: string) =>
   [
@@ -127,7 +134,7 @@ const newDecisionKey = (title: string) =>
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-|-$/g, "") || "decision",
-    Date.now().toString(36),
+    ...crypto.getRandomValues(new Uint32Array(2)),
   ].join("-");
 
 export function DecisionForm({ workspace, views }: FormProps) {

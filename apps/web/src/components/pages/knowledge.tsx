@@ -133,12 +133,12 @@ function Decisions({ workspace, project, views }: ProjectPageProps) {
   const { sessionUserId, request, reloadAfterChange } = workspace;
   const { actionProps, busy, succeed, fail, drafts, setDraft, inspectSource } = workspace;
 
-  const confirmDraft = async (decisionId: string, sourceLocator?: string) => {
+  const confirmDraft = async (decisionId: string, current: string[], added?: string) => {
     if (!sessionUserId) return;
     try {
       const res = await request(`/api/v1/projects/${project.id}/decisions/${decisionId}/confirm`, {
         method: "POST",
-        body: buildConfirmDecisionPayload(sessionUserId, sourceLocator),
+        body: buildConfirmDecisionPayload(sessionUserId, current, added),
       });
       if (!res.ok) {
         const error = await readError(res);
@@ -176,6 +176,10 @@ function Decisions({ workspace, project, views }: ProjectPageProps) {
                 {chain.steps.map(({ decision, evidenceNodes }) => {
                   const approval = draftApproval(decision.status, project.role);
                   const evidence = drafts.evidence[decision.id] ?? "";
+                  // The API refuses a decision that cites a document it cannot open.
+                  const usable = evidenceNodes
+                    .filter((node) => !node.unavailable)
+                    .map((node) => node.locator);
                   return (
                     <li
                       key={decision.id}
@@ -291,7 +295,7 @@ function Decisions({ workspace, project, views }: ProjectPageProps) {
                               <Button
                                 variant="primary"
                                 {...actionProps(`confirm:${decision.id}`, () =>
-                                  confirmDraft(decision.id, evidence || undefined),
+                                  confirmDraft(decision.id, usable, evidence),
                                 )}
                                 disabled={
                                   busy || (!evidence && decision.sourceLocators.length === 0)
@@ -304,7 +308,7 @@ function Decisions({ workspace, project, views }: ProjectPageProps) {
                           {decision.sourceLocators.length === 0 && (
                             <Button
                               {...actionProps(`confirm:${decision.id}`, () =>
-                                confirmDraft(decision.id),
+                                confirmDraft(decision.id, []),
                               )}
                             >
                               ทดลองยืนยันโดยไม่มีหลักฐาน (ระบบต้องบล็อก)

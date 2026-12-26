@@ -105,8 +105,10 @@ AS $$
   RETURNING status;
 $$;
 
--- Only cards that somebody can still answer. The worker gets ids and reads the card as its recipient.
-CREATE OR REPLACE FUNCTION kyron_claim_due_cards(p_lease_seconds integer)
+-- One card that somebody can still answer. The worker gets ids and reads the card as its recipient.
+-- Only the claim keeps other workers away. The wait begins when a try has failed, so the card of a
+-- worker that died is sent again while Discord still recognizes it.
+CREATE OR REPLACE FUNCTION kyron_claim_due_card(p_lease_seconds integer)
 RETURNS TABLE (id text, project_id text, recipient_user_id text, attempts integer)
 LANGUAGE sql
 SECURITY DEFINER
@@ -124,13 +126,12 @@ AS $$
       AND r.status = 'pending'
       AND r.expires_at > now()
     ORDER BY d.next_attempt_at, d.id
-    LIMIT 10
+    LIMIT 1
     FOR UPDATE OF d SKIP LOCKED
   )
   UPDATE scheduling_deliveries d
   SET attempts = d.attempts + 1,
-      claimed_until = now() + make_interval(secs => p_lease_seconds),
-      next_attempt_at = now() + kyron_job_retry_delay(d.attempts + 1)
+      claimed_until = now() + make_interval(secs => p_lease_seconds)
   FROM due
   WHERE d.id = due.id
   RETURNING d.id, d.project_id, d.recipient_user_id, d.attempts;
@@ -152,6 +153,7 @@ AS $$
       external_message_id = p_external_message_id,
       delivered_at = CASE WHEN p_error IS NULL THEN now() END,
       claimed_until = NULL,
+      next_attempt_at = now() + kyron_job_retry_delay(attempts),
       last_error = p_error
   WHERE id = p_id AND status <> 'delivered' AND attempts = p_attempt
   RETURNING status;
@@ -208,7 +210,7 @@ AS $$
   UNION ALL
   SELECT 'cards',
          (count(*) FILTER (WHERE d.attempts < kyron_max_job_attempts()))::int,
-         COALESCE(GREATEST(extract(epoch FROM now() - min(d.next_attempt_at)
+         COALESCE(GREATEST(extract(epoch FROM now() - min(GREATEST(d.next_attempt_at, d.claimed_until))
            FILTER (WHERE d.attempts < kyron_max_job_attempts())), 0), 0)::int,
          (count(*) FILTER (WHERE d.attempts >= kyron_max_job_attempts()))::int
   FROM scheduling_deliveries d
@@ -227,13 +229,19 @@ AS $$
              AND c.status = 'stale'
          )))::int
   FROM github_repo_bindings b
-  WHERE b.status = 'active';
+  WHERE b.status = 'active'
+    AND EXISTS (
+      SELECT 1 FROM project_memberships m
+      WHERE m.project_id = b.project_id
+        AND m.revoked_at IS NULL
+        AND m.role IN ('owner', 'maintainer')
+    );
 $$;
 
 REVOKE ALL ON FUNCTION kyron_max_job_attempts() FROM PUBLIC;
 REVOKE ALL ON FUNCTION kyron_job_retry_delay(integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION kyron_finish_outbox(text, integer, text, boolean) FROM PUBLIC;
-REVOKE ALL ON FUNCTION kyron_claim_due_cards(integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION kyron_claim_due_card(integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION kyron_finish_card(text, integer, text, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION kyron_claim_due_repository(integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION kyron_background_job_status() FROM PUBLIC;
@@ -241,7 +249,7 @@ REVOKE ALL ON FUNCTION kyron_background_job_status() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION kyron_max_job_attempts() TO kyron_app;
 GRANT EXECUTE ON FUNCTION kyron_job_retry_delay(integer) TO kyron_app;
 GRANT EXECUTE ON FUNCTION kyron_finish_outbox(text, integer, text, boolean) TO kyron_app;
-GRANT EXECUTE ON FUNCTION kyron_claim_due_cards(integer) TO kyron_app;
+GRANT EXECUTE ON FUNCTION kyron_claim_due_card(integer) TO kyron_app;
 GRANT EXECUTE ON FUNCTION kyron_finish_card(text, integer, text, text) TO kyron_app;
 GRANT EXECUTE ON FUNCTION kyron_claim_due_repository(integer) TO kyron_app;
 GRANT EXECUTE ON FUNCTION kyron_background_job_status() TO kyron_app;

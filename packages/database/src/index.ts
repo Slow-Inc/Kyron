@@ -168,7 +168,7 @@ export {
 } from "./scheduling.ts";
 export {
   type CardDeliveryTransport,
-  deliverDueSchedulingCards,
+  deliverDueSchedulingCard,
   deliverPendingSchedulingCards,
   enqueueSchedulingDeliveries,
   listUserSchedulingInbox,

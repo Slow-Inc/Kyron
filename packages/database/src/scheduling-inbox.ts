@@ -207,37 +207,33 @@ const CLAIMED_CARD = `d.id, d.request_id, d.project_id, d.recipient_user_id, d.c
               d.delivery_key, d.external_message_id, d.status, d.attempts, d.last_error, d.delivered_at,
               r.title AS req_title, r.status AS req_status`;
 
-/** For the worker: sends the cards of every project that are due for another try. */
-export async function deliverDueSchedulingCards(
+/** For the worker: sends one card, of any project, that is due for another try. */
+export async function deliverDueSchedulingCard(
   db: SqlExecutor,
   transport: CardDeliveryTransport,
 ): Promise<{ delivered: number; failed: number }> {
   const claimed = await withUserContext(db, null, (tx) =>
     tx.query<{ id: string; recipient_user_id: string; attempts: number }>(
-      `SELECT id, recipient_user_id, attempts FROM kyron_claim_due_cards($1)`,
+      `SELECT id, recipient_user_id, attempts FROM kyron_claim_due_card($1)`,
       [CARD_LEASE_SECONDS],
     ),
   );
-  let delivered = 0;
-  let failed = 0;
-  for (const { id, recipient_user_id: recipientId, attempts } of claimed.rows) {
-    const found = await withUserContext(db, recipientId, (tx) =>
-      tx.query<ClaimedCard>(
-        `SELECT ${CLAIMED_CARD}
-         FROM scheduling_deliveries d
-         JOIN scheduling_requests r ON r.id = d.request_id AND r.project_id = d.project_id
-         WHERE d.id = $1`,
-        [id],
-      ),
-    );
-    const card = found.rows[0];
-    const result = card
-      ? await sendClaimedCard(db, transport, { ...card, attempts })
-      : await finishCard(db, { id, attempts }, null, "The recipient left the project");
-    if (result === "delivered") delivered += 1;
-    if (result === "failed") failed += 1;
-  }
-  return { delivered, failed };
+  const due = claimed.rows[0];
+  if (!due) return { delivered: 0, failed: 0 };
+  const found = await withUserContext(db, due.recipient_user_id, (tx) =>
+    tx.query<ClaimedCard>(
+      `SELECT ${CLAIMED_CARD}
+       FROM scheduling_deliveries d
+       JOIN scheduling_requests r ON r.id = d.request_id AND r.project_id = d.project_id
+       WHERE d.id = $1`,
+      [due.id],
+    ),
+  );
+  const card = found.rows[0];
+  const result = card
+    ? await sendClaimedCard(db, transport, { ...card, attempts: due.attempts })
+    : await finishCard(db, due, null, "The recipient left the project");
+  return { delivered: result === "delivered" ? 1 : 0, failed: result === "failed" ? 1 : 0 };
 }
 
 /** Sends the cards of a project now, whatever happened to them before. */
@@ -296,8 +292,7 @@ export async function deliverPendingSchedulingCards(
         `UPDATE scheduling_deliveries
          SET attempts = CASE WHEN attempts >= kyron_max_job_attempts() THEN 1 ELSE attempts + 1 END,
              claimed_until = now() + make_interval(secs => $3),
-             next_attempt_at = now() + kyron_job_retry_delay(
-               CASE WHEN attempts >= kyron_max_job_attempts() THEN 1 ELSE attempts + 1 END)
+             next_attempt_at = now()
          WHERE id = $1 AND project_id = $2 AND status <> 'delivered'
            AND (claimed_until IS NULL OR claimed_until <= now())
          RETURNING attempts`,

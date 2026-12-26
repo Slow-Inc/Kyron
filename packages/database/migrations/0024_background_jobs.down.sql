@@ -2,7 +2,7 @@
 DROP FUNCTION IF EXISTS kyron_background_job_status();
 DROP FUNCTION IF EXISTS kyron_claim_due_repository(integer);
 DROP FUNCTION IF EXISTS kyron_finish_card(text, integer, text, text);
-DROP FUNCTION IF EXISTS kyron_claim_due_cards(integer);
+DROP FUNCTION IF EXISTS kyron_claim_due_card(integer);
 DROP FUNCTION IF EXISTS kyron_finish_outbox(text, integer, text, boolean);
 
 CREATE OR REPLACE FUNCTION kyron_claim_pending_outbox(p_lease_seconds integer DEFAULT 60)

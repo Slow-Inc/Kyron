@@ -2,7 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { AuditAction, AuditEntityType, OutboxEvent } from "@kyron/contracts";
 import {
   type CardDeliveryTransport,
-  deliverDueSchedulingCards,
+  deliverDueSchedulingCard,
   deliverPendingOutbox,
   FinalDeliveryError,
   type GitHubSyncSource,
@@ -102,7 +102,7 @@ export function startWorker({ db, cards, github, pauseMs = 5_000 }: WorkerOption
   if (cards) {
     queues.push(
       work("cards", async () => {
-        const { delivered, failed } = await deliverDueSchedulingCards(db, cards);
+        const { delivered, failed } = await deliverDueSchedulingCard(db, cards);
         return delivered + failed > 0;
       }),
     );

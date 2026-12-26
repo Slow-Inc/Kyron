@@ -183,13 +183,13 @@ bun run worker
 
 `http://127.0.0.1:4001/health` answers `200`, or `503` while the last pass of a queue failed. It shows numbers only. `lagSeconds` is how long the oldest job has been due, so a value that keeps growing means that the worker does not keep up.
 
-You can run more than one worker: each job is claimed in the database. A failed job waits 1 minute, then 2, 4 and so on up to 64, and stops after 8 attempts. If a worker stops in the middle of a job, another one takes the job over after a minute or two. Stop a worker with Ctrl+C or `SIGTERM`: it finishes the job in hand, for up to 20 seconds.
+You can run more than one worker: each job is claimed in the database. A failed job waits 1 minute, then 2, 4 and so on up to 64, and stops after 8 attempts. If a worker dies in the middle of a job, the next one takes the job over after a minute or two, and a repository after its usual interval. Stop a worker with Ctrl+C or `SIGTERM`: it finishes the job in hand, for up to 20 seconds.
 
 After the last attempt a person has to act:
 
-- **A card:** the organizer, an Owner or a Maintainer sends the cards again on the scheduling page. The card then gets all its attempts back.
+- **A card:** the organizer, an Owner or a Maintainer sends the cards of the request again with `POST /api/v1/projects/<project>/scheduling/requests/<request>/deliver`. A card then gets all its attempts back. The scheduling page has no button for this yet, but people can always answer there.
 - **A recorded change:** an Owner or Maintainer lists them with `GET /api/v1/projects/<project>/outbox/failed` and replays one with `POST /api/v1/projects/<project>/outbox/<id>/replay`. The web app has no page for this yet.
-- **A repository:** nothing. It is tried again after each interval, as an Owner or Maintainer of its project. The GitHub page shows that its data is old.
+- **A repository:** nothing. It is tried again after each interval, as an Owner or Maintainer of its project. The GitHub page shows that its data is old. The worker leaves out a project that has no Owner or Maintainer.
 
 ## 5. Desktop App (Windows)
 

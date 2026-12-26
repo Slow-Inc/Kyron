@@ -4,11 +4,12 @@ import {
   applyMigrations,
   type CardDeliveryTransport,
   createSchedulingRequest,
-  deliverDueSchedulingCards,
+  deliverDueSchedulingCard,
   deliverPendingOutbox,
   deliverPendingSchedulingCards,
   enqueueSchedulingDeliveries,
   type GitHubSyncSource,
+  readQueueStatus,
   rollbackMigrations,
   syncDueRepository,
 } from "@kyron/database";
@@ -197,16 +198,16 @@ describe("the cards of the worker", () => {
   it("sends a card again only when it is due and somebody can still answer it", async () => {
     await propose();
     // The API is about to send it.
-    expect(await deliverDueSchedulingCards(db, works)).toEqual({ delivered: 0, failed: 0 });
+    expect(await deliverDueSchedulingCard(db, works)).toEqual({ delivered: 0, failed: 0 });
     await deliverPendingSchedulingCards(db, "user-lead", "proj-alpha", broken);
-    expect(await deliverDueSchedulingCards(db, works)).toEqual({ delivered: 0, failed: 0 });
+    expect(await deliverDueSchedulingCard(db, works)).toEqual({ delivered: 0, failed: 0 });
     await endWaits();
     await db.exec("UPDATE scheduling_requests SET status = 'declined'");
-    expect(await deliverDueSchedulingCards(db, works)).toEqual({ delivered: 0, failed: 0 });
+    expect(await deliverDueSchedulingCard(db, works)).toEqual({ delivered: 0, failed: 0 });
     await db.exec("UPDATE scheduling_requests SET status = 'pending'");
-    expect(await deliverDueSchedulingCards(db, works)).toEqual({ delivered: 1, failed: 0 });
+    expect(await deliverDueSchedulingCard(db, works)).toEqual({ delivered: 1, failed: 0 });
     await endWaits();
-    expect(await deliverDueSchedulingCards(db, works)).toEqual({ delivered: 0, failed: 0 });
+    expect(await deliverDueSchedulingCard(db, works)).toEqual({ delivered: 0, failed: 0 });
     expect(sent).toHaveLength(1);
     expect(await readCard()).toEqual({ status: "delivered", attempts: 2, last_error: null });
   });
@@ -215,7 +216,7 @@ describe("the cards of the worker", () => {
     await propose();
     await endWaits();
     let byHand: unknown;
-    await deliverDueSchedulingCards(db, {
+    await deliverDueSchedulingCard(db, {
       async sendCard(card) {
         byHand = await deliverPendingSchedulingCards(db, "user-lead", "proj-alpha", works);
         return works.sendCard(card);
@@ -225,26 +226,61 @@ describe("the cards of the worker", () => {
     expect(sent).toHaveLength(1);
   });
 
+  it("takes one card at a time, so a slow one leaves the others to the next worker", async () => {
+    await propose();
+    await propose();
+    await endWaits();
+    let meanwhile: unknown;
+    const slow: CardDeliveryTransport = {
+      async sendCard(card) {
+        meanwhile = await deliverDueSchedulingCard(db, works);
+        return works.sendCard(card);
+      },
+    };
+    expect(await deliverDueSchedulingCard(db, slow)).toEqual({ delivered: 1, failed: 0 });
+    expect(meanwhile).toEqual({ delivered: 1, failed: 0 });
+    expect(new Set(sent).size).toBe(2);
+    expect(await deliverDueSchedulingCard(db, works)).toEqual({ delivered: 0, failed: 0 });
+  });
+
+  it("takes over soon from a worker that died, however many attempts there were", async () => {
+    await propose();
+    await endWaits();
+    await db.exec("UPDATE scheduling_deliveries SET attempts = 3");
+    // This worker dies before it can say how the card went.
+    await db.query("SELECT * FROM kyron_claim_due_card(120)");
+    expect(await deliverDueSchedulingCard(db, works)).toEqual({ delivered: 0, failed: 0 });
+    // Discord recognizes a repeated card for a few minutes only.
+    await db.exec(`UPDATE scheduling_deliveries
+                   SET claimed_until = claimed_until - interval '120 seconds'`);
+    expect(await deliverDueSchedulingCard(db, broken)).toEqual({ delivered: 0, failed: 1 });
+    const { rows } = await db.query<{ wait: number }>(
+      `SELECT extract(epoch FROM next_attempt_at - now())::float / 60 AS wait
+       FROM scheduling_deliveries`,
+    );
+    expect(rows[0]?.wait).toBeGreaterThan(15.9);
+  });
+
   it("stops after the last attempt until the organizer sends the card again", async () => {
     await propose();
     for (let attempt = 1; attempt <= 8; attempt += 1) {
       await endWaits();
-      expect(await deliverDueSchedulingCards(db, broken)).toEqual({ delivered: 0, failed: 1 });
+      expect(await deliverDueSchedulingCard(db, broken)).toEqual({ delivered: 0, failed: 1 });
     }
     await endWaits();
-    expect(await deliverDueSchedulingCards(db, works)).toEqual({ delivered: 0, failed: 0 });
+    expect(await deliverDueSchedulingCard(db, works)).toEqual({ delivered: 0, failed: 0 });
     expect(await readCard()).toMatchObject({ attempts: 8, last_error: "Transport is down" });
     await deliverPendingSchedulingCards(db, "user-lead", "proj-alpha", broken);
     expect(await readCard()).toMatchObject({ attempts: 1 });
     await endWaits();
-    expect(await deliverDueSchedulingCards(db, works)).toEqual({ delivered: 1, failed: 0 });
+    expect(await deliverDueSchedulingCard(db, works)).toEqual({ delivered: 1, failed: 0 });
   });
 
   it("does not read a card for somebody who left the project", async () => {
     await propose();
     await endWaits();
     await db.exec("UPDATE project_memberships SET revoked_at = now() WHERE id = 'mem-2'");
-    expect(await deliverDueSchedulingCards(db, works)).toEqual({ delivered: 0, failed: 1 });
+    expect(await deliverDueSchedulingCard(db, works)).toEqual({ delivered: 0, failed: 1 });
     expect(sent).toEqual([]);
     expect(await readCard()).toMatchObject({ last_error: "The recipient left the project" });
   });
@@ -264,7 +300,7 @@ describe("the cards of the worker", () => {
       );
     await propose();
     await endWaits();
-    await deliverDueSchedulingCards(db, createCardSender(db, "token"));
+    await deliverDueSchedulingCard(db, createCardSender(db, "token"));
     expect(await readCard()).toEqual({ status: "delivered", attempts: 1, last_error: null });
     expect(post.mock.calls.map(([route]) => route)).toEqual([
       "/users/@me/channels",
@@ -317,6 +353,9 @@ describe("the GitHub refresh of the worker", () => {
     const fetchPage = vi.fn();
     expect(await syncDueRepository(db, { fetchPage }, 600)).toBeNull();
     expect(fetchPage).not.toHaveBeenCalled();
+    // Otherwise the health page would say that the worker does not keep up.
+    const status = await readQueueStatus(db);
+    expect(status.find(({ queue }) => queue === "github")).toMatchObject({ waiting: 0 });
   });
 });
 

@@ -8,7 +8,7 @@ import {
   applyMigrations,
   createPostgresPoolExecutor,
   createSchedulingRequest,
-  deliverDueSchedulingCards,
+  deliverDueSchedulingCard,
   deliverPendingOutbox,
   deliverPendingSchedulingCards,
   enqueueSchedulingDeliveries,
@@ -135,7 +135,7 @@ describe.skipIf(!bin)("two workers on one PostgreSQL server", () => {
       },
     };
     await Promise.all([
-      drain(async (db) => (await deliverDueSchedulingCards(db, cards)).delivered),
+      drain(async (db) => (await deliverDueSchedulingCard(db, cards)).delivered),
       deliverPendingSchedulingCards(first, "user-0", "p-1", cards),
       deliverPendingSchedulingCards(second, "user-0", "p-1", cards),
     ]);

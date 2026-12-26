@@ -17,7 +17,7 @@
 | ความเคลื่อนไหว GitHub | `github.tsx` | ตาม PR, Issue และ Commit | ไม่มี | [11](pages/11-github-activity.md) |
 | คลังความรู้และมติ | `knowledge.tsx` | ค้นเอกสารและตามเหตุผลของมติ | ค้นหาเอกสาร และ ยืนยันมติพร้อมแนบหลักฐาน ในแต่ละร่าง | [12](pages/12-knowledge-hub.md), [13](pages/13-documents.md), [14](pages/14-decisions.md) |
 | การประชุมและรายงาน | `meetings.tsx` | ตรวจรายงานประชุมก่อนเผยแพร่ | เผยแพร่เข้าการค้นหา | [15](pages/15-meetings.md) |
-| จัดการทีม | `team.tsx` | ปรับบทบาทและเพิกถอนสิทธิ์สมาชิก | ไม่มี ใช้คำสั่งในแต่ละแถว | [17](pages/17-team.md) |
+| จัดการทีม | `team.tsx` | เพิ่มสมาชิกด้วยอีเมล ปรับบทบาท และเพิกถอนสิทธิ์ | เพิ่มสมาชิก | [17](pages/17-team.md) |
 | เชื่อมต่อแอป | `integrations.tsx` | เปิดหรือปิดบริการที่ทีมใช้ และดูห้อง Discord ที่ผูกไว้ | ไม่มี ใช้คำสั่งในแต่ละแถว | [18](pages/18-settings.md) |
 | เริ่มต้นใช้งาน | `onboarding.tsx` | ผูกบัญชีภายนอกของตัวเอง | ขอรหัสเชื่อม Discord หรือ เชื่อมบัญชี | [02](pages/02-onboarding.md) |
 | ที่อยู่เว็บ (แอป Windows) | `setup.html`, `setup.ts`, `setup-preload.ts` | บอกแอปว่า KYRON ของทีมอยู่ที่ไหน | เชื่อมต่อ | [ADR 0003](../adr/0003-desktop-app-opens-the-web-app.md) |

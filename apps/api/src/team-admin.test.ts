@@ -2,8 +2,9 @@ import { PGlite } from "@electric-sql/pglite";
 import { parseApiConfig } from "@kyron/config";
 import type { TeamAdminOverview } from "@kyron/contracts";
 import { applyMigrations } from "@kyron/database";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "./app.ts";
+import { issueSessionToken } from "./auth.ts";
 
 async function createSeededDb() {
   const db = new PGlite();
@@ -235,5 +236,122 @@ describe("P7-02 (#60): Team administration & integration health restricted to le
       await app.close();
       await db.close();
     }
+  });
+});
+
+describe("adding people to a project by email (#139)", () => {
+  const secret = "test-team-admin-secret-0123456789";
+  let db: Awaited<ReturnType<typeof createSeededDb>>;
+  let app: ReturnType<typeof buildApp>;
+
+  beforeEach(async () => {
+    db = await createSeededDb();
+    const config = parseApiConfig({ KYRON_ENV: "test", KYRON_SESSION_SECRET: secret });
+    app = buildApp(config, { db, sessionSecret: secret });
+  });
+  afterEach(async () => {
+    await app.close();
+    await db.close();
+  });
+
+  const add = (actor: string, payload: object) =>
+    app.inject({
+      method: "POST",
+      url: "/api/v1/projects/proj-alpha/team/members",
+      headers: { authorization: `Bearer ${issueSessionToken(actor, secret)}` },
+      payload,
+    });
+  const openProject = (actor: string) =>
+    app.inject({
+      url: "/api/v1/projects/proj-alpha",
+      headers: { authorization: `Bearer ${issueSessionToken(actor, secret)}` },
+    });
+  const usersWith = async (email: string) =>
+    (await db.query<{ id: string }>("SELECT id FROM users WHERE lower(email) = $1", [email])).rows;
+
+  it("adds somebody who has an account, whatever the letter case", async () => {
+    const res = await add("user-lead", { email: " New@Example.COM ", role: "member" });
+    expect(res.statusCode).toBe(201);
+    expect(res.json().member).toMatchObject({
+      userId: "user-new",
+      email: "new@example.com",
+      displayName: "Pim New",
+      role: "member",
+      status: "active",
+    });
+    expect((await openProject("user-new")).statusCode).toBe(200);
+    expect(await usersWith("new@example.com")).toHaveLength(1);
+  });
+
+  it("finds an account that was saved with capital letters", async () => {
+    await db.exec(`UPDATE users SET email = 'New@Example.com' WHERE id = 'user-new'`);
+    const res = await add("user-lead", { email: "new@example.com", role: "member" });
+    expect(res.json().member.userId).toBe("user-new");
+    expect(await usersWith("new@example.com")).toHaveLength(1);
+  });
+
+  it("makes one account for somebody who has none, which their first sign-in then uses", async () => {
+    const res = await add("user-lead", { email: "Later@Example.com", role: "viewer" });
+    expect(res.statusCode).toBe(201);
+    expect(res.json().member).toMatchObject({
+      email: "later@example.com",
+      displayName: "later",
+      role: "viewer",
+    });
+    const session = await app.inject({
+      method: "POST",
+      url: "/api/v1/auth/session",
+      payload: { email: "later@example.com" },
+    });
+    expect(session.json().user.id).toBe(res.json().member.userId);
+    expect((await openProject(session.json().user.id)).json().project.role).toBe("viewer");
+  });
+
+  it("refuses somebody who is in the project already, and keeps their role", async () => {
+    for (const email of ["lead@example.com", "dev@example.com"]) {
+      expect((await add("user-lead", { email, role: "viewer" })).statusCode).toBe(409);
+    }
+    expect((await openProject("user-lead")).json().project.role).toBe("owner");
+    expect((await openProject("user-dev")).json().project.role).toBe("member");
+  });
+
+  it("adds somebody again after they were removed", async () => {
+    await db.exec(`UPDATE project_memberships SET revoked_at = now() WHERE user_id = 'user-dev'`);
+    const res = await add("user-lead", { email: "dev@example.com", role: "viewer" });
+    expect(res.statusCode).toBe(201);
+    expect(res.json().member).toMatchObject({ status: "active", role: "viewer", revokedAt: null });
+    expect((await openProject("user-dev")).statusCode).toBe(200);
+  });
+
+  it("lets only managers add people, and only an owner add an owner", async () => {
+    for (const actor of ["user-dev", "user-viewer", "user-new"]) {
+      expect((await add(actor, { email: "later@example.com", role: "viewer" })).statusCode).toBe(
+        403,
+      );
+    }
+    await db.exec(`UPDATE project_memberships SET role = 'maintainer' WHERE user_id = 'user-dev'`);
+    expect((await add("user-dev", { email: "later@example.com", role: "owner" })).statusCode).toBe(
+      403,
+    );
+    expect(await usersWith("later@example.com"), "a refused request leaves no account").toEqual([]);
+    expect(
+      (await add("user-dev", { email: "later@example.com", role: "maintainer" })).statusCode,
+    ).toBe(201);
+    expect((await add("user-lead", { email: "other@example.com", role: "owner" })).statusCode).toBe(
+      201,
+    );
+  });
+
+  it("refuses what is not an email or a role", async () => {
+    for (const payload of [
+      { email: "later", role: "member" },
+      { email: "", role: "member" },
+      { email: "later@example.com", role: "admin" },
+      { email: "later@example.com" },
+      { email: "later@example.com", userId: "user-dev", role: "viewer" },
+    ]) {
+      expect((await add("user-lead", payload)).statusCode, JSON.stringify(payload)).toBe(400);
+    }
+    expect((await openProject("user-dev")).json().project.role).toBe("member");
   });
 });

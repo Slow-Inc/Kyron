@@ -141,6 +141,8 @@ INSERT INTO project_memberships (id, workspace_id, project_id, user_id, role)
 COMMIT;
 ```
 
+Owners and Maintainers add everybody else on the Team page, by email. KYRON sends no invitation, so tell the person which email to use.
+
 Each person also needs an account in Supabase Authentication with the same email. KYRON trusts that the email belongs to the person, so keep **Confirm email** on and turn public sign-ups off in the settings of Supabase Authentication.
 
 For password sign-in, set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` for the API and for the web app. The API then refuses the sample sign-in by email alone. Outside development the web app shows no sign-in form until both are set.

@@ -24,7 +24,7 @@ interface FieldOptions {
 }
 
 export interface TextOptions extends FieldOptions {
-  type?: "text" | "number" | "datetime-local";
+  type?: "text" | "email" | "number" | "datetime-local";
   min?: number;
   max?: number;
   placeholder?: string;

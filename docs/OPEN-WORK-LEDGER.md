@@ -47,7 +47,8 @@ credential หรือ layer อื่นก่อน) · 🔴 **UNTRACKED** (�
 | **[#108](https://github.com/Slow-Inc/Kyron/issues/108) Worker ส่งงานจาก outbox** | 🟢 | การซิงก์ตามเวลารอ #105 | เริ่มจาก issue |
 | **[#109](https://github.com/Slow-Inc/Kyron/issues/109) Google Calendar จริง** | ✅ รอ merge | โค้ดผ่าน test ที่ใช้คำตอบจำลอง · ยังไม่ได้ลองอนุญาต จอง และเลิกเชื่อมกับ Google จริง | รีวิว PR แล้วให้คนที่มีบัญชี Google ลองจริงหนึ่งรอบ |
 | **[#110](https://github.com/Slow-Inc/Kyron/issues/110) Deploy ขึ้น staging** | 🟡 | รอ developer เลือก host และรอ #106 สำหรับทดสอบล็อกอิน | developer เลือก host · ย้าย `startRuntime` ออกจาก `spikes/opencode/fixture.mjs` ไปไว้กับ agent runtime ก่อนใช้บน host |
-| **[#135](https://github.com/Slow-Inc/Kyron/issues/135) ฟอร์มเพิ่มข้อมูลบนเว็บ** | ✅ รอ merge | ยังแก้ไขและลบข้อมูล เพิ่มสมาชิก หรือสร้างโครงการบนเว็บไม่ได้ | รีวิว PR · จากนั้นเปิด issue ของหน้าเพิ่มสมาชิก |
+| **[#135](https://github.com/Slow-Inc/Kyron/issues/135) ฟอร์มเพิ่มข้อมูลบนเว็บ** | ✅ | ยังแก้ไขและลบข้อมูล หรือสร้างโครงการบนเว็บไม่ได้ | ทำต่อใน [#139](https://github.com/Slow-Inc/Kyron/issues/139) และ [#141](https://github.com/Slow-Inc/Kyron/issues/141) |
+| **[#139](https://github.com/Slow-Inc/Kyron/issues/139) เพิ่มสมาชิกบนเว็บด้วยอีเมล** | ✅ รอ merge | ระบบยังไม่ส่งอีเมลเชิญ และยังสร้างโครงการบนเว็บไม่ได้ | รีวิว PR |
 | **เผยแพร่แอป Windows** — `apps/desktop` build ตัวติดตั้งได้แล้ว แต่ยังไม่มีไฟล์เผยแพร่ ปุ่มดาวน์โหลดบนเว็บจึงซ่อนอยู่ | 🟡 | รอ host จริง ([#110](https://github.com/Slow-Inc/Kyron/issues/110)) และ developer: ต้องอนุมัติการเผยแพร่ไฟล์ ใบรับรองสำหรับเซ็นชื่อ และโลโก้ (ไอคอนตอนนี้เป็นตัวชั่วคราว) | ทำตามหัวข้อ "Desktop App (Windows)" ของ [RUNBOOK_SETUP.md](RUNBOOK_SETUP.md) แล้วตั้ง `DESKTOP_DOWNLOAD_URL` |
 
 ---

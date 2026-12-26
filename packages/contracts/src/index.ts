@@ -729,10 +729,24 @@ export const TeamMemberSummarySchema = z.object({
   revokedAt: z.string().nullable(),
 });
 
-export const AssignTeamMemberRequestSchema = z.object({
+export const AssignTeamMemberRequestSchema = z.strictObject({
   userId: z.string().trim().min(1),
   role: ProjectRoleSchema,
 });
+
+/** An email in the one form in which KYRON saves it. */
+export const EmailSchema = z.string().trim().toLowerCase().max(254).pipe(z.email());
+
+export const AddTeamMemberRequestSchema = z.strictObject({
+  email: EmailSchema,
+  role: ProjectRoleSchema,
+});
+
+/** Changes the role of an account, or adds a person by email. */
+export const SaveTeamMemberRequestSchema = z.union([
+  AssignTeamMemberRequestSchema,
+  AddTeamMemberRequestSchema,
+]);
 
 export const IntegrationHealthStatusSchema = z.enum([
   "healthy",
@@ -1024,6 +1038,7 @@ export type MyWorkTaskItem = z.infer<typeof MyWorkTaskItemSchema>;
 export type MyWorkProjection = z.infer<typeof MyWorkProjectionSchema>;
 export type TeamMemberSummary = z.infer<typeof TeamMemberSummarySchema>;
 export type AssignTeamMemberRequest = z.infer<typeof AssignTeamMemberRequestSchema>;
+export type AddTeamMemberRequest = z.infer<typeof AddTeamMemberRequestSchema>;
 export type IntegrationHealthStatus = z.infer<typeof IntegrationHealthStatusSchema>;
 export type IntegrationHealthItem = z.infer<typeof IntegrationHealthItemSchema>;
 export type TeamAdminOverview = z.infer<typeof TeamAdminOverviewSchema>;

@@ -190,6 +190,12 @@ describe("a new time for a request that needs one", () => {
   });
 });
 
+const disconnect = (userId: string) =>
+  app.inject({
+    method: "POST",
+    url: "/api/v1/calendar/google/revoke",
+    headers: { authorization: `Bearer ${issueSessionToken(userId, SECRET)}` },
+  });
 const connect = (userId: string, accountEmail = `${userId}@example.com`) =>
   app.inject({
     method: "POST",
@@ -264,6 +270,15 @@ describe("a calendar that cannot be read", () => {
     });
   });
 
+  it("does not hide that the last day to answer has passed", async () => {
+    const id = await approve("user-dev");
+    await disconnect("user-org");
+    expect((await post("user-org", `/${id}/book`)).status).toBe(403);
+    now = new Date("2026-12-22T12:00:00.000Z");
+    const late = await post("user-org", `/${id}/book`);
+    expect(late).toMatchObject({ status: 409, error: expect.stringContaining("expired") });
+  });
+
   it("does not stop a new time when nobody has tried to book", async () => {
     const id = await approve("user-dev");
     await db.query("UPDATE scheduling_requests SET organizer_id = 'user-lead' WHERE id = $1", [id]);
@@ -315,11 +330,8 @@ describe("a booking whose reply was lost", () => {
   it("does not become a second event after the organizer disconnects the calendar", async () => {
     const id = await loseReply();
     const move = () => post("user-org", `/${id}/reschedule`, { expectedVersion: 2, ...NEW_SLOT });
-    await app.inject({
-      method: "POST",
-      url: "/api/v1/calendar/google/revoke",
-      headers: { authorization: `Bearer ${issueSessionToken("user-org", SECRET)}` },
-    });
+    await disconnect("user-org");
+    expect((await post("user-org", `/${id}/book`)).status).toBe(502);
     expect((await move()).status).toBe(502);
     await connect("user-org");
     expect(await move()).toMatchObject({ status: 409, error: expect.stringContaining("booked") });

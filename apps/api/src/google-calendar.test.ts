@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { parseApiConfig } from "@kyron/config";
 import { applyMigrations, connectGoogleCalendar } from "@kyron/database";
@@ -11,7 +12,8 @@ const FREE = "https://www.googleapis.com/auth/calendar.freebusy";
 const EVENTS = "https://www.googleapis.com/auth/calendar.events";
 let now = new Date("2026-12-20T10:00:00.000Z");
 let calls: { url: URL; method: string; auth: string; body: string }[] = [];
-type Reply = { status?: number; body?: unknown };
+/** `meanwhile` is what somebody else does before Google answers. */
+type Reply = { status?: number; body?: unknown; meanwhile?: () => Promise<unknown> };
 let replies: Record<string, Reply> = {};
 
 const idToken = (email: string) =>
@@ -32,6 +34,7 @@ const send = (async (input: string | URL, init?: RequestInit) => {
   const auth = new Headers(init?.headers).get("authorization") ?? "";
   calls.push({ url, method, auth, body: String(init?.body ?? "") });
   const reply = replies[`${method} ${url.pathname}`] ?? { status: 404 };
+  await reply.meanwhile?.();
   return Response.json(reply.body ?? {}, { status: reply.status ?? 200 });
 }) as typeof fetch;
 
@@ -100,7 +103,8 @@ describe("connecting a Google Calendar", () => {
   });
 
   it("keeps the connection of the person who asked, and never returns a token", async () => {
-    const state = stateOf(await start("user-lead"));
+    const asked = await start("user-lead");
+    const state = stateOf(asked);
     const done = await call("POST", "/calendar/google/finish", "user-lead", { code: "c", state });
     expect(done.status).toBe(201);
     expect(done.body.connection).toMatchObject({
@@ -109,6 +113,9 @@ describe("connecting a Google Calendar", () => {
       status: "connected",
     });
     expect(done.text).not.toMatch(/access-1|refresh-1/);
+    const verifier = new URLSearchParams(calls[0]?.body).get("code_verifier") ?? "";
+    const challenge = createHash("sha256").update(verifier).digest("base64url");
+    expect(asked.searchParams.get("code_challenge"), "PKCE").toBe(challenge);
     const again = await call("POST", "/calendar/google/finish", "user-lead", { code: "c", state });
     expect(again.status, "a state works once").toBe(400);
   });
@@ -131,10 +138,11 @@ describe("connecting a Google Calendar", () => {
     expect(res.status).toBe(400);
   });
 
-  it("refuses an answer that Google does not accept, or that names no account", async () => {
+  it("refuses an answer that Google does not accept, or that is not complete", async () => {
     for (const reply of [
       { status: 400, body: GRANTED.body },
       { body: { ...GRANTED.body, id_token: undefined } },
+      { body: { ...GRANTED.body, refresh_token: undefined } },
     ]) {
       const state = stateOf(await start("user-dev"));
       replies["POST /token"] = reply;
@@ -203,6 +211,25 @@ describe("using a connected calendar", () => {
     expect(calls).toHaveLength(0);
     const status = await call("GET", "/calendar/google/status", "user-lead");
     expect(status.body.connection.status).toBe("revoked");
+  });
+
+  it("uses the calendar that the person connected while the old one was renewed", async () => {
+    await connect("user-lead", "2026-12-20T09:00:00.000Z");
+    for (const reply of [GRANTED, { status: 400, body: { error: "invalid_grant" } }]) {
+      await connect("user-lead", "2026-12-20T09:00:00.000Z");
+      replies["POST /token"] = { ...reply, meanwhile: () => connect("user-lead") };
+      calls = [];
+      await findTimes();
+      const read = calls.filter((sent) => sent.url.pathname.endsWith("/freeBusy"));
+      expect(read.map((sent) => sent.auth)).toEqual(["Bearer old-user-lead"]);
+    }
+  });
+
+  it("stops when the person disconnects while the access is renewed", async () => {
+    await connect("user-lead", "2026-12-20T09:00:00.000Z");
+    const meanwhile = () => call("POST", "/calendar/google/revoke", "user-lead");
+    replies["POST /token"] = { ...GRANTED, meanwhile };
+    expect((await findTimes()).body.participants[0].status).toBe("disconnected");
   });
 
   it("does not blame Google for a failure of the database", async () => {

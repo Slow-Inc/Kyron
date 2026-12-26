@@ -76,7 +76,7 @@ const KINDS: Record<
         .map((item) => toRecord("issue", item, item.state)),
   },
   commit: {
-    path: "commits?",
+    path: "commits",
     permission: "contents",
     read: (rows) =>
       (rows as Commit[]).map(({ sha, html_url, author, commit }) => ({
@@ -268,8 +268,9 @@ export function createGitHubApp({
           throw error;
         });
         if (token === null) return { items: [], nextPage: null };
+        const separator = path.includes("?") ? "&" : "?";
         const res = await call(
-          `/repos/${binding.fullName}/${path}&per_page=${PAGE_SIZE}&page=${page}`,
+          `/repos/${binding.fullName}/${path}${separator}per_page=${PAGE_SIZE}&page=${page}`,
           token,
         ).catch((error: unknown) => {
           // GitHub answers this way for the commits of a repository that is still empty.

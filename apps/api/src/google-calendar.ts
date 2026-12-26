@@ -123,6 +123,9 @@ export function createGoogleCalendar({
       if (scopes.length < ALLOWED_GOOGLE_CALENDAR_SCOPES.length) {
         throw new ConsentError("KYRON needs permission to read free time and to add events");
       }
+      if (!reply.refresh_token) {
+        throw new ConsentError("Google did not give lasting access, so allow it again");
+      }
       // It came straight from Google over TLS, so its signature does not need another check.
       const claims = JSON.parse(
         Buffer.from(reply.id_token?.split(".")[1] ?? "", "base64url").toString() || "{}",

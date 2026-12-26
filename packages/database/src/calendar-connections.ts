@@ -204,21 +204,26 @@ export async function assertActiveCalendarCredentials(
   const renewed = await refresh(tokens).catch((cause: unknown) => {
     throw new CalendarUnavailableError("Calendar access could not be renewed", { cause });
   });
-  await withUserContext(db, userId, (tx) =>
-    // Only while these are still the stored tokens: the person may have connected again meanwhile.
+  const saved = await withUserContext(db, userId, (tx) =>
     renewed
       ? tx.query(
           `UPDATE calendar_connections SET encrypted_tokens = $3
-           WHERE user_id = $1 AND provider = $2 AND encrypted_tokens = $4`,
+           WHERE user_id = $1 AND provider = $2 AND encrypted_tokens = $4
+           RETURNING id`,
           [userId, provider, encryptCalendarTokens(renewed, encryptionSecret), stored],
         )
       : tx.query(
           `UPDATE calendar_connections
            SET status = 'revoked', revoked_at = now(), encrypted_tokens = ''
-           WHERE user_id = $1 AND provider = $2 AND encrypted_tokens = $3`,
+           WHERE user_id = $1 AND provider = $2 AND encrypted_tokens = $3
+           RETURNING id`,
           [userId, provider, stored],
         ),
   );
+  // The person connected again or disconnected meanwhile, so only the stored tokens count.
+  if (saved.rows.length === 0) {
+    return assertActiveCalendarCredentials(db, userId, encryptionSecret, provider, refresh, now);
+  }
   if (!renewed) {
     throw new AccessDeniedError("Google Calendar access is not connected or has been revoked");
   }

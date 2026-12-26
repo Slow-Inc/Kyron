@@ -115,7 +115,7 @@ The folder also keeps its sample connections. Before you set up a real GitHub Ap
 
 1. In Google Cloud, create an OAuth client of the type "Web application" and add the web app's address with `/oauth/google/callback` as a redirect address. Google accepts `https://` addresses and, for this computer only, `http://127.0.0.1` or `http://localhost`. It does not accept `http://` with a network address.
 2. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GOOGLE_REDIRECT_URI` for the API and restart it. Outside development also set `KYRON_CALENDAR_ENCRYPTION_SECRET` to at least 32 random letters and digits, for example from `openssl rand -hex 32`. The API does not start without it. Keep it: if it changes, everyone must connect their calendar again.
-3. Open the web app at exactly the address in `GOOGLE_REDIRECT_URI`, including the port, and sign in there. The sign-in belongs to one address, so another address cannot finish the connection.
+3. Open the web app at exactly the address in `GOOGLE_REDIRECT_URI`, including the port, and sign in there. The sign-in belongs to one address, so another address cannot finish the connection. Run one API process: it remembers in memory who is on Google's page, and it books one meeting at a time. If it restarts while somebody is there, that person starts the connection again.
 4. Open เชื่อมต่อแอป > Google Calendar. Each person connects their own calendar and allows both permissions at Google.
 
 ## 4. Hosted Database (Supabase)

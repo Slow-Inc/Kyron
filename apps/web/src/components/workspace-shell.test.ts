@@ -1696,6 +1696,8 @@ describe("signing in with a password", () => {
     await fill("#login-password", "wrong");
     for (const [token, session, text] of [
       [() => new Response(null, { status: 400 }), {}, "อีเมลหรือรหัสผ่านไม่ถูกต้อง"],
+      [() => new Response(null, { status: 429 }), {}, "บ่อยเกินไป"],
+      [() => new Response(null, { status: 503 }), {}, "ระบบเข้าสู่ระบบขัดข้อง"],
       [{ access_token: "x" }, () => new Response(null, { status: 403 }), "ยังไม่ได้เพิ่มบัญชีนี้"],
       [{ access_token: "x" }, () => new Response(null, { status: 500 }), "เข้าสู่ระบบไม่สำเร็จ"],
       [() => Promise.reject(new TypeError("offline")), {}, "เชื่อมต่อ"],

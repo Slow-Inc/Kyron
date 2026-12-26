@@ -275,14 +275,7 @@ export async function rescheduleRequest(
     if (booking && (await withUserContext(db, actorUserId, isApproved))) {
       const loaded = await loadForBooking(db, actorUserId, projectId, requestId);
       if (loaded.req.booking_account_email) {
-        const calendar = await openOrganizerCalendar(db, loaded.req, booking).catch(
-          (error: unknown) => {
-            if (!(error instanceof AccessDeniedError)) throw error;
-            throw new UncertainBookingError(
-              "Connect the organizer's calendar again first, because it may have this meeting already",
-            );
-          },
-        );
+        const calendar = await openOrganizerCalendar(db, loaded.req, booking);
         const event = await findLostEvent(loaded, calendar, booking);
         if (event?.eventId) {
           await saveBooked(db, actorUserId, loaded, event.eventId);
@@ -620,7 +613,12 @@ function openOrganizerCalendar(
     options.refreshCalendarTokens,
     options.now,
   ).catch((error: unknown) => {
-    if (error instanceof AccessDeniedError) throw error;
+    if (error instanceof AccessDeniedError) {
+      if (!req.booking_account_email) throw error;
+      throw new UncertainBookingError(
+        "Connect the organizer's calendar again first, because it may have this meeting already",
+      );
+    }
     throw new UncertainBookingError("Unable to reach the organizer's calendar; retry later");
   });
 }
@@ -774,23 +772,28 @@ async function bookApprovedSchedulingRequestUnlocked(
     );
   }
 
-  // 2. Look for an event of this booking BEFORE anything else, even when the request has expired:
-  // the reply to an earlier try may have been lost. This prevents duplicates.
-  const organizerCreds = await openOrganizerCalendar(db, req, options);
-  const lostBooking = await findLostBooking(db, actorUserId, loaded, organizerCreds, options);
-  if (lostBooking) return lostBooking;
-
-  const nowMs = (options.now ? options.now() : new Date()).getTime();
-  if (nowMs > Date.parse(toIso(req.expires_at))) {
-    throw new ConflictError("Scheduling request has expired and cannot be booked");
-  }
   const slotStartIso = toIso(req.slot_start);
   const slotEndIso = toIso(req.slot_end);
   const slotStartMs = Date.parse(slotStartIso);
   const slotEndMs = Date.parse(slotEndIso);
-  if (nowMs >= slotStartMs) {
-    throw new ConflictError("The meeting time has already begun");
-  }
+  const assertNotTooLate = () => {
+    const nowMs = (options.now ? options.now() : new Date()).getTime();
+    if (nowMs > Date.parse(toIso(req.expires_at))) {
+      throw new ConflictError("Scheduling request has expired and cannot be booked");
+    }
+    if (nowMs >= slotStartMs) {
+      throw new ConflictError("The meeting time has already begun");
+    }
+  };
+
+  // 2. Look for the event of an earlier try BEFORE anything else, even when the request has
+  // expired: the reply may have been lost. This prevents duplicates.
+  if (!req.booking_account_email) assertNotTooLate();
+  const organizerCreds = await openOrganizerCalendar(db, req, options);
+  const lostBooking = await findLostBooking(db, actorUserId, loaded, organizerCreds, options);
+  if (lostBooking) return lostBooking;
+
+  assertNotTooLate();
 
   // 3. Recheck free/busy availability for organizer and every participant right before booking.
   const checkCalendar = async (participantId: string): Promise<"free" | "busy" | "unreadable"> => {

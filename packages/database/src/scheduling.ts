@@ -240,7 +240,6 @@ export async function rescheduleRequest(
         `Stale scheduling request version (expected ${req.version}, got ${input.expectedVersion})`,
       );
     }
-    await assertAllAreMembers(tx, req);
     return req;
   };
   const move = (triedAccount: SchedulingRequestRow["booking_account_email"]) =>
@@ -249,6 +248,7 @@ export async function rescheduleRequest(
       if (req.booking_account_email !== triedAccount) {
         throw new ConflictError("Somebody is booking this request right now");
       }
+      await assertAllAreMembers(tx, req);
       // A new booking key, so that booking never finds an event of the old time.
       const updated = await tx.query<SchedulingRequestRow>(
         `UPDATE scheduling_requests
@@ -282,7 +282,7 @@ export async function rescheduleRequest(
         );
       }
       const loaded = await loadForBooking(db, actorUserId, projectId, requestId);
-      const calendar = await openOrganizerCalendar(db, loaded.req, booking);
+      const calendar = await openOrganizerCalendar(db, actorUserId, loaded.req, booking);
       const event = await findLostEvent(loaded, calendar, booking);
       if (event?.eventId) {
         await saveBooked(db, actorUserId, loaded, event.eventId);
@@ -605,25 +605,42 @@ function loadForBooking(
   });
 }
 
-/** Nobody who left the project gets an invitation, and their calendar is not used any more. */
-async function assertAllAreMembers(tx: SqlExecutor, req: SchedulingRequestRow): Promise<void> {
-  const people = new Set([req.organizer_id, ...req.participant_ids]);
+async function areMembers(
+  tx: SqlExecutor,
+  projectId: string,
+  userIds: readonly string[],
+): Promise<boolean> {
+  const people = new Set(userIds);
   const members = await tx.query<{ user_id: string }>(
     `SELECT DISTINCT user_id FROM project_memberships
      WHERE project_id = $1 AND user_id = ANY($2::text[]) AND revoked_at IS NULL`,
-    [req.project_id, [...people]],
+    [projectId, [...people]],
   );
-  if (members.rows.length < people.size) {
+  return members.rows.length === people.size;
+}
+
+/** Nobody who left the project gets an invitation. Look for the event of an earlier try first. */
+async function assertAllAreMembers(tx: SqlExecutor, req: SchedulingRequestRow): Promise<void> {
+  if (!(await areMembers(tx, req.project_id, [req.organizer_id, ...req.participant_ids]))) {
     throw new ConflictError("Somebody in this request has left the project; create a new request");
   }
 }
 
-/** The calendar that holds the event. */
-function openOrganizerCalendar(
+/** The calendar that holds the event, while its owner is in the project. */
+async function openOrganizerCalendar(
   db: SqlExecutor,
+  actorUserId: string,
   req: SchedulingRequestRow,
   options: BookingOptions,
 ): Promise<ActiveCalendar> {
+  const isMember = await withUserContext(db, actorUserId, (tx) =>
+    areMembers(tx, req.project_id, [req.organizer_id]),
+  );
+  if (!isMember) {
+    throw new ConflictError(
+      "The organizer has left the project; their calendar may already have this meeting",
+    );
+  }
   return assertActiveCalendarCredentials(
     db,
     req.organizer_id,
@@ -794,13 +811,12 @@ async function bookApprovedSchedulingRequestUnlocked(
     );
   }
 
-  await withUserContext(db, actorUserId, (tx) => assertAllAreMembers(tx, req));
-
   const slotStartIso = toIso(req.slot_start);
   const slotEndIso = toIso(req.slot_end);
   const slotStartMs = Date.parse(slotStartIso);
   const slotEndMs = Date.parse(slotEndIso);
-  const assertNotTooLate = () => {
+  const assertCanBook = async () => {
+    await withUserContext(db, actorUserId, (tx) => assertAllAreMembers(tx, req));
     const nowMs = (options.now ? options.now() : new Date()).getTime();
     if (nowMs > Date.parse(toIso(req.expires_at))) {
       throw new ConflictError("Scheduling request has expired and cannot be booked");
@@ -811,13 +827,13 @@ async function bookApprovedSchedulingRequestUnlocked(
   };
 
   // 2. Look for the event of an earlier try BEFORE anything else, even when the request has
-  // expired: the reply may have been lost. This prevents duplicates.
-  if (!req.booking_account_email) assertNotTooLate();
-  const organizerCreds = await openOrganizerCalendar(db, req, options);
+  // expired or somebody has left: the reply may have been lost. This prevents duplicates.
+  if (!req.booking_account_email) await assertCanBook();
+  const organizerCreds = await openOrganizerCalendar(db, actorUserId, req, options);
   const lostBooking = await findLostBooking(db, actorUserId, loaded, organizerCreds, options);
   if (lostBooking) return lostBooking;
 
-  assertNotTooLate();
+  await assertCanBook();
 
   // 3. Recheck free/busy availability for organizer and every participant right before booking.
   const checkCalendar = async (participantId: string): Promise<"free" | "busy" | "unreadable"> => {

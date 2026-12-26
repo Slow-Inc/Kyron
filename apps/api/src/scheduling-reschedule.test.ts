@@ -21,6 +21,8 @@ let unreadable: string[] = [];
 let isDeleted = false;
 /** What another API process does while this one asks Google. */
 let meanwhile = async () => {};
+/** What it does while Google creates the event. */
+let whileCreating = async () => {};
 const app = buildApp(parseApiConfig({ KYRON_ENV: "test", KYRON_SESSION_SECRET: SECRET }), {
   db,
   sessionSecret: SECRET,
@@ -49,6 +51,7 @@ const app = buildApp(parseApiConfig({ KYRON_ENV: "test", KYRON_SESSION_SECRET: S
     createEvent: async ({ bookingKey }) => {
       createCalls += 1;
       events.add(bookingKey);
+      await whileCreating();
       if (google === "loses replies") throw new Error("Google's reply was lost");
       return { eventId: "event-1" };
     },
@@ -290,13 +293,13 @@ describe("a calendar that cannot be read", () => {
   });
 });
 
-describe("somebody who has left the project", () => {
-  const setLeft = (userId: string, hasLeft: boolean) =>
-    db.query(
-      "UPDATE project_memberships SET revoked_at = CASE WHEN $2 THEN now() END WHERE user_id = $1",
-      [userId, hasLeft],
-    );
+const setLeft = (userId: string, hasLeft: boolean) =>
+  db.query(
+    "UPDATE project_memberships SET revoked_at = CASE WHEN $2 THEN now() END WHERE user_id = $1",
+    [userId, hasLeft],
+  );
 
+describe("somebody who has left the project", () => {
   it("gets no event, and no event is made in their calendar", async () => {
     for (const userId of ["user-org", "user-dev"]) await connect(userId);
     const id = await createId();
@@ -340,6 +343,7 @@ describe("a booking whose reply was lost", () => {
     isBusy = false;
     isDeleted = false;
     meanwhile = async () => {};
+    whileCreating = async () => {};
   });
   const statusOf = async (id: string) =>
     (await db.query("SELECT status FROM scheduling_requests WHERE id = $1", [id])).rows[0];
@@ -388,6 +392,49 @@ describe("a booking whose reply was lost", () => {
     await withoutCalendar.close();
     expect(moved.statusCode).toBe(502);
     expect(await statusOf(id)).toEqual({ status: "approved" });
+  });
+
+  it("is still found after a participant has left the project", async () => {
+    for (const path of ["book", "reschedule"]) {
+      const id = await loseReply();
+      await setLeft("user-dev", true);
+      const res = await post("user-org", `/${id}/${path}`, { expectedVersion: 2, ...NEW_SLOT });
+      await setLeft("user-dev", false);
+      expect(res.status, path).toBe(path === "book" ? 200 : 409);
+      expect(await statusOf(id), path).toEqual({ status: "booked" });
+      now = new Date("2026-12-20T10:00:00.000Z");
+    }
+  });
+
+  it("is not looked for in the calendar of an organizer who has left", async () => {
+    const id = await loseReply();
+    await setLeft("user-org", true);
+    for (const path of ["book", "reschedule"]) {
+      const res = await post("user-lead", `/${id}/${path}`, { expectedVersion: 2, ...NEW_SLOT });
+      expect(res).toMatchObject({
+        status: 409,
+        error: expect.stringContaining("may already have"),
+      });
+    }
+    await setLeft("user-org", false);
+    expect(await statusOf(id)).toEqual({ status: "approved" });
+  });
+
+  it("does not replace what another process saved while Google created the event", async () => {
+    for (const userId of ["user-org", "user-dev"]) await connect(userId);
+    for (const change of ["booking_key = id", "status = 'booked', external_event_id = 'other'"]) {
+      const id = await createId();
+      await post("user-dev", `/${id}/respond`, { action: "accept", expectedVersion: 1 });
+      whileCreating = async () => {
+        await db.query(`UPDATE scheduling_requests SET ${change} WHERE id = $1`, [id]);
+      };
+      expect((await post("user-org", `/${id}/book`)).status, change).toBe(502);
+      const saved = await db.query(
+        "SELECT external_event_id FROM scheduling_requests WHERE id = $1 AND external_event_id = 'event-1'",
+        [id],
+      );
+      expect(saved.rows, change).toEqual([]);
+    }
   });
 
   it("is not booked late when there is no event after all", async () => {
@@ -447,11 +494,11 @@ describe("a booking whose reply was lost", () => {
       outcome: "conflict",
       conflictingParticipants: [],
     });
+    await connect("user-org", "private@example.com");
     const body = { expectedVersion: 3, ...NEW_SLOT };
     expect((await post("user-org", `/${id}/reschedule`, body)).status).toBe(200);
     await post("user-dev", `/${id}/respond`, { action: "accept", expectedVersion: 4 });
     isDeleted = false;
-    await connect("user-org", "private@example.com");
     expect((await post("user-org", `/${id}/book`)).status).toBe(201);
   });
 

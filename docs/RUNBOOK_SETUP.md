@@ -118,6 +118,8 @@ The folder also keeps its sample connections. Before you set up a real GitHub Ap
 3. Open the web app at exactly the address in `GOOGLE_REDIRECT_URI`, including the port, and sign in there. The sign-in belongs to one address, so another address cannot finish the connection. Run one API process: it remembers in memory who is on Google's page, and it books one meeting at a time. If it restarts while somebody is there, that person starts the connection again.
 4. Open เชื่อมต่อแอป > Google Calendar. Each person connects their own calendar and allows both permissions at Google. Do this in a browser: the Windows app opens Google in the browser, where the person is not signed in to KYRON, so the connection cannot finish there.
 
+When a booking ends without an answer from Google, the request goes on only with the same Google account and with the Google settings of step 2 in place. If that account cannot be used any more, or the organizer has left the project, ask the organizer whether the meeting is in that calendar. Create a new request only if it is not there.
+
 ## 4. Hosted Database (Supabase)
 
 Use a Supabase project that only KYRON uses. Set `DATABASE_URL` in the shell, then run:

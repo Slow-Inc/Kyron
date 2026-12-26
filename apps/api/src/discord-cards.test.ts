@@ -15,6 +15,8 @@ import { type Client, DiscordAPIError } from "discord.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "./app.ts";
 import { createDiscordBot, createSchedulingCardTransport } from "./discord-bot.ts";
+import { COLORS } from "./discord-messages.ts";
+import { partsOf, textOf } from "./discord-test-text.ts";
 
 const BOT = "900000000000000001";
 const DEV = "100000000000000002";
@@ -29,12 +31,12 @@ interface Button {
   label: string;
 }
 interface Sent {
-  content: string;
-  flags: number;
   nonce: string;
   enforce_nonce: boolean;
   allowed_mentions: object;
-  components: { components: Button[] }[];
+  flags: number;
+  content?: string;
+  components: { accent_color?: number }[];
 }
 
 let db: PGlite;
@@ -85,7 +87,8 @@ const calls = (method: "post" | "patch", route: RegExp) =>
 const cards = () => calls("post", /^\/channels\/\d+\/messages$/);
 const cardOf = (account: string) =>
   cards().find(({ path }) => path === `/channels/7${account}/messages`)?.body;
-const buttons = (sent?: Sent) => sent?.components.flatMap((row) => row.components) ?? [];
+const buttons = (sent?: Sent) =>
+  partsOf(sent).filter((part): part is Button => "custom_id" in part);
 
 const propose = (rest: Partial<CreateSchedulingRequest> = {}) =>
   createSchedulingRequest(db, "user-lead", "proj-alpha", {
@@ -248,12 +251,35 @@ describe("sending a scheduling card (#107)", () => {
     ).toEqual([`/channels/7${LEAD}/messages`, `/channels/7${DEV}/messages`]);
     const card = cards()[0]?.body;
     for (const text of ["Security review", "Atlas Auth", "Mina", "รอตอบรับ"]) {
-      expect(card?.content).toContain(text);
+      expect(textOf(card)).toContain(text);
     }
     // Discord shows this in the reader's own time zone.
-    expect(card?.content).toContain(`<t:${Date.parse("2099-12-22T14:00:00.000Z") / 1000}:F>`);
+    expect(textOf(card)).toContain(`<t:${Date.parse("2099-12-22T14:00:00.000Z") / 1000}:F> ถึง`);
     expect(buttons(card).map(({ label }) => label)).toEqual(["ตอบรับ", "ขอคุยเพิ่ม", "ปฏิเสธ"]);
-    expect(card).toMatchObject({ enforce_nonce: true, allowed_mentions: { parse: [] }, flags: 4 });
+    // Discord already shows the bot's picture beside its name.
+    expect(partsOf(card).some((part) => "media" in part)).toBe(false);
+    // 32768 is the flag that turns on the parts of the card.
+    expect(card).toMatchObject({
+      flags: 32768,
+      enforce_nonce: true,
+      allowed_mentions: { parse: [] },
+    });
+  });
+
+  it("shows the day of the end only when it is another day, and the last day to answer", async () => {
+    const stamp = (iso: string, style: string) =>
+      `<t:${Math.floor(Date.parse(iso) / 1000)}:${style}>`;
+    const slotStart = "2099-12-22T14:00:00.000Z";
+    const expiresAt = inHours(24);
+    for (const [slotEnd, style] of [
+      ["2099-12-22T15:00:00.000Z", "t"],
+      ["2099-12-24T15:00:00.000Z", "F"],
+    ] as const) {
+      await deliver((await propose({ slotEnd, expiresAt })).id);
+      expect(textOf(cards().at(-1)?.body)).toContain(
+        `\n${stamp(slotStart, "F")} ถึง ${stamp(slotEnd, style)}\nตอบภายใน ${stamp(expiresAt, "f")}\n`,
+      );
+    }
   });
 
   it("sends a card once, and tries a failed one again with the same nonce", async () => {
@@ -352,18 +378,16 @@ describe("sending a scheduling card (#107)", () => {
   });
 
   it("does not let a title or a name hide a link or add a line", async () => {
-    const trick = `[free gift](https://evil.example)\nสถานะ: จองแล้ว @everyone ${"ก".repeat(3000)}`;
+    const trick = `[free gift](https://evil.example)\n**จองแล้ว** @everyone ${"ก".repeat(3000)}`;
     await db.query(`UPDATE projects SET name = $1`, [trick]);
     await db.query(`UPDATE users SET display_name = $1`, [trick]);
     const { id } = await propose({ title: trick });
     await deliver(id);
-    const content = cards()[0]?.body.content ?? "";
+    const content = textOf(cards()[0]?.body);
     expect(content.match(/free gift/g)).toHaveLength(3);
     expect(content).not.toMatch(/(?<!\\)\]\(/);
-    expect(content.split("\n").filter((line) => line.startsWith("สถานะ:"))).toEqual([
-      "สถานะ: รอตอบรับ",
-    ]);
-    expect(content.length).toBeLessThan(2000);
+    expect(content.split("\n").filter((line) => line.startsWith("**"))).toEqual(["**รอตอบรับ**"]);
+    expect(content.length).toBeLessThan(4000);
   });
 
   it("has no buttons when there is nothing left to answer", async () => {
@@ -373,12 +397,24 @@ describe("sending a scheduling card (#107)", () => {
       expectedVersion: 1,
     });
     await deliver(id);
-    expect(cards()[0]?.body.content).toContain("สถานะ: ตอบรับครบแล้ว รอจอง");
+    expect(textOf(cards()[0]?.body)).toContain("**ตอบรับครบแล้ว รอจอง**");
+    expect(textOf(cards()[0]?.body)).not.toContain("ตอบภายใน");
     expect(buttons(cards()[0]?.body)).toEqual([]);
   });
 });
 
 describe("answering a scheduling card (#107)", () => {
+  it("says that the time is over for a request that nobody booked", async () => {
+    const { id } = await propose();
+    await deliver(id);
+    await db.exec(`UPDATE scheduling_requests
+      SET status = 'approved', expires_at = now() - interval '1 minute'`);
+    const { result } = await click(cardOf(DEV), "ตอบรับ");
+    await vi.waitFor(() => expect(result().card).toBeDefined());
+    expect(textOf(result().card)).toContain("**หมดเวลาตอบ**");
+    expect(result().card?.components[0]?.accent_color).toBeUndefined();
+  });
+
   it("records an acceptance and shows the new status without buttons", async () => {
     const { id } = await propose();
     await deliver(id);
@@ -386,13 +422,27 @@ describe("answering a scheduling card (#107)", () => {
     await vi.waitFor(() => expect(result().card).toBeDefined());
 
     expect(result().first?.type).toBe(6);
-    expect(result().card?.content).toContain("สถานะ: ตอบรับครบแล้ว รอจอง");
-    expect(result().card?.content).toContain("คำตอบของคุณ: ตอบรับ");
-    expect(result().card?.components).toEqual([]);
+    expect(textOf(result().card)).toContain("**ตอบรับครบแล้ว รอจอง**");
+    expect(textOf(result().card)).toContain("คุณเลือกตอบรับ");
+    expect(buttons(result().card)).toEqual([]);
+    expect(result().card?.content).toBeUndefined();
+    // The colour follows the status.
+    expect(cardOf(DEV)?.components[0]?.accent_color).toBeUndefined();
+    expect(result().card?.components[0]?.accent_color).toBe(COLORS.success);
     expect(await requestNow(id)).toMatchObject({
       status: "approved",
       responses: [{ actorUserId: "user-dev", action: "accept" }],
     });
+  });
+
+  it("clears the text of a card from before this design, which Discord does not allow beside the parts", async () => {
+    await deliver((await propose()).id);
+    const card = cardOf(DEV);
+    const { result } = await click(card && { ...card, content: "Security review" }, "ตอบรับ");
+    await vi.waitFor(() => expect(result().card).toBeDefined());
+    // discord.js sends its `null` as an empty text.
+    expect(result().card).toMatchObject({ content: "" });
+    expect(textOf(result().card)).toContain("**ตอบรับครบแล้ว รอจอง**");
   });
 
   it("takes a click after the bot started again", async () => {
@@ -419,8 +469,8 @@ describe("answering a scheduling card (#107)", () => {
 
     const { result } = await sendForm(form?.data?.custom_id, "ติดประชุมลูกค้า");
     await vi.waitFor(() => expect(result().card).toBeDefined());
-    expect(result().card?.content).toContain("คำตอบของคุณ: ปฏิเสธ");
-    expect(result().card?.components).toEqual([]);
+    expect(textOf(result().card)).toContain("คุณเลือกปฏิเสธ");
+    expect(buttons(result().card)).toEqual([]);
     expect(await requestNow(id)).toMatchObject({
       status: "declined",
       responses: [{ actorUserId: "user-dev", action: "decline", reason: "ติดประชุมลูกค้า" }],
@@ -437,8 +487,8 @@ describe("answering a scheduling card (#107)", () => {
     await db.exec(`UPDATE scheduling_requests SET ${change}${limit}`);
     const { result } = await click(cardOf(DEV), "ตอบรับ");
     await vi.waitFor(() => expect(result().card).toBeDefined());
-    expect(result().card?.content).toContain(`สถานะ: ${status}`);
-    expect(result().card?.components).toEqual([]);
+    expect(textOf(result().card)).toContain(`**${status}**`);
+    expect(buttons(result().card)).toEqual([]);
     expect(await requestNow(id)).toMatchObject({ responses: [] });
   });
 
@@ -463,7 +513,8 @@ describe("answering a scheduling card (#107)", () => {
     const customId = buttons(cardOf(DEV))[2]?.custom_id;
     const { result } = await sendForm(customId, "   ");
     await vi.waitFor(() => expect(result().note).toBeDefined());
-    expect(result().note).toMatchObject({ content: expect.stringContaining("เหตุผล"), flags: 64 });
+    expect(textOf(result().note)).toContain("เหตุผล");
+    expect(result().note?.flags).toBe(32768 | 64);
     expect(result().card).toBeUndefined();
     expect(await requestNow(id)).toMatchObject({ status: "pending", responses: [] });
   });
@@ -473,9 +524,9 @@ describe("answering a scheduling card (#107)", () => {
     await deliver(id);
     const { result } = await click(cardOf(DEV), "ตอบรับ");
     await vi.waitFor(() => expect(result().card).toBeDefined());
-    expect(result().card?.content).toContain("สถานะ: รอตอบรับ");
-    expect(result().card?.content).toContain("คำตอบของคุณ: ตอบรับ");
-    expect(result().card?.components).toEqual([]);
+    expect(textOf(result().card)).toContain("**รอตอบรับ**");
+    expect(textOf(result().card)).toContain("คุณเลือกตอบรับ");
+    expect(buttons(result().card)).toEqual([]);
     expect(await requestNow(id)).toMatchObject({ status: "pending", version: 1 });
   });
 
@@ -491,7 +542,7 @@ describe("answering a scheduling card (#107)", () => {
 
     const { result } = await sendForm(buttons(card)[2]?.custom_id, "เปลี่ยนใจ");
     await vi.waitFor(() => expect(result().card).toBeDefined());
-    expect(result().card?.content).toContain("คำตอบของคุณ: ตอบรับ");
+    expect(textOf(result().card)).toContain("คุณเลือกตอบรับ");
     expect(await requestNow(id)).toEqual(before);
   });
 
@@ -501,8 +552,8 @@ describe("answering a scheduling card (#107)", () => {
     await db.exec(`UPDATE scheduling_requests SET expires_at = now() - interval '1 minute'`);
     const { result } = await click(cardOf(DEV), "ตอบรับ");
     await vi.waitFor(() => expect(result().card).toBeDefined());
-    expect(result().card?.content).toContain("สถานะ: หมดเวลาตอบ");
-    expect(result().card?.components).toEqual([]);
+    expect(textOf(result().card)).toContain("**หมดเวลาตอบ**");
+    expect(buttons(result().card)).toEqual([]);
     expect(await requestNow(id)).toMatchObject({ status: "pending", responses: [] });
   });
 
@@ -518,10 +569,10 @@ describe("answering a scheduling card (#107)", () => {
     const card = cardOf(DEV);
     const { result } = await click(card, "ตอบรับ");
     await vi.waitFor(() => expect(result().card).toBeDefined());
-    expect(result().card?.content).toContain("สถานะ: ปฏิเสธ");
-    expect(result().card?.content).not.toContain("Busy");
-    expect(result().card?.content).not.toContain("คำตอบของคุณ");
-    expect(result().card?.components).toEqual([]);
+    expect(textOf(result().card)).toContain("**ปฏิเสธ**");
+    expect(textOf(result().card)).not.toContain("Busy");
+    expect(textOf(result().card)).not.toContain("คุณเลือก");
+    expect(buttons(result().card)).toEqual([]);
     expect(await requestNow(id)).toEqual(before);
   });
 
@@ -556,12 +607,12 @@ describe("answering a scheduling card (#107)", () => {
     await db.exec(change);
     const { result } = await click(card, "ตอบรับ", { account });
     await vi.waitFor(() => expect(result().note).toBeDefined());
-    expect(result().note?.flags).toBe(64);
+    expect(result().note?.flags).toBe(32768 | 64);
     // An account without a link can do something about it, so it gets another text.
-    expect(result().note?.content).toContain(
+    expect(textOf(result().note)).toContain(
       account === OTHER ? "ยังไม่ได้เชื่อมกับ KYRON" : "ใช้กับบัญชีของคุณไม่ได้",
     );
-    expect(result().note?.content).not.toMatch(/Security review|Atlas/);
+    expect(textOf(result().note)).not.toMatch(/Security review|Atlas/);
     expect(result().card).toBeUndefined();
     expect(await requestNow(id)).toMatchObject({ status: "pending", responses: [] });
   });
@@ -575,7 +626,7 @@ describe("answering a scheduling card (#107)", () => {
       data: { component_type: 2, custom_id: `kyron-card:accept:${inbox?.id}` },
     });
     await vi.waitFor(() => expect(result().note).toBeDefined());
-    expect(result().note?.content).toContain("ใช้กับบัญชีของคุณไม่ได้");
+    expect(textOf(result().note)).toContain("ใช้กับบัญชีของคุณไม่ได้");
     expect(await requestNow(id)).toMatchObject({ status: "pending", responses: [] });
   });
 
@@ -590,7 +641,7 @@ describe("answering a scheduling card (#107)", () => {
     `);
     const { result } = await click(cardOf(DEV), "ตอบรับ");
     await vi.waitFor(() => expect(result().note).toBeDefined());
-    expect(result().note?.content).toContain("ใช้กับบัญชีของคุณไม่ได้");
+    expect(textOf(result().note)).toContain("ใช้กับบัญชีของคุณไม่ได้");
     expect(result().card).toBeUndefined();
     expect(await requestNow(id)).toMatchObject({ status: "approved" });
   });
@@ -603,7 +654,7 @@ describe("answering a scheduling card (#107)", () => {
     const { result } = await click(cardOf(DEV), "ตอบรับ");
     await vi.waitFor(() => expect(result().note).toBeDefined());
     query.mockRestore();
-    expect(result().note?.content).toContain("ลองใหม่");
+    expect(textOf(result().note)).toContain("ลองใหม่");
     expect(result().card).toBeUndefined();
     expect(JSON.stringify(log.mock.calls)).toContain("scheduling card");
     expect(JSON.stringify([result().note, log.mock.calls])).not.toMatch(/secret-detail|token/);
@@ -621,7 +672,7 @@ describe("answering a scheduling card (#107)", () => {
     const { result } = await click(cardOf(DEV), "ตอบรับ");
     await vi.waitFor(() => expect(result().note ?? result().card).toBeDefined());
     failing.mockRestore();
-    expect(result().note?.content).toContain("ลองใหม่");
+    expect(textOf(result().note)).toContain("ลองใหม่");
     expect(result().card).toBeUndefined();
     expect(JSON.stringify(log.mock.calls)).not.toContain("secret-detail");
     expect(await requestNow(id)).toMatchObject({ status: "pending", responses: [] });

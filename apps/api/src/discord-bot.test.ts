@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import { PGlite } from "@electric-sql/pglite";
 import { applyMigrations, createDiscordLinkCode, resolveUserByIdentity } from "@kyron/database";
 import {
+  ApplicationCommandOptionType,
   ChannelType,
   Events,
   GatewayIntentBits,
@@ -16,6 +17,7 @@ import {
   handleInteraction,
   loginDiscordBot,
 } from "./discord-bot.ts";
+import { textOf } from "./discord-test-text.ts";
 
 let db: PGlite;
 
@@ -41,7 +43,7 @@ function command(
     isAutocomplete: () => false,
     isChatInputCommand: () => true,
     deferReply: vi.fn(async () => {}),
-    editReply: vi.fn(async (_reply: { content: string }) => {}),
+    editReply: vi.fn(async (_reply: object) => {}),
     respond: vi.fn(async () => {}),
     ...rest,
   };
@@ -54,7 +56,7 @@ const replyTo = async (interaction: ReturnType<typeof command>) => {
   await interaction.send();
   // Discord hides the reply from everyone else only when the first answer asks for it.
   expect(interaction.deferReply).toHaveBeenCalledWith({ flags: 64 });
-  return interaction.editReply.mock.calls[0]?.[0].content;
+  return textOf(interaction.editReply.mock.calls[0]?.[0]);
 };
 const connect = (rest: Record<string, unknown> = {}) =>
   command("kyron-channel", {
@@ -104,6 +106,28 @@ describe("Discord commands from Discord to KYRON (#107)", () => {
       "ยกเลิก",
     );
     expect(await channels()).toEqual([]);
+  });
+
+  it("explains every command to anyone, anywhere, even when the database does not work", async () => {
+    await db.exec(`DROP TABLE user_identities CASCADE`);
+    const help = await replyTo(
+      command("kyron-help", {
+        user: { id: "disc-nobody" },
+        channel: null,
+        memberPermissions: null,
+      }),
+    );
+    for (const { name, options = [] } of DISCORD_COMMANDS) {
+      if (name === "kyron-help") continue;
+      const parts = options.filter(({ type }) => type === ApplicationCommandOptionType.Subcommand);
+      const usages = parts.length ? parts.map((part) => `/${name} ${part.name}`) : [`/${name}`];
+      for (const usage of usages) expect(help).toContain(`\`${usage}\``);
+    }
+    expect(help).toContain("`@KYRON`");
+    // Without a place where it works, Discord offers it in direct messages too.
+    expect(DISCORD_COMMANDS.find(({ name }) => name === "kyron-help")).not.toHaveProperty(
+      "contexts",
+    );
   });
 
   it("connects only a server text channel that the sender manages", async () => {
@@ -161,9 +185,9 @@ describe("Discord commands from Discord to KYRON (#107)", () => {
     try {
       const create = vi.fn(async (_command: { name: string }) => {});
       bot.emit(Events.ClientReady, { application: { commands: { create } } } as never);
-      await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(3));
+      await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(4));
       const names = create.mock.calls.map(([item]) => item.name);
-      expect(names).toEqual(["kyron", "kyron-link", "kyron-channel"]);
+      expect(names).toEqual(["kyron", "kyron-help", "kyron-link", "kyron-channel"]);
 
       const wrongCode = command("kyron-link", { options: { code: "nope" } });
       bot.emit(Events.InteractionCreate, wrongCode as unknown as Interaction);
@@ -245,6 +269,7 @@ describe("Discord commands from Discord to KYRON (#107)", () => {
     const project = { name: "project", required: true, autocomplete: true };
     expect(DISCORD_COMMANDS).toMatchObject([
       { name: "kyron", contexts: [0], options: [{ name: "question", required: true }] },
+      { name: "kyron-help" },
       { name: "kyron-link", options: [{ name: "code", required: true }] },
       {
         name: "kyron-channel",

@@ -1527,6 +1527,25 @@ describe("changing the page", () => {
     await click(button(title));
   };
 
+  it("counts the parts of a found document from one", async () => {
+    const hit = {
+      passageId: "ps1",
+      title: "Webhook notes",
+      revisionNumber: 2,
+      passageIndex: 0,
+      snippet: "Signed",
+      hybridScore: 1,
+      embeddingVersion: "v1",
+      sourceLocator: "doc:notes",
+      passageLocator: "doc:notes#p=0",
+    };
+    api["GET /documents/search"] = { hits: [hit], searchMode: "lexical", embeddingVersion: "v1" };
+    await signIn("knowledge");
+    await fill("#document-search", "webhook");
+    await click(button("ค้นหาเอกสาร", main()));
+    expect(main().textContent).toContain("รุ่น 2 ส่วนที่ 1");
+  });
+
   it("keeps the search, its hits and the chosen evidence", async () => {
     api["GET /documents/search"] = { hits: [], searchMode: "lexical", embeddingVersion: "KEPT" };
     api["GET /documents/revisions"] = {

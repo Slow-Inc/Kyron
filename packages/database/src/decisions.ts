@@ -28,6 +28,7 @@ interface DecisionRow {
   source_locators: string[];
   status: string;
   reviewer_id: string | null;
+  reviewer_name?: string | null;
   effective_at: Date | string | null;
   superseded_by_id: string | null;
   superseded_at: Date | string | null;
@@ -98,6 +99,7 @@ function mapDecision(row: DecisionRow): DecisionRecord {
     sourceLocators: Array.isArray(row.source_locators) ? row.source_locators : [],
     status: row.status,
     reviewerId: row.reviewer_id,
+    reviewerName: row.reviewer_name ?? undefined,
     effectiveAt: toIso(row.effective_at),
     supersededById: row.superseded_by_id,
     supersededAt: toIso(row.superseded_at),
@@ -413,7 +415,8 @@ export async function listProjectDecisions(
     const result = await tx.query<DecisionRow>(
       `SELECT id, project_id, decision_key, revision_number, title, decision, rationale,
               alternatives, source_locators, status, reviewer_id, effective_at,
-              superseded_by_id, superseded_at, created_by, created_at
+              superseded_by_id, superseded_at, created_by, created_at,
+              (SELECT display_name FROM users WHERE users.id = reviewer_id) AS reviewer_name
        FROM decisions
        WHERE ${filter}
        ORDER BY decision_key ASC, revision_number ASC`,

@@ -8,9 +8,20 @@ import {
   resolveUserByIdentity,
   type SqlExecutor,
 } from "@kyron/database";
+import {
+  type BotMessage,
+  boxMessage,
+  LINE,
+  notice,
+  textBlock,
+  toPlainText,
+} from "./discord-messages.ts";
 
 export type DiscordCommand =
-  { name: "link"; code: string } | { name: "connect"; projectId: string } | { name: "disconnect" };
+  | { name: "help" }
+  | { name: "link"; code: string }
+  | { name: "connect"; projectId: string }
+  | { name: "disconnect" };
 
 /** What Discord itself reported about a command. Nothing here is typed by the person but `command`. */
 export interface DiscordCommandEvent {
@@ -21,43 +32,101 @@ export interface DiscordCommandEvent {
   command: DiscordCommand;
 }
 
-export const LINK_FIRST =
-  "บัญชี Discord นี้ยังไม่ได้เชื่อมกับ KYRON ขอรหัสที่หน้าเริ่มต้นใช้งานบนเว็บ แล้วใช้คำสั่ง /kyron-link";
+export const LINK_FIRST = notice(
+  "info",
+  "เชื่อมบัญชีก่อนใช้งาน",
+  "บัญชี Discord นี้ยังไม่ได้เชื่อมกับ KYRON ขอรหัสที่หน้าเริ่มต้นใช้งานบนเว็บ แล้วใช้คำสั่ง `/kyron-link`",
+);
 
-export const TEXT_CHANNEL_ONLY = "ใช้คำสั่งนี้ได้เฉพาะในห้องข้อความของ server ที่ KYRON bot มองเห็น";
+export const TEXT_CHANNEL_ONLY = notice(
+  "warning",
+  "ใช้ตรงนี้ไม่ได้",
+  "ใช้ได้เฉพาะในห้องข้อความของ server ที่ KYRON มองเห็น",
+);
+
+/** How to use the bot. A command that is added to the bot needs a line here. */
+const HELP = boxMessage([
+  textBlock("### วิธีใช้ KYRON\nถามเรื่องงาน GitHub มติ และเอกสารของโครงการได้ คำตอบมีแหล่งอ้างอิงให้เปิดตรวจ"),
+  LINE,
+  textBlock(
+    [
+      "**ถามเรื่องโครงการ** ในห้องที่ผูกกับโครงการแล้ว",
+      "`/kyron` ตามด้วยคำถาม คำตอบเห็นเฉพาะคุณ",
+      "`@KYRON` ตามด้วยคำถาม ทุกคนในห้องเห็นคำตอบ ให้เลือกชื่อที่มีป้าย APP",
+      "-# แบบ @KYRON จะได้คำตอบเมื่อทุกคนที่อ่านห้องนี้ได้ เชื่อมบัญชีและมีสิทธิ์ดูโครงการแล้ว",
+      "-# ตัวอย่างคำถาม: งานไหนยังไม่เสร็จ · ทำไมทีมเลือกใช้ webhook",
+    ].join("\n"),
+  ),
+  LINE,
+  textBlock(
+    [
+      "**ใช้ครั้งแรก**",
+      "1. ขอรหัสที่หน้าเริ่มต้นใช้งานบนเว็บ KYRON",
+      "2. ใช้ `/kyron-link` แล้ววางรหัสภายใน 10 นาที",
+      "-# ใช้เฉพาะรหัสที่คุณขอเอง และอย่าส่งรหัสให้คนอื่น",
+    ].join("\n"),
+  ),
+  LINE,
+  textBlock(
+    [
+      "**ตั้งค่าห้อง** สำหรับ Owner หรือ Maintainer ที่มีสิทธิ์ Manage Channels",
+      "`/kyron-channel connect` ผูกห้องนี้กับโครงการ",
+      "`/kyron-channel disconnect` ยกเลิกการผูก",
+    ].join("\n"),
+  ),
+  LINE,
+  textBlock("**คำขอนัดหมาย**\nKYRON ส่งการ์ดให้คุณทางข้อความส่วนตัว กดตอบรับ ขอคุยเพิ่ม หรือปฏิเสธได้ในการ์ด"),
+]);
+
+const cannotConnect = (reason: string) => notice("warning", "ผูกห้องไม่สำเร็จ", reason);
 
 /** Runs one command and returns the reply, which only the sender may see. */
 export async function runDiscordCommand(
   db: SqlExecutor,
   { discordUserId, channel, canManageChannel, command }: DiscordCommandEvent,
-): Promise<string> {
+): Promise<BotMessage> {
+  if (command.name === "help") return HELP;
   if (command.name === "link") {
     const displayName = await redeemDiscordLinkCode(db, command.code, discordUserId);
     return displayName === null
-      ? "รหัสไม่ถูกต้องหรือหมดอายุแล้ว ขอรหัสใหม่ที่หน้าเริ่มต้นใช้งานบนเว็บ KYRON"
-      : `เชื่อมบัญชี Discord นี้กับบัญชี KYRON ของ ${displayName} แล้ว ถ้าไม่ใช่บัญชีของคุณ ให้ขอรหัสจากบัญชีของคุณเองแล้วเชื่อมใหม่`;
+      ? notice(
+          "danger",
+          "เชื่อมบัญชีไม่สำเร็จ",
+          "รหัสไม่ถูกต้องหรือหมดอายุแล้ว ขอรหัสใหม่ที่หน้าเริ่มต้นใช้งานบนเว็บ KYRON",
+        )
+      : notice(
+          "success",
+          "เชื่อมบัญชีแล้ว",
+          `บัญชี Discord นี้เชื่อมกับบัญชี KYRON ของ **${toPlainText(displayName)}** ถ้าไม่ใช่บัญชีของคุณ ให้ขอรหัสจากบัญชีของคุณเองแล้วเชื่อมใหม่`,
+        );
   }
 
   if (!channel) return TEXT_CHANNEL_ONLY;
-  if (!canManageChannel) return "ต้องมีสิทธิ์ Manage Channels ในห้องนี้";
+  if (!canManageChannel) {
+    return notice("warning", "ไม่มีสิทธิ์จัดการห้องนี้", "ต้องมีสิทธิ์ Manage Channels ในห้องนี้");
+  }
   const user = await resolveUserByIdentity(db, "discord", discordUserId);
   if (!user) return LINK_FIRST;
 
   if (command.name === "disconnect") {
     return (await disconnectDiscordChannel(db, user.id, channel.channelId))
-      ? "ยกเลิกการผูกห้องนี้กับโครงการแล้ว"
-      : "ห้องนี้ไม่ได้ผูกกับโครงการที่คุณเป็น Owner หรือ Maintainer";
+      ? notice("success", "ยกเลิกการผูกห้องแล้ว", "KYRON จะไม่ตอบคำถามเรื่องโครงการในห้องนี้")
+      : notice("warning", "ไม่มีการผูกให้ยกเลิก", "ห้องนี้ไม่ได้ผูกกับโครงการที่คุณเป็น Owner หรือ Maintainer");
   }
 
   try {
     const project = await connectDiscordChannel(db, user.id, command.projectId, channel);
-    return `ผูกห้องนี้กับโครงการ ${project} แล้ว`;
+    return notice(
+      "success",
+      "ผูกห้องแล้ว",
+      `ห้องนี้ผูกกับโครงการ **${toPlainText(project)}** ถามได้ด้วย \`/kyron\` หรือเรียก KYRON ในห้อง`,
+    );
   } catch (error) {
     if (error instanceof AccessDeniedError) {
-      return "เลือกโครงการจากรายการ คุณต้องเป็น Owner หรือ Maintainer ของโครงการนั้น";
+      return cannotConnect("เลือกโครงการจากรายการ คุณต้องเป็น Owner หรือ Maintainer ของโครงการนั้น");
     }
     if (error instanceof ConflictError) {
-      return "ห้องนี้ผูกกับโครงการอื่นอยู่แล้ว ต้องยกเลิกการผูกเดิมก่อน";
+      return cannotConnect("ห้องนี้ผูกกับโครงการอื่นอยู่แล้ว ต้องยกเลิกการผูกเดิมก่อน");
     }
     throw error;
   }

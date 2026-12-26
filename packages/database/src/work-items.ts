@@ -218,6 +218,11 @@ export async function deleteFeature(
     return await withUserContext(db, userId, async (tx) => {
       const workspaceId = await requireProjectWorkspace(tx, projectId);
       await requireProjectEditor(tx, projectId);
+      // First, because the database would delete them with the feature and leave no record.
+      const tasks = await tx.query<{ id: string; title: string }>(
+        `DELETE FROM tasks WHERE feature_id = $1 AND project_id = $2 RETURNING id, title`,
+        [featureId, projectId],
+      );
       const result = await tx.query<{ title: string }>(
         `DELETE FROM features WHERE id = $1 AND project_id = $2 RETURNING title`,
         [featureId, projectId],
@@ -234,6 +239,18 @@ export async function deleteFeature(
         action: "deleted",
         payload: { title: row.title },
       });
+      for (const task of tasks.rows) {
+        await recordAuditAndOutbox(tx, {
+          eventId: `task:${task.id}:deleted`,
+          workspaceId,
+          projectId,
+          actorUserId: userId,
+          entityType: "task",
+          entityId: task.id,
+          action: "deleted",
+          payload: { title: task.title, deletedWith: featureId },
+        });
+      }
       return true;
     });
   } catch (error) {
@@ -389,22 +406,24 @@ export async function deleteTask(
     return await withUserContext(db, userId, async (tx) => {
       const workspaceId = await requireProjectWorkspace(tx, projectId);
       await requireProjectEditor(tx, projectId);
-      const result = await tx.query<{ title: string }>(
-        `DELETE FROM tasks WHERE id = $1 AND project_id = $2 RETURNING title`,
+      const result = await tx.query<{ id: string; title: string }>(
+        `DELETE FROM tasks WHERE (id = $1 OR parent_task_id = $1) AND project_id = $2
+         RETURNING id, title`,
         [taskId, projectId],
       );
-      const row = result.rows[0];
-      if (!row) return false;
-      await recordAuditAndOutbox(tx, {
-        eventId: `task:${taskId}:deleted`,
-        workspaceId,
-        projectId,
-        actorUserId: userId,
-        entityType: "task",
-        entityId: taskId,
-        action: "deleted",
-        payload: { title: row.title },
-      });
+      if (result.rows.length === 0) return false;
+      for (const { id, title } of result.rows) {
+        await recordAuditAndOutbox(tx, {
+          eventId: `task:${id}:deleted`,
+          workspaceId,
+          projectId,
+          actorUserId: userId,
+          entityType: "task",
+          entityId: id,
+          action: "deleted",
+          payload: id === taskId ? { title } : { title, deletedWith: taskId },
+        });
+      }
       return true;
     });
   } catch (error) {

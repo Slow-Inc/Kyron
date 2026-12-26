@@ -721,6 +721,55 @@ describe("adding data", () => {
       expect(form()).toBeNull();
     });
 
+    it.each([
+      ["f1", "description", " New text ", { description: "New text" }],
+      ["f1", "ownerId", "", { ownerId: null }],
+      ["f1", "status", "in_progress", { status: "in_progress" }],
+      ["t1", "title", "Other", { title: "Other" }],
+      ["t1", "ownerId", "u2", { ownerId: "u2" }],
+      ["t1", "weight", "5", { weight: 5 }],
+      ["t2", "parentTaskId", "", { parentTaskId: null }],
+      ["a1", "method", "POST", { method: "POST" }],
+      ["a1", "environment", "production", { environment: "production" }],
+      ["a1", "featureId", "", { featureId: null }],
+      ["a1", "ownerId", "u2", { ownerId: "u2" }],
+    ])("saves a change of %s %s and nothing else", async (id, field, typed, change) => {
+      api["PATCH /tasks/t2"] = { task: {} };
+      const [path, opener, version] = (
+        {
+          f1: ["features/f1", "แก้ไขฟีเจอร์ Sign-in", 3],
+          t1: ["tasks/t1", "แก้ไขงาน Task t1", 1],
+          t2: ["tasks/t2", "แก้ไขงาน Task t2", 1],
+          a1: ["api-plans/a1", "แก้ไขแผน API GET /v1/me", 2],
+        } as Record<string, [string, string, number]>
+      )[id] as [string, string, number];
+      if (id === "a1") await signIn("api");
+      else await openFeature();
+      await click(main().querySelector<HTMLElement>(`[aria-label="${opener}"]`) ?? undefined);
+      await fill(`#edit-${id}-${field}`, typed);
+      await submit();
+      expect(patched(path)).toEqual({ version, ...change });
+    });
+
+    it("keeps the draft when a change is refused or the API does not answer", async () => {
+      await openFeature();
+      await click(button("แก้ไขฟีเจอร์", main()));
+      await fill("#edit-f1-title", "Login");
+      for (const [reply, reason] of [
+        [() => Response.json({ error: "x" }, { status: 403 }), "แก้ไม่ได้"],
+        [() => Promise.reject(new TypeError("offline")), "เชื่อมต่อ API ไม่สำเร็จ"],
+      ] as const) {
+        api["PATCH /features/f1"] = reply;
+        await submit();
+        expect(alertText()).toContain(reason);
+        expect(value("#edit-f1-title")).toBe("Login");
+      }
+      api["PATCH /features/f1"] = { feature: {} };
+      await submit();
+      expect(patched("/features/f1")).toEqual({ version: 3, title: "Login" });
+      expect(form()).toBeNull();
+    });
+
     it("sends nothing when nothing changed", async () => {
       await openFeature();
       await click(button("แก้ไขฟีเจอร์", main()));
@@ -850,6 +899,19 @@ describe("adding data", () => {
         await confirm("ลบงาน");
         expect(document.body.textContent).toContain(text);
       }
+    });
+
+    it("says when the API does not answer a deletion, and can try again", async () => {
+      api["DELETE /features/f1"] = () => Promise.reject(new TypeError("offline"));
+      await openFeature();
+      await click(button("ลบฟีเจอร์", main()));
+      await confirm("ลบฟีเจอร์");
+      expect(alertText()).toContain("เชื่อมต่อ API ไม่สำเร็จ");
+      expect(button("ลบฟีเจอร์", main())?.disabled).toBe(false);
+      api["DELETE /features/f1"] = { deleted: true };
+      await click(button("ลบฟีเจอร์", main()));
+      await confirm("ลบฟีเจอร์");
+      expect(document.body.textContent).toContain('ลบฟีเจอร์ "Sign-in" แล้ว');
     });
 
     it("gives a viewer no button to correct or delete", async () => {

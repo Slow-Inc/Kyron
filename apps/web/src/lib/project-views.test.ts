@@ -350,7 +350,19 @@ describe("P3-05 (#41): Dashboard views distinguish ready, empty, stale, denied a
           fetchImpl: makePerUrlFetch({ "/proj-alpha/tasks": new Response("{}", { status }) }),
         }),
       ).toMatchObject({ ok: false, kind });
+      expect(
+        await loadProjectDashboardViews("http://127.0.0.1:4000", "tok", "proj-alpha", {
+          fetchImpl: makePerUrlFetch({ "/proj-alpha/features": new Response("{}", { status }) }),
+        }),
+      ).toMatchObject({ ok: false, kind });
     }
+
+    const features = [{ id: "f1", title: "Sign-in", version: 3 }];
+    expect(
+      await loadProjectDashboardViews("http://127.0.0.1:4000", "tok", "proj-alpha", {
+        fetchImpl: makePerUrlFetch({ "/proj-alpha/features": okJson({ features }) }),
+      }),
+    ).toMatchObject({ ok: true, views: { features } });
 
     const errorFetch = (async () => {
       throw new Error("ECONNREFUSED");

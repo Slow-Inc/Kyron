@@ -30,7 +30,8 @@ describe("correcting and deleting work items (#141)", () => {
         entityId,
         actorUserId,
         payload,
-      ]);
+      ])
+      .sort((a, b) => String(a).localeCompare(String(b)));
   };
 
   beforeEach(async () => {
@@ -130,6 +131,11 @@ describe("correcting and deleting work items (#141)", () => {
     expect(await move({ version: 1, ownerId: null })).toBe("ready");
     expect(await move({ version: 2, environment: "production" })).toBe("unknown");
     expect(await move({ version: 3, environment: "development" })).toBe("ready");
+    // Saying that it is ready does not replace the evidence of the new environment.
+    expect(await move({ version: 4, environment: "production", readiness: "ready" })).toBe(
+      "unknown",
+    );
+    expect(await move({ version: 5, readiness: "blocked" })).toBe("blocked");
   });
 
   it("records who deleted what, once", async () => {
@@ -137,10 +143,25 @@ describe("correcting and deleting work items (#141)", () => {
       expect((await call("DELETE", path)).statusCode).toBe(200);
       expect((await call("DELETE", path)).statusCode).toBe(404);
     }
+    expect(await task("t2")).toBeUndefined();
     expect(await deletions()).toEqual([
-      ["task", "t1", "u1", { title: "Main" }],
       ["api_plan", "a1", "u1", { title: "GET /v1/me" }],
       ["feature", "f1", "u1", { title: "Sign-in" }],
+      ["task", "t1", "u1", { title: "Main" }],
+      ["task", "t2", "u1", { title: "Part", deletedWith: "t1" }],
+    ]);
+  });
+
+  it("deletes the tasks of a feature with it, keeps its API plans, and records each one", async () => {
+    expect((await call("DELETE", "features/f1")).statusCode).toBe(200);
+    const { tasks } = (await call("GET", "tasks")).json() as { tasks: Task[] };
+    expect(tasks.map(({ id }) => id)).toEqual(["t3"]);
+    const { plans } = (await call("GET", "api-plans")).json() as { plans: ApiEndpointPlan[] };
+    expect(plans).toMatchObject([{ id: "a1", featureId: null }]);
+    expect(await deletions()).toEqual([
+      ["feature", "f1", "u1", { title: "Sign-in" }],
+      ["task", "t1", "u1", { title: "Main", deletedWith: "f1" }],
+      ["task", "t2", "u1", { title: "Part", deletedWith: "f1" }],
     ]);
   });
 });

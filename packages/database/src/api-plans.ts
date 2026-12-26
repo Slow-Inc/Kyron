@@ -182,11 +182,12 @@ export async function updateApiPlan(
       await assertActiveProjectOwner(tx, projectId, input.ownerId);
       await assertProjectFeature(tx, projectId, nextFeatureId);
 
-      // The evidence of one environment proves nothing for another one.
-      const provenReadiness =
+      // The evidence of one environment proves nothing for another one, so a plan that moves gets
+      // what its evidence shows. In the same environment an editor may set the readiness by hand.
+      const nextReadiness =
         input.environment && input.environment !== current.environment
           ? await readProvenReadiness(tx, projectId, planId, input.environment)
-          : current.readiness;
+          : (input.readiness ?? current.readiness);
 
       const updated = await tx.query<ApiPlanRow>(
         `UPDATE api_plans
@@ -206,7 +207,7 @@ export async function updateApiPlan(
           input.path ?? current.path,
           input.environment ?? current.environment,
           nextOwnerId,
-          input.readiness ?? provenReadiness,
+          nextReadiness,
           planId,
           projectId,
           input.version,

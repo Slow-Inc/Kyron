@@ -281,6 +281,36 @@ describe("using a connected calendar", () => {
     expect(status.body.connection.status).toBe("revoked");
   });
 
+  it("also asks Google about a connection that was saved without an end time", async () => {
+    const account = { accountEmail: "lead@example.com", scopes: [FREE, EVENTS] };
+    const tokens = { accessToken: "old", refreshToken: "refresh-1" };
+    await connectGoogleCalendar(db, "user-lead", { ...account, ...tokens }, SECRET);
+    replies["POST /token"] = { status: 400, body: { error: "invalid_grant" } };
+    expect((await call("GET", "/calendar/google/read-check", "user-lead")).status).toBe(403);
+  });
+
+  it("books nothing while the access cannot be renewed, and keeps the request", async () => {
+    await connect("user-dev");
+    await connect("user-lead", "2026-12-20T09:00:00.000Z");
+    const path = "/projects/proj-1/scheduling/requests";
+    const made = await call("POST", path, "user-lead", {
+      title: "Review",
+      participantIds: ["user-dev"],
+      slotStart: "2026-12-22T09:00:00.000Z",
+      slotEnd: "2026-12-22T10:00:00.000Z",
+      expiresAt: "2026-12-22T09:00:00.000Z",
+    });
+    const { id } = made.body.request;
+    const answer = { action: "accept", expectedVersion: 1 };
+    await call("POST", `${path}/${id}/respond`, "user-dev", answer);
+    calls = [];
+    replies["POST /token"] = { status: 503 };
+    expect((await call("POST", `${path}/${id}/book`, "user-lead", {})).status).toBe(502);
+    expect(calls.map(({ url }) => url.pathname)).toEqual(["/token"]);
+    const saved = await db.query("SELECT status FROM scheduling_requests WHERE id = $1", [id]);
+    expect(saved.rows).toEqual([{ status: "approved" }]);
+  });
+
   it("does not call a calendar that it cannot read free", async () => {
     const params = {
       userId: "u",

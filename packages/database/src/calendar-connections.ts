@@ -223,7 +223,9 @@ export async function assertActiveCalendarCredentials(
   });
   const { connection, tokens, stored } = active;
   const { expiresAt } = tokens;
-  if (!refresh || !expiresAt || Date.parse(expiresAt) - REFRESH_MARGIN_MS > now().getTime()) {
+  // Without an end time nobody knows whether the token still works.
+  const isFresh = expiresAt && Date.parse(expiresAt) - REFRESH_MARGIN_MS > now().getTime();
+  if (!refresh || isFresh) {
     return { connection, tokens };
   }
 

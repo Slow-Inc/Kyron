@@ -139,16 +139,23 @@ describe("P4-05 (#46): buildEvidenceTraceChains", () => {
       unavailable: true,
     });
 
-    expect(buildConfirmDecisionPayload("user-dev")).toEqual({ reviewerId: "user-dev" });
+    expect(buildConfirmDecisionPayload("user-dev", ["feature:feat-1"])).toEqual({
+      reviewerId: "user-dev",
+    });
     expect(
       buildConfirmDecisionPayload(
         "user-dev",
-        "kyron://projects/proj-alpha/documents/doc-1/revisions/2",
+        ["feature:feat-1"],
+        " kyron://projects/proj-alpha/documents/doc-1/revisions/2 ",
       ),
     ).toEqual({
       reviewerId: "user-dev",
-      sourceLocators: ["kyron://projects/proj-alpha/documents/doc-1/revisions/2"],
+      sourceLocators: ["feature:feat-1", "kyron://projects/proj-alpha/documents/doc-1/revisions/2"],
     });
+    expect(buildConfirmDecisionPayload("user-dev", ["a", "b"], "a").sourceLocators).toEqual([
+      "a",
+      "b",
+    ]);
   });
 
   it("does not call features, decisions or other projects' documents revoked", () => {

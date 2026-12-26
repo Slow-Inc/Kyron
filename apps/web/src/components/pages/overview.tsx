@@ -1,4 +1,4 @@
-import type { DecisionRecord, ProgressScope } from "@kyron/contracts";
+import type { DecisionRecord, ProgressScope, ReadinessState } from "@kyron/contracts";
 import type { SeededWorkspaceResult } from "../../lib/workspace-client";
 import { ArrowSquareOutIcon } from "../icons";
 import {
@@ -95,9 +95,12 @@ export function OverviewPreview({ seed }: { seed: SeededWorkspaceResult }) {
 export function OverviewPage({ workspace, project, views }: ProjectPageProps) {
   const { openTab, providerLabel } = workspace;
 
-  const readyApis = views.apiPlans.filter((plan) => plan.readiness === "ready").length;
-  const pendingApis = views.apiPlans.filter((plan) => plan.readiness === "pending_checks").length;
-  const blockedApis = views.apiPlans.filter((plan) => plan.readiness === "blocked").length;
+  const countApis = (state: ReadinessState) =>
+    views.apiPlans.filter((plan) => plan.readiness === state).length;
+  const readyApis = countApis("ready");
+  const openApis = views.apiPlans.length - readyApis;
+  // A new plan is not confirmed until somebody checks it.
+  const openApiText = `รอตรวจรับ ${countApis("pending_checks")} · ติดขัด ${countApis("blocked")} · ยังไม่ยืนยัน ${countApis("unknown")}`;
 
   // A decision that was replaced comes last, however new it is.
   const isReplaced = (item: DecisionRecord) => Number(item.status === "superseded");
@@ -106,6 +109,8 @@ export function OverviewPage({ workspace, project, views }: ProjectPageProps) {
     .slice(0, 3);
   const confirmedDecisions = views.decisions.filter((item) => item.status === "confirmed").length;
   const draftDecisions = views.decisions.filter((item) => item.status === "draft").length;
+  // The list has each revision of a document.
+  const documentCount = new Set(views.documents.map((item) => item.documentId)).size;
   const pendingScheduling = views.schedulingInbox.filter((item) => item.needsAction).length;
   const connectedIntegrations = project.integrations.filter((item) => item.status === "connected");
   const myActiveTasks = views.myWork?.tasks.filter((task) => task.status !== "done").length ?? 0;
@@ -136,11 +141,11 @@ export function OverviewPage({ workspace, project, views }: ProjectPageProps) {
       tab: "knowledge",
     });
   }
-  if (pendingApis > 0 || blockedApis > 0) {
+  if (openApis > 0) {
     attentionItems.push({
       id: "api",
-      label: `มีเส้นทาง API ที่ยังไม่พร้อมส่งมอบ ${pendingApis + blockedApis} เส้นทาง`,
-      detail: `รอตรวจรับ ${pendingApis} · ติดขัด ${blockedApis}`,
+      label: `มีเส้นทาง API ที่ยังไม่พร้อมส่งมอบ ${openApis} เส้นทาง`,
+      detail: openApiText,
       actionLabel: "ดูความพร้อม API",
       tab: "api",
     });
@@ -181,7 +186,7 @@ export function OverviewPage({ workspace, project, views }: ProjectPageProps) {
               <span className="text-base font-normal text-muted">/{views.apiPlans.length}</span>
             </p>
             <p className="text-xs text-muted">
-              พร้อม {readyApis} · รอตรวจรับ {pendingApis} · ติดขัด {blockedApis}
+              พร้อม {readyApis} · {openApiText}
             </p>
           </div>
           <Button variant="quiet" className="self-start px-2" onClick={() => openTab("api")}>
@@ -195,7 +200,11 @@ export function OverviewPage({ workspace, project, views }: ProjectPageProps) {
             <p className="text-2xl font-semibold tabular-nums">{views.githubActivity.total}</p>
             <p className="text-xs text-muted">
               {views.githubRepositories.length} repository ·{" "}
-              {views.githubActivity.freshness.isStale ? "ข้อมูลซิงก์เก่า" : "ซิงก์ล่าสุด"}
+              {!views.githubActivity.freshness.lastSyncedAt
+                ? "ยังไม่เคยซิงก์"
+                : views.githubActivity.freshness.isStale
+                  ? "ข้อมูลซิงก์เก่า"
+                  : "ซิงก์ล่าสุด"}
             </p>
           </div>
           <Button variant="quiet" className="self-start px-2" onClick={() => openTab("github")}>
@@ -206,7 +215,7 @@ export function OverviewPage({ workspace, project, views }: ProjectPageProps) {
         <Panel className="flex flex-col justify-between gap-3 p-4">
           <div className="space-y-1">
             <p className="text-xs text-muted">ความรู้ ประชุม & นัดหมาย</p>
-            <p className="text-2xl font-semibold tabular-nums">{views.documents.length} เอกสาร</p>
+            <p className="text-2xl font-semibold tabular-nums">{documentCount} เอกสาร</p>
             <p className="text-xs text-muted">
               มติยืนยัน {confirmedDecisions} (ร่าง {draftDecisions}) · ประชุม {views.meetings.length} ·
               นัดหมาย {views.schedulingRequests.length}

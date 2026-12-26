@@ -48,7 +48,7 @@ export interface FormFields {
 }
 
 const STATUS_TEXT: Record<number, string> = {
-  401: "การเข้าสู่ระบบหมดอายุแล้ว กรุณาออกจากระบบแล้วเข้าสู่ระบบใหม่",
+  401: "การเข้าสู่ระบบหมดอายุแล้ว คัดลอกข้อความที่กรอกไว้ก่อน แล้วออกจากระบบและเข้าสู่ระบบใหม่",
   403: "บัญชีนี้ไม่มีสิทธิ์เพิ่มข้อมูลในโครงการนี้",
 };
 
@@ -130,7 +130,7 @@ export function AddForm({
       await (changesProject ? workspace.reloadAfterChange() : workspace.refresh());
     } catch {
       // The reply was lost, so the item may exist already.
-      fail("เชื่อมต่อ API ไม่สำเร็จ กรุณารีเฟรชดูก่อนว่าบันทึกแล้วหรือยัง ข้อมูลที่กรอกยังอยู่");
+      fail("เชื่อมต่อ API ไม่สำเร็จ กดปุ่มรีเฟรชข้อมูลในหน้านี้เพื่อดูว่าบันทึกแล้วหรือยัง ข้อความที่กรอกยังอยู่");
     }
   };
 

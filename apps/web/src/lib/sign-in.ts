@@ -258,5 +258,24 @@ export async function register(
   }
 }
 
-/** Whether the link in the email worked. */
-export const isEmailConfirmed = (address: URL): boolean => readAnswer(address).problem === null;
+/** Whether the link in the email worked. Null when the address has no answer, as after a reload. */
+export function isEmailConfirmed(address: URL): boolean | null {
+  const { code, problem } = readAnswer(address);
+  if (problem) return false;
+  return code ? true : null;
+}
+
+/**
+ * Takes the problem of a sign-in out of the address of the start page. Supabase sends people there
+ * when it no longer knows where their attempt began, which happens when it took too long.
+ */
+export function takeSignInProblem(): string | null {
+  const address = new URL(window.location.href);
+  const { problem } = readAnswer(address);
+  if (!problem) return null;
+  for (const name of ["error", "error_code", "error_description"]) {
+    address.searchParams.delete(name);
+  }
+  window.history.replaceState(null, "", `${address.pathname}${address.search}`);
+  return problem;
+}

@@ -132,6 +132,12 @@ describe("the link in the email of a registration", () => {
     await nextPage();
     await openEmail("/oauth/confirmed#error=access_denied&error_code=otp_expired");
     expect(document.body.textContent).toContain("หมดอายุหรือถูกใช้ไปแล้ว");
+    await nextPage();
+    // The page was loaded again, so the answer is no longer in the address.
+    await openEmail("/oauth/confirmed");
+    expect(document.body.textContent).not.toContain("ยืนยันอีเมลแล้ว");
+    expect(document.body.textContent).not.toContain("หมดอายุ");
+    expect(document.querySelector("a")?.getAttribute("href")).toBe("/");
     expect(fetch).not.toHaveBeenCalled();
     expect(readSession()).toBeNull();
   });

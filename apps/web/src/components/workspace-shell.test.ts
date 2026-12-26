@@ -217,6 +217,18 @@ describe("before sign-in", () => {
     expect(main().textContent).not.toContain("ไม่พบบัญชี");
   });
 
+  it("explains an attempt that ended too late, for which Supabase only knows this page", async () => {
+    const answer = "error=invalid_request&error_code=bad_oauth_state";
+    window.history.replaceState(null, "", `/?tab=team&${answer}&error_description=x#${answer}&sb=`);
+    await openShell("team", null, { url: "https://auth.test", publishableKey: "public-key" });
+    expect(main().querySelector("#login-error[role=alert]")?.textContent).toContain("หมดเวลา");
+    expect(window.location.search + window.location.hash).toBe("?tab=team");
+    await resetShell();
+    await openShell("team", null, { url: "https://auth.test", publishableKey: "public-key" });
+    expect(main().querySelector("#login-error")).toBeNull();
+    window.history.replaceState(null, "", "/");
+  });
+
   it("offers no sample account outside development", async () => {
     await openShell("overview", null, null, false);
     expect(main().querySelector("#login-email")).toBeNull();

@@ -317,5 +317,7 @@ describe("apps/api auth token & provider signature verification", () => {
     expect(await verify({})).toBe(false);
     expect(await verify({}, 500)).toBe(false);
     expect(log).toHaveBeenCalledTimes(2);
+    // People who registered meanwhile look like people who confirmed their email.
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("Remove users"));
   });
 });

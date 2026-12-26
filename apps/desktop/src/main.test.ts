@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -18,6 +19,7 @@ const electron = vi.hoisted(() => ({
   userData: "",
   windows: [] as unknown[],
   openExternal: vi.fn(),
+  showErrorBox: vi.fn(),
   connect: undefined as unknown,
   permissionRequest: undefined as unknown,
   permissionCheck: undefined as unknown,
@@ -110,6 +112,7 @@ vi.mock("electron", () => ({
     },
   },
   shell: { openExternal: electron.openExternal },
+  dialog: { showErrorBox: electron.showErrorBox },
 }));
 
 const settingsFile = () => join(electron.userData, "settings.json");
@@ -295,6 +298,21 @@ describe("desktop app", () => {
       await fetch(`${answerUrl}?code=c1`);
       expect(window.page).toBe(SERVER);
       expect(lastWindow().page).toBe("https://new.example.com");
+    });
+
+    it("says so when this computer cannot receive the answer", async () => {
+      const window = await start();
+      const listen = vi.spyOn(Server.prototype, "listen").mockImplementation(function (
+        this: Server,
+      ) {
+        setImmediate(() => this.emit("error", new Error("EACCES")));
+        return this;
+      });
+      expect(window.go(authorize())).toBe(true);
+      await vi.waitFor(() => expect(electron.showErrorBox).toHaveBeenCalledOnce());
+      listen.mockRestore();
+      // The browser has no secret for the answer, so opening the page there would not help.
+      expect(electron.openExternal).not.toHaveBeenCalled();
     });
 
     it("treats the sign-in page of another web app as any other link", async () => {

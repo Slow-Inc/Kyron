@@ -59,7 +59,7 @@ export function createSupabaseAuthVerifier(
     };
     if (settings.mailer_autoconfirm !== false && settings.disable_signup !== true) {
       console.error(
-        "Supabase sign-in is refused: turn on Confirm email in Supabase Authentication, or turn sign-ups off.",
+        "Supabase sign-in is refused, because people can register without confirming their email. Remove users that you do not know in Supabase Authentication first, then turn on Confirm email or turn sign-ups off.",
       );
       return false;
     }

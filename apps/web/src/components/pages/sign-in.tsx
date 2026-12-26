@@ -1,5 +1,10 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { loadSignInOptions, type SignInOptions, type SignInProvider } from "../../lib/sign-in";
+import {
+  loadSignInOptions,
+  type SignInOptions,
+  type SignInProvider,
+  takeSignInProblem,
+} from "../../lib/sign-in";
 import {
   DownloadSimpleIcon,
   GithubLogoIcon,
@@ -37,6 +42,8 @@ export function SignIn({
   useEffect(() => {
     if (!supabase) return;
     let isCurrent = true;
+    const problem = takeSignInProblem();
+    if (problem) setError(problem);
     void loadSignInOptions(supabase).then((loaded) => {
       if (isCurrent && loaded) setOptions(loaded);
     });

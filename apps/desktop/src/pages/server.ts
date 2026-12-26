@@ -1,4 +1,4 @@
-import { BrowserWindow, shell } from "electron";
+import { BrowserWindow, dialog, shell } from "electron";
 import { isProviderSignIn, signInWithBrowser } from "../browser-sign-in";
 import { isExternalLink } from "../server-address";
 import { backgroundColor, currentWindow, replaceWindow } from "../window";
@@ -34,8 +34,12 @@ export function openServer(server: string): void {
       if (window.isMinimized()) window.restore();
       window.focus();
     };
-    // Without a local address for the answer, the browser signs in to the web app instead.
-    signInWithBrowser(url, server, leaveApp, openAnswer).catch(() => leaveApp(url));
+    signInWithBrowser(url, server, leaveApp, openAnswer).catch(() => {
+      dialog.showErrorBox(
+        "เปิดหน้าเข้าสู่ระบบไม่ได้",
+        "คอมพิวเตอร์นี้ไม่ให้แอปรับคำตอบจากเบราว์เซอร์ ลองอีกครั้ง หรือเข้าสู่ระบบด้วยอีเมลและรหัสผ่าน",
+      );
+    });
   };
   const stayOnServer = (event: {
     preventDefault: () => void;

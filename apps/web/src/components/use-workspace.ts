@@ -29,6 +29,8 @@ import {
   type WorkspaceTab,
 } from "../lib/project-switcher";
 import { loadProjectDashboardViews, type ProjectDashboardViews } from "../lib/project-views";
+import { keepSession, readExpiry, readSession, type Session } from "../lib/session";
+import { type SupabaseSettings, signInToSample, signInWithPassword } from "../lib/sign-in";
 import type { FormValues } from "./add-form";
 import type { ConfirmRequest, ToastMessage } from "./ui";
 
@@ -68,20 +70,16 @@ interface Drafts {
   evidence: Record<string, string>;
   meetingMessage: string;
   meetingMention: boolean;
-  linkProvider: ProviderId;
-  linkExternalId: string;
 }
 
 const FIRST_DRAFTS: Drafts = {
-  email: "lead@example.com",
+  email: "",
   kyronQuestion: "สถานะ PR 101 เป็นอย่างไร",
   kyronAsOf: "",
   searchQuery: "signed webhook",
   evidence: {},
   meetingMessage: "ควรเพิ่ม dead-letter queue สำหรับ webhook ไหม",
   meetingMention: true,
-  linkProvider: "discord",
-  linkExternalId: "",
 };
 
 /** A change that is being saved, and the project that it belongs to: null for the account. */
@@ -126,6 +124,8 @@ export async function readError(res: Response): Promise<string | undefined> {
 
 interface WorkspaceOptions {
   apiBaseUrl: string;
+  /** Where people sign in with a password. Without it, only the sample accounts can sign in. */
+  supabase: SupabaseSettings | null;
   providers: readonly ProviderCatalogEntry[];
   initialTab: WorkspaceTab;
   initialProjectId: string | null;
@@ -134,6 +134,7 @@ interface WorkspaceOptions {
 /** The sign-in, the open project and its data, and the rules for changes and questions. */
 export function useWorkspace({
   apiBaseUrl,
+  supabase,
   providers,
   initialTab,
   initialProjectId,
@@ -142,6 +143,7 @@ export function useWorkspace({
   const [token, setToken] = useState<string | null>(null);
   const [sessionUserId, setSessionUserId] = useState<string | null>(null);
   const [userLabel, setUserLabel] = useState<string | null>(null);
+  const [isExpired, setIsExpired] = useState(false);
   const [projectList, setProjectList] = useState<"loading" | "ready" | "error">("loading");
   const [projects, setProjects] = useState<AccessibleProject[]>([]);
   const [switcher, setSwitcher] = useState<ProjectSwitcherState>(() =>
@@ -161,15 +163,17 @@ export function useWorkspace({
   const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null);
   const closeToast = useCallback(() => setActionMessage(null), []);
   const closeConfirm = useCallback(() => setConfirmRequest(null), []);
-  const [drafts, setDrafts] = useState(FIRST_DRAFTS);
+  const [drafts, setDrafts] = useState(() => ({
+    ...FIRST_DRAFTS,
+    email: supabase ? "" : "lead@example.com",
+  }));
   const setDraft = (draft: Partial<Drafts>) => setDrafts((prev) => ({ ...prev, ...draft }));
-  /** Empties the account ID after it was sent, unless the reader has typed something else since. */
-  const clearLinkExternalId = (sent: string) =>
-    setDrafts((prev) => (prev.linkExternalId === sent ? { ...prev, linkExternalId: "" } : prev));
   // What is typed in the forms that add data, by project. The next account must not see it.
   const [allFormDrafts, setAllFormDrafts] = useState<
     Record<string, Record<string, FormValues | undefined>>
   >({});
+  // The same text after a sign-in ran out, for when that account signs in again.
+  const heldDraftsRef = useRef<{ userId: string; formDrafts: typeof allFormDrafts } | null>(null);
   // Kept with its sign-in, so the code of one account is never shown to the next one.
   const [linkCode, setLinkCode] = useState<{ token: string; code: DiscordLinkCode } | null>(null);
   const discordLinkCode = linkCode && linkCode.token === token ? linkCode.code : null;
@@ -277,10 +281,30 @@ export function useWorkspace({
   const providerLabel = (id: ProviderId) =>
     providers.find((entry) => entry.provider === id)?.label ?? id;
 
+  const expireRef = useRef<(expiredToken: string) => void>(() => {});
+  /** Every reply to the account passes here, so a sign-in that ran out is noticed anywhere. */
+  const watchSession = useCallback(async (authToken: string | null, reply: Promise<Response>) => {
+    const res = await reply;
+    if (res.status === 401 && authToken) expireRef.current(authToken);
+    return res;
+  }, []);
+  const callAs = useCallback(
+    (authToken: string | null, path: string, options?: RequestOptions) =>
+      watchSession(authToken, callApi(apiBaseUrl, authToken, path, options)),
+    [apiBaseUrl, watchSession],
+  );
   /** Calls the API as the signed-in account. */
   const request = useCallback(
-    (path: string, options?: RequestOptions) => callApi(apiBaseUrl, token, path, options),
-    [apiBaseUrl, token],
+    (path: string, options?: RequestOptions) => callAs(token, path, options),
+    [callAs, token],
+  );
+  const loadViews = useCallback(
+    (authToken: string, projectId: string, shown: { scope: ProgressScope; githubPage: number }) =>
+      loadProjectDashboardViews(apiBaseUrl, authToken, projectId, {
+        ...shown,
+        fetchImpl: (url, init) => watchSession(authToken, fetch(url, init)),
+      }),
+    [apiBaseUrl, watchSession],
   );
 
   const syncUrl = useCallback((nextTab: WorkspaceTab, projectId: string | null) => {
@@ -312,7 +336,7 @@ export function useWorkspace({
         requestId,
         dispatch: setSwitcher,
         fetchProject: async () => {
-          const res = await callApi(apiBaseUrl, authToken, `/api/v1/projects/${projectId}`);
+          const res = await callAs(authToken, `/api/v1/projects/${projectId}`);
           if (res.status === 401 || res.status === 403) {
             if (switchRequestSeqRef.current === requestId) setOpen(authToken, null);
             return { kind: "denied" };
@@ -325,7 +349,7 @@ export function useWorkspace({
       });
 
       if (!loaded || switchRequestSeqRef.current !== requestId) return;
-      const viewsResult = await loadProjectDashboardViews(apiBaseUrl, authToken, projectId, {
+      const viewsResult = await loadViews(authToken, projectId, {
         scope: nextScope,
         githubPage: nextGithubPage,
       });
@@ -340,7 +364,7 @@ export function useWorkspace({
         setViewsError(viewsResult.message);
       }
     },
-    [apiBaseUrl, setOpen],
+    [callAs, loadViews, setOpen],
   );
 
   const refresh = useCallback(async () => {
@@ -356,8 +380,7 @@ export function useWorkspace({
       getCurrentRefreshSequence: () => liveRefreshSeqRef.current,
       switchSequenceAtStart: switchSeq,
       getCurrentSwitchSequence: () => switchRequestSeqRef.current,
-      fetchViews: () =>
-        loadProjectDashboardViews(apiBaseUrl, token, targetProjectId, shownRef.current),
+      fetchViews: () => loadViews(token, targetProjectId, shownRef.current),
       onBegin: (sequence) => {
         setLiveState((prev) => ({
           ...beginReconnectRefresh(prev),
@@ -382,7 +405,7 @@ export function useWorkspace({
         setLiveState((prev) => applyRefreshTransientError(prev, sequence, message));
       },
     });
-  }, [apiBaseUrl, openProjectId, setOpen, token]);
+  }, [loadViews, openProjectId, setOpen, token]);
 
   /** Shows the result of a change, unless the reader has left the project or signed out. */
   const reloadAfterChange = async () => {
@@ -431,7 +454,7 @@ export function useWorkspace({
     const requestId = switchRequestSeqRef.current;
     const signedOut = () => switchRequestSeqRef.current !== requestId;
     try {
-      const res = await callApi(apiBaseUrl, authToken, "/api/v1/projects");
+      const res = await callAs(authToken, "/api/v1/projects");
       const data = res.ok ? ((await res.json()) as { projects: AccessibleProject[] }) : null;
       if (signedOut()) return;
       if (!data) {
@@ -452,35 +475,42 @@ export function useWorkspace({
     }
   };
 
-  /** Returns the problem to show, or null once the account is signed in. */
-  const signIn = async (): Promise<string | null> => {
-    setActionMessage(null);
-    try {
-      const res = await request("/api/v1/auth/session", {
-        method: "POST",
-        body: { email: drafts.email },
-      });
-      if (!res.ok) {
-        return "ไม่พบบัญชีผู้ใช้ตัวอย่างนี้ (ลอง lead@example.com หรือ dev@example.com)";
-      }
-      const session = (await res.json()) as {
-        token: string;
-        user: { id: string; displayName: string; email: string };
-      };
-      setOpen(session.token, openProjectId);
-      setToken(session.token);
-      setSessionUserId(session.user.id);
-      setUserLabel(`${session.user.displayName} (${session.user.email})`);
-      // The form is about to leave the page, so move focus to what replaces it.
-      mainRef.current?.focus({ preventScroll: true });
-      void loadProjectList(session.token);
-      return null;
-    } catch {
-      return "ไม่สามารถเชื่อมต่อ KYRON API ได้ (กรุณารัน bun run dev:api)";
-    }
+  const openSession = (session: Session) => {
+    setOpen(session.token, openProjectId);
+    const held = heldDraftsRef.current;
+    heldDraftsRef.current = null;
+    if (held?.userId === session.userId) setAllFormDrafts(held.formDrafts);
+    setIsExpired(false);
+    setToken(session.token);
+    setSessionUserId(session.userId);
+    setUserLabel(session.userLabel);
+    void loadProjectList(session.token);
   };
 
-  const signOut = () => {
+  /** Returns the problem to show, or null once the account is signed in. */
+  const signIn = async (password: string): Promise<string | null> => {
+    setActionMessage(null);
+    const email = drafts.email.trim();
+    const result = supabase
+      ? await signInWithPassword(apiBaseUrl, supabase, email, password)
+      : await signInToSample(apiBaseUrl, email);
+    if (typeof result === "string") return result;
+    const { token: newToken, user } = result;
+    const session = {
+      token: newToken,
+      userId: user.id,
+      userLabel: `${user.displayName} (${user.email})`,
+    };
+    keepSession(session);
+    openSession(session);
+    // The form is about to leave the page, so move focus to what replaces it.
+    mainRef.current?.focus({ preventScroll: true });
+    return null;
+  };
+
+  /** Clears everything of the account from the page. */
+  const closeSession = (projectId: string | null) => {
+    keepSession(null);
     // Drops replies that are still on their way for this account.
     switchRequestSeqRef.current += 1;
     showPendingChanges([]);
@@ -492,11 +522,56 @@ export function useWorkspace({
     setProjectList("loading");
     setViews(null);
     setViewsError(null);
-    setSwitcher(createInitialSwitcherState(null));
+    setSwitcher(createInitialSwitcherState(projectId));
     setReplies({});
     mainRef.current?.focus({ preventScroll: true });
     window.scrollTo(0, 0);
   };
+  const signOut = () => {
+    heldDraftsRef.current = null;
+    setIsExpired(false);
+    closeSession(null);
+  };
+  useEffect(() => {
+    expireRef.current = (expiredToken) => {
+      if (openRef.current.token !== expiredToken) return;
+      if (sessionUserId)
+        heldDraftsRef.current = { userId: sessionUserId, formDrafts: allFormDrafts };
+      closeSession(openRef.current.projectId);
+      setIsExpired(true);
+    };
+  });
+
+  // An open page must not keep showing the project after the sign-in has ended.
+  useEffect(() => {
+    const expiresAt = token && readExpiry(token);
+    if (!expiresAt) return;
+    let isCurrent = true;
+    // The clock of this computer can be wrong, so the server says whether the sign-in is over.
+    // With a slow clock the page asks later, but until then the server refuses every request.
+    const check = async () => {
+      const isOver = await callAs(token, "/api/v1/projects").then(
+        (res) => res.status === 401,
+        // Without an answer the clock decides, so an offline page does not keep the project's data.
+        () => true,
+      );
+      if (!isCurrent) return;
+      if (isOver) expireRef.current(token);
+      else timer = setTimeout(check, 60_000);
+    };
+    let timer = setTimeout(check, Math.max(0, expiresAt - Date.now()));
+    return () => {
+      isCurrent = false;
+      clearTimeout(timer);
+    };
+  }, [token, callAs]);
+
+  // Once, when the page opens. The server cannot know of this sign-in.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: later changes must not sign in again.
+  useEffect(() => {
+    const session = openRef.current.token ? null : readSession();
+    if (session) openSession(session);
+  }, []);
 
   const openTab = (nextTab: WorkspaceTab) => {
     setTab(nextTab);
@@ -564,6 +639,8 @@ export function useWorkspace({
     token,
     sessionUserId,
     userLabel,
+    isExpired,
+    needsPassword: supabase !== null,
     signIn,
     signOut,
     projects,
@@ -601,7 +678,6 @@ export function useWorkspace({
     setReply,
     drafts,
     setDraft,
-    clearLinkExternalId,
     formDrafts,
     setFormDraft,
     editFormDraft,
@@ -613,6 +689,7 @@ export function useWorkspace({
     message: actionMessage,
     closeToast,
     confirmRequest,
+    askToConfirm: setConfirmRequest,
     closeConfirm,
   };
 }

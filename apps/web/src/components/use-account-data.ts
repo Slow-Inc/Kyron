@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { PageProps } from "./use-workspace";
 
 /**
@@ -8,8 +8,9 @@ import type { PageProps } from "./use-workspace";
 export function useAccountData<T>({ workspace }: PageProps, path: string) {
   const { token, request, views } = workspace;
   const [loaded, setLoaded] = useState<{ token: string; path: string; data?: T } | null>(null);
+  const [round, setRound] = useState(0);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: views say when to load again.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: views and round say when to load again.
   useEffect(() => {
     if (!token) return;
     let isOpen = true;
@@ -22,11 +23,12 @@ export function useAccountData<T>({ workspace }: PageProps, path: string) {
     return () => {
       isOpen = false;
     };
-  }, [token, request, path, views]);
+  }, [token, request, path, views, round]);
 
   const current = loaded?.token === token && loaded.path === path ? loaded : null;
   return {
     data: current?.data,
     failed: current !== null && current.data === undefined,
+    reload: useCallback(() => setRound((count) => count + 1), []),
   };
 }

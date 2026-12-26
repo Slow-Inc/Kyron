@@ -1,6 +1,12 @@
 import { AccessDeniedError, ValidationError } from "./access.ts";
 import type { SqlExecutor } from "./migrate.ts";
 
+/** Everything together is only as fresh as the part that was synced longest ago. */
+export function oldestSync(times: readonly (Date | string | null)[]): string | null {
+  const synced = times.filter((time) => time !== null);
+  return synced.map((time) => (time instanceof Date ? time.toISOString() : time)).sort()[0] ?? null;
+}
+
 export async function requireProjectWorkspace(tx: SqlExecutor, projectId: string): Promise<string> {
   const result = await tx.query<{ workspace_id: string }>(
     `SELECT workspace_id FROM projects WHERE id = $1`,

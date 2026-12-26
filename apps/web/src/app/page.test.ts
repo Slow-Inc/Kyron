@@ -19,6 +19,7 @@ const downloadLink = () => document.querySelector(`a[href="${LINK}"]`);
 
 async function openPage(userAgent: string | null, downloadUrl: string) {
   request.userAgent = userAgent;
+  vi.stubEnv("KYRON_ENV", "development");
   vi.stubEnv("DESKTOP_DOWNLOAD_URL", downloadUrl);
   const page = await HomePage({ searchParams: Promise.resolve({}) });
   await act(async () => root.render(page));

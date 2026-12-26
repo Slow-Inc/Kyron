@@ -3,6 +3,7 @@ import { parseApiConfig } from "@kyron/config";
 import { applyMigrations } from "@kyron/database";
 import { describe, expect, it } from "vitest";
 import { buildApp } from "./app.ts";
+import { GitHubError } from "./github-app.ts";
 
 async function createSeededDb() {
   const db = new PGlite();
@@ -178,6 +179,56 @@ describe("P2-01 (#32): Read-only GitHub installation and repository binding", ()
       expect(accessAfter.json()).not.toHaveProperty("repository");
     } finally {
       await app.close();
+      await db.close();
+    }
+  });
+
+  it("shows the repositories to choose from only to someone who may connect one", async () => {
+    const db = await createSeededDb();
+    const config = parseApiConfig({
+      KYRON_ENV: "test",
+      KYRON_SESSION_SECRET: "test-gh-bindings-secret-0123456789",
+    });
+    let asked = 0;
+    let isDown = false;
+    const app = buildApp(config, {
+      db,
+      listGitHubRepositories: async () => {
+        asked += 1;
+        if (isDown) throw new GitHubError("GitHubError", 500);
+        return ["Slow-Inc/Beacon", "Slow-Inc/Kyron"];
+      },
+    });
+    const withoutGitHub = buildApp(config, { db });
+    const list = async (server: typeof app, email?: string) => {
+      const login = await server.inject({
+        method: "POST",
+        url: "/api/v1/auth/session",
+        payload: { email: email ?? "lead@example.com" },
+      });
+      const { token } = login.json() as { token: string };
+      return server.inject({
+        method: "GET",
+        url: "/api/v1/projects/proj-alpha/github/repositories/available",
+        headers: email ? { authorization: `Bearer ${token}` } : {},
+      });
+    };
+    try {
+      expect((await list(app)).statusCode).toBe(401);
+      for (const email of ["dev@example.com", "other@example.com"]) {
+        const refused = await list(app, email);
+        expect(refused.statusCode, email).toBe(403);
+        expect(refused.body).not.toContain("Beacon");
+      }
+      expect(asked).toBe(0);
+      const shown = await list(app, "lead@example.com");
+      expect(shown.json()).toEqual({ repositories: ["Slow-Inc/Beacon", "Slow-Inc/Kyron"] });
+      isDown = true;
+      expect((await list(app, "lead@example.com")).statusCode).toBe(502);
+      expect((await list(withoutGitHub, "lead@example.com")).statusCode).toBe(503);
+    } finally {
+      await app.close();
+      await withoutGitHub.close();
       await db.close();
     }
   });

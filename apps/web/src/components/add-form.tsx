@@ -48,7 +48,6 @@ export interface FormFields {
 }
 
 const STATUS_TEXT: Record<number, string> = {
-  401: "การเข้าสู่ระบบหมดอายุแล้ว คัดลอกข้อความที่กรอกไว้ก่อน แล้วออกจากระบบและเข้าสู่ระบบใหม่",
   403: "บัญชีนี้ไม่มีสิทธิ์เพิ่มข้อมูลในโครงการนี้",
 };
 
@@ -66,6 +65,8 @@ export function AddForm({
   toRequest,
   saved,
   reasons,
+  afterSave,
+  changesProject = false,
 }: PageProps & {
   /** Names the draft and the fields, so it is unique on the page. */
   name: string;
@@ -78,6 +79,10 @@ export function AddForm({
   saved: string;
   /** What a refusal means here, by HTTP status. */
   reasons?: Record<number, string>;
+  /** Runs with the API's reply once the item is saved. Text is a problem to show. */
+  afterSave?: (reply: unknown) => Promise<string | undefined>;
+  /** For an item that changes the project itself and not only its data. */
+  changesProject?: boolean;
 }) {
   const { activeProject, request, actionProps, succeed, fail, closeToast } = workspace;
   const draft = workspace.formDrafts[name];
@@ -117,9 +122,11 @@ export function AddForm({
         fail(reason ?? `${label}ไม่สำเร็จ: ${(await readError(res)) ?? "กรุณาลองใหม่"}`);
         return;
       }
+      const problem = await afterSave?.(await res.json().catch(() => ({})));
       workspace.clearFormDraft(name, draft);
-      succeed(saved);
-      await workspace.refresh();
+      if (problem) fail(problem);
+      else succeed(saved);
+      await (changesProject ? workspace.reloadAfterChange() : workspace.refresh());
     } catch {
       // The reply was lost, so the item may exist already.
       fail("เชื่อมต่อ API ไม่สำเร็จ กดปุ่มรีเฟรชข้อมูลในหน้านี้เพื่อดูว่าบันทึกแล้วหรือยัง ข้อความที่กรอกยังอยู่");

@@ -1,4 +1,5 @@
 import type { DocumentRevision } from "@kyron/contracts";
+import { useRef } from "react";
 import type { ProjectDashboardViews } from "../lib/project-views";
 import { AddForm, lines } from "./add-form";
 import { Field, fieldClass } from "./ui";
@@ -31,9 +32,11 @@ function newestRevisions(revisions: readonly DocumentRevision[]): DocumentRevisi
 
 export function DocumentForm({ workspace, views }: FormProps) {
   const documents = newestRevisions(views.documents);
+  const chosenFile = useRef<File>(null);
 
-  /** Returns the text of a file, or null after it has said what is wrong. */
+  /** Returns the text, or null for a file that cannot be used or is no longer the chosen one. */
   const readFile = async (file: File): Promise<string | null> => {
+    chosenFile.current = file;
     workspace.closeToast();
     if (!mimeTypeOf(file.name)) {
       workspace.fail("เลือกได้เฉพาะไฟล์ .md .txt และ .json ถ้าเป็นไฟล์ชนิดอื่นให้คัดลอกข้อความมาวาง");
@@ -44,6 +47,7 @@ export function DocumentForm({ workspace, views }: FormProps) {
       return null;
     }
     const text = await file.text();
+    if (chosenFile.current !== file) return null;
     // Another encoding, such as an old Thai one, would be stored as unreadable text.
     if (/[\uFFFD\0]/.test(text)) {
       workspace.fail("อ่านไฟล์นี้ไม่ได้ กรุณาบันทึกเป็น UTF-8 แล้วเลือกใหม่");

@@ -131,8 +131,9 @@ export function ApiPage({ workspace, views }: ProjectPageProps) {
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
   const [snippetTab, setSnippetTab] = useState<SnippetTab>("curl");
   const [trial, setTrial] = useState<{
+    /** The method and the address that were called. */
+    call: string;
     planId: string;
-    baseUrl: string;
     status: number;
     body: string;
   } | null>(null);
@@ -141,7 +142,10 @@ export function ApiPage({ workspace, views }: ProjectPageProps) {
   const selectedPlan =
     views.apiPlans.find((plan) => plan.id === selectedPlanId) ?? views.apiPlans[0] ?? null;
   const shownTrial =
-    trial?.planId === selectedPlan?.id && trial?.baseUrl === baseUrl ? trial : null;
+    trial?.planId === selectedPlan?.id &&
+    trial?.call === `${selectedPlan?.method} ${baseUrl}${selectedPlan?.path}`
+      ? trial
+      : null;
 
   if (views.viewState.api === "empty") {
     return (
@@ -169,11 +173,12 @@ export function ApiPage({ workspace, views }: ProjectPageProps) {
 
   const tryPlan = async (plan: ApiEndpointPlan) => {
     if (!baseUrl) return;
+    const url = `${baseUrl}${plan.path}`;
     setTryingPlanId(plan.id);
     setTrial(null);
     try {
       // Without the KYRON sign-in or any cookie, because this is another service.
-      const res = await fetch(`${baseUrl}${plan.path}`, {
+      const res = await fetch(url, {
         credentials: "omit",
         cache: "no-store",
         referrerPolicy: "no-referrer",
@@ -185,7 +190,12 @@ export function ApiPage({ workspace, views }: ProjectPageProps) {
       } catch {
         // Keep plain text when response is not JSON.
       }
-      setTrial({ planId: plan.id, baseUrl, status: res.status, body: formatted });
+      setTrial({
+        call: `${plan.method} ${url}`,
+        planId: plan.id,
+        status: res.status,
+        body: formatted,
+      });
     } catch {
       fail(`เรียก ${plan.path} ไม่สำเร็จ ตรวจที่อยู่ และตรวจว่า API อนุญาตให้เว็บนี้เรียก (CORS)`);
     } finally {

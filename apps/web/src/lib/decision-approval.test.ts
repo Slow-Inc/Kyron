@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { draftApproval } from "./decision-approval.ts";
+import { draftApproval, isProjectEditor } from "./decision-approval.ts";
+
+describe("adding data", () => {
+  it("is for everyone in the project except a viewer", () => {
+    const roles = ["owner", "maintainer", "member", "viewer", undefined] as const;
+    expect(roles.filter(isProjectEditor)).toEqual(["owner", "maintainer", "member"]);
+  });
+});
 
 describe("draft decision approval", () => {
   it("offers confirm controls to owners and maintainers only", () => {

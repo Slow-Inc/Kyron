@@ -4,6 +4,7 @@ import {
   BindGitHubRepoRequestSchema,
   ConfirmDecisionRequestSchema,
   ConnectGoogleCalendarRequestSchema,
+  type Connections,
   CorrectTranscriptSegmentRequestSchema,
   CreateApiPlanRequestSchema,
   CreateDecisionDraftRequestSchema,
@@ -15,6 +16,7 @@ import {
   DraftMeetingMinutesRequestSchema,
   FinalizeMeetingTracksRequestSchema,
   FindMutualAvailabilityRequestSchema,
+  FinishGoogleConsentRequestSchema,
   GitHubActivityKindSchema,
   HealthResponseSchema,
   IngestTranscriptSegmentSchema,
@@ -24,6 +26,7 @@ import {
   ProviderIdSchema,
   RecordMeetingConsentRequestSchema,
   RecordReadinessEvidenceRequestSchema,
+  RescheduleRequestSchema,
   RespondSchedulingCardRequestSchema,
   ReviewMeetingMinutesRequestSchema,
   SupersedeDecisionRequestSchema,
@@ -38,10 +41,12 @@ import {
   assertActiveCalendarCredentials,
   assertApprovedGitHubRepoAccess,
   assignOrUpdateTeamMember,
+  type BookingOptions,
   bindGitHubRepository,
   bookApprovedSchedulingRequest,
   buildDocumentStoragePath,
   type CalendarBookingProvider,
+  CalendarUnavailableError,
   type CardDeliveryTransport,
   ConflictError,
   confirmDecisionDraft,
@@ -67,6 +72,7 @@ import {
   findMutualAvailability,
   findUserByEmail,
   type GitHubInstallationVerifier,
+  type GitHubRepositoryLister,
   type GitHubSyncSource,
   getApiPlanReadiness,
   getCalendarConnectionStatus,
@@ -79,6 +85,7 @@ import {
   linkUserIdentity,
   listAccessibleProjects,
   listApprovedGitHubRepositories,
+  listAvailableGitHubRepositories,
   listDocumentRevisions,
   listGitHubActivity,
   listProjectApiPlans,
@@ -90,10 +97,12 @@ import {
   listProjectTasks,
   listSchedulingRequests,
   listTeamAndIntegrationHealth,
+  listUserIdentities,
   listUserSchedulingInbox,
   reconcileGitHubWebhook,
   recordMeetingConsentEvent,
   recordReadinessEvidence,
+  rescheduleRequest,
   respondToSchedulingCard,
   reviewMeetingMinutes,
   revokeCalendarConnection,
@@ -118,6 +127,8 @@ import { type OpenCodeSessionTransport, UsageQuotaTracker } from "@kyron/opencod
 import Fastify, { type FastifyInstance } from "fastify";
 import { issueSessionToken, resolveRequestActor, type SupabaseAuthVerifier } from "./auth.ts";
 import { createSchedulingCardTransport } from "./discord-bot.ts";
+import { GitHubError, readPullRequestState } from "./github-app.ts";
+import { ConsentError, type GoogleCalendar } from "./google-calendar.ts";
 import { askKyron } from "./kyron-qa.ts";
 import { getSeededWorkspace } from "./seed.ts";
 
@@ -125,18 +136,31 @@ export interface BuildAppOptions {
   db?: SqlExecutor;
   sessionSecret?: string;
   verifyGitHubInstallation?: GitHubInstallationVerifier;
+  listGitHubRepositories?: GitHubRepositoryLister;
   githubSyncSource?: GitHubSyncSource;
   githubWebhookSecret?: string;
   calendarEncryptionSecret?: string;
   freeBusyProvider?: FreeBusyProvider;
   calendarBookingProvider?: CalendarBookingProvider;
+  /** Real Google sign-in for calendars. With it, nobody can paste a token. */
+  googleCalendar?: GoogleCalendar;
   schedulingCardTransport?: CardDeliveryTransport;
   assistantTransport?: OpenCodeSessionTransport;
   assistantQuota?: UsageQuotaTracker;
   documentStorage?: DocumentBlobStorage;
   supabaseAuthVerifier?: SupabaseAuthVerifier;
   clock?: () => Date;
+  /** What is really connected. Asked each time, because the Discord bot comes and goes. */
+  connections?: () => Connections;
 }
+
+const NOTHING_CONNECTED: Connections = {
+  assistant: "off",
+  discordBot: "off",
+  github: "off",
+  googleCalendar: "off",
+  temporaryData: false,
+};
 
 function parsePositiveIntParam(raw: string | undefined, max: number): number | null | undefined {
   if (raw === undefined) return undefined;
@@ -157,7 +181,18 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
   // Without the Discord bot, cards still reach the inbox on the web.
   const schedulingCardTransport =
     options.schedulingCardTransport ?? (db && createSchedulingCardTransport(db, undefined));
+  const googleCalendar = options.googleCalendar;
   const clock = options.clock;
+  const bookingOptions: BookingOptions | undefined =
+    calendarEncryptionSecret && freeBusyProvider && calendarBookingProvider
+      ? {
+          encryptionSecret: calendarEncryptionSecret,
+          freeBusyProvider,
+          bookingProvider: calendarBookingProvider,
+          refreshCalendarTokens: googleCalendar?.refresh,
+          now: clock,
+        }
+      : undefined;
   const verifyGitHubInstallation = options.verifyGitHubInstallation;
   const githubSyncSource = options.githubSyncSource;
   const githubWebhookSecret = options.githubWebhookSecret;
@@ -234,8 +269,10 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
   app.post("/api/v1/auth/session", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
-    if (config.KYRON_ENV !== "development" && config.KYRON_ENV !== "test") {
-      return reply.code(403).send({ error: "Seeded email login is disabled in production" });
+    // Where people have passwords, their email alone must not open their account.
+    const hasSampleAccounts = config.KYRON_ENV === "development" || config.KYRON_ENV === "test";
+    if (!hasSampleAccounts || supabaseAuthVerifier) {
+      return reply.code(403).send({ error: "Signing in by email alone is turned off here" });
     }
     const body = request.body as { email?: unknown } | null;
     const email = typeof body?.email === "string" ? body.email.trim() : "";
@@ -328,6 +365,20 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
 
     const removed = await unlinkUserIdentity(db, actor.userId, provider.data, params.externalId);
     return { unlinked: removed };
+  });
+
+  app.get("/api/v1/identities", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    return { identities: await listUserIdentities(db, actor.userId) };
+  });
+
+  app.get("/api/v1/connections", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    return options.connections?.() ?? NOTHING_CONNECTED;
   });
 
   app.get("/api/v1/projects", async (request, reply) => {
@@ -661,6 +712,29 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     }
   });
 
+  app.get("/api/v1/projects/:projectId/github/repositories/available", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    if (!options.listGitHubRepositories) {
+      return reply.code(503).send({ error: "GitHub is not configured" });
+    }
+    const { projectId } = request.params as { projectId: string };
+    try {
+      const repositories = await listAvailableGitHubRepositories(
+        db,
+        actor.userId,
+        projectId,
+        options.listGitHubRepositories,
+      );
+      return { repositories };
+    } catch (error) {
+      if (error instanceof GitHubError) return reply.code(502).send({ error: error.message });
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
   app.get("/api/v1/projects/:projectId/discord/channels", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
     const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
@@ -707,6 +781,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       );
       return reply.code(201).send({ repository });
     } catch (error) {
+      if (error instanceof GitHubError) return reply.code(502).send({ error: error.message });
       if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
       throw error;
     }
@@ -896,7 +971,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       if (!pr?.id || typeof pr.number !== "number" || !pr.title || !pr.html_url || !pr.updated_at) {
         return reply.code(400).send({ error: "Invalid pull_request payload" });
       }
-      const state = pr.merged ? "merged" : pr.draft ? "draft" : (pr.state ?? "open");
+      const state = readPullRequestState({ ...pr, state: pr.state ?? "open" });
       const result = await reconcileGitHubWebhook(db, {
         deliveryId: deliveryId.trim(),
         eventName,
@@ -1409,8 +1484,47 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     },
   );
 
+  app.post("/api/v1/calendar/google/start", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    if (!googleCalendar || !calendarEncryptionSecret) {
+      return reply.code(503).send({ error: "Google Calendar is not configured" });
+    }
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    return { url: googleCalendar.begin(actor.userId) };
+  });
+
+  // The web app sends Google's answer here with the reader's own session. An answer that belongs to
+  // somebody else is refused, so nobody can be led to connect their calendar to another account.
+  app.post("/api/v1/calendar/google/finish", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    if (!googleCalendar || !calendarEncryptionSecret) {
+      return reply.code(503).send({ error: "Google Calendar is not configured" });
+    }
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const parsed = FinishGoogleConsentRequestSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid Google answer" });
+    try {
+      const consent = await googleCalendar.finish(actor.userId, parsed.data);
+      const connection = await connectGoogleCalendar(
+        db,
+        actor.userId,
+        consent,
+        calendarEncryptionSecret,
+      );
+      return reply.code(201).send({ connection });
+    } catch (error) {
+      if (error instanceof ConsentError) return reply.code(400).send({ error: error.message });
+      throw error;
+    }
+  });
+
   app.post("/api/v1/calendar/google/connect", async (request, reply) => {
     if (!db) return reply.code(503).send({ error: "Database not configured" });
+    if (googleCalendar) {
+      return reply.code(409).send({ error: "Connect the calendar through Google" });
+    }
     if (!calendarEncryptionSecret) {
       return reply.code(503).send({ error: "Calendar encryption secret not configured" });
     }
@@ -1456,6 +1570,9 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
         actor.userId,
         calendarEncryptionSecret,
         "google_calendar",
+        googleCalendar?.refresh,
+        // As if the token had ended, because only Google knows whether the permission is still there.
+        () => new Date(8.64e15),
       );
       return {
         canReadFreeBusy: true,
@@ -1464,6 +1581,9 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       };
     } catch (error) {
       if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      if (error instanceof CalendarUnavailableError) {
+        return reply.code(502).send({ error: "Google Calendar could not be reached" });
+      }
       throw error;
     }
   });
@@ -1472,9 +1592,18 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     if (!db) return reply.code(503).send({ error: "Database not configured" });
     const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const active =
+      googleCalendar && calendarEncryptionSecret
+        ? await assertActiveCalendarCredentials(db, actor.userId, calendarEncryptionSecret).catch(
+            () => null,
+          )
+        : null;
     const revoked = await revokeCalendarConnection(db, actor.userId, "google_calendar");
     if (!revoked) return reply.code(404).send({ error: "No active Google Calendar connection" });
-    return { revoked: true };
+    if (!googleCalendar) return { revoked: true };
+    // KYRON's copy is gone already, so a failure at Google leaves nothing usable here.
+    const revokedAtGoogle = active !== null && (await googleCalendar.revoke(active.tokens));
+    return { revoked: true, revokedAtGoogle };
   });
 
   app.post("/api/v1/projects/:projectId/scheduling/availability", async (request, reply) => {
@@ -1497,6 +1626,8 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       const result = await findMutualAvailability(db, actor.userId, projectId, parsed.data, {
         encryptionSecret: calendarEncryptionSecret,
         freeBusyProvider,
+        refreshCalendarTokens: googleCalendar?.refresh,
+        now: clock,
       });
       return result;
     } catch (error) {
@@ -1517,7 +1648,9 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       return reply.code(400).send({ error: "Invalid scheduling request payload" });
     }
     try {
-      const created = await createSchedulingRequest(db, actor.userId, projectId, parsed.data);
+      const created = await createSchedulingRequest(db, actor.userId, projectId, parsed.data, {
+        now: clock ?? (() => new Date()),
+      });
       return reply.code(201).send({ request: created });
     } catch (error) {
       if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
@@ -1580,13 +1713,50 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
   );
 
   app.post(
+    "/api/v1/projects/:projectId/scheduling/requests/:requestId/reschedule",
+    async (request, reply) => {
+      if (!db) return reply.code(503).send({ error: "Database not configured" });
+      const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
+      if (!actor) return reply.code(401).send({ error: "Authentication required" });
+      const { projectId, requestId } = request.params as { projectId: string; requestId: string };
+      const parsed = RescheduleRequestSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: "Invalid new meeting time" });
+      }
+      try {
+        return {
+          request: await rescheduleRequest(
+            db,
+            actor.userId,
+            projectId,
+            requestId,
+            parsed.data,
+            clock,
+            bookingOptions,
+          ),
+        };
+      } catch (error) {
+        if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
+        if (error instanceof ConflictError) return reply.code(409).send({ error: error.message });
+        if (error instanceof AccessDeniedError) {
+          return reply.code(403).send({ error: error.message });
+        }
+        if (error instanceof UncertainBookingError) {
+          return reply.code(502).send({ error: error.message });
+        }
+        throw error;
+      }
+    },
+  );
+
+  app.post(
     "/api/v1/projects/:projectId/scheduling/requests/:requestId/book",
     async (request, reply) => {
       if (!db) return reply.code(503).send({ error: "Database not configured" });
       if (!calendarEncryptionSecret) {
         return reply.code(503).send({ error: "Calendar encryption secret not configured" });
       }
-      if (!freeBusyProvider || !calendarBookingProvider) {
+      if (!bookingOptions) {
         return reply.code(503).send({ error: "Calendar booking providers not configured" });
       }
       const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
@@ -1599,13 +1769,14 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
         return reply.code(400).send({ error: "Missing route parameters" });
       }
       try {
-        const result = await bookApprovedSchedulingRequest(db, actor.userId, projectId, requestId, {
-          encryptionSecret: calendarEncryptionSecret,
-          freeBusyProvider,
-          bookingProvider: calendarBookingProvider,
-          now: clock,
-        });
-        if (result.outcome === "conflict") {
+        const result = await bookApprovedSchedulingRequest(
+          db,
+          actor.userId,
+          projectId,
+          requestId,
+          bookingOptions,
+        );
+        if (result.outcome === "conflict" || result.outcome === "calendar_unavailable") {
           return reply.code(409).send(result);
         }
         if (result.outcome === "booked") {

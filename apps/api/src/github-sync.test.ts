@@ -6,7 +6,7 @@ import {
   type GitHubActivitySourceRecord,
   type GitHubSyncSource,
 } from "@kyron/database";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { buildApp } from "./app.ts";
 
 async function createSeededDb() {
@@ -186,8 +186,11 @@ describe("P2-02 (#33): Paginated GitHub bootstrap sync, freshness metadata, and 
       });
       expect(resumeSync.statusCode).toBe(200);
       expect(resumeSync.json()).toMatchObject({ status: "fresh" });
-      expect(fetchedCalls).toContain("commit:p2");
-      expect(fetchedCalls).not.toContain("commit:p1");
+      // It goes on from page 2, then reads page 1 again, because the list may have moved meanwhile.
+      expect(fetchedCalls.filter((call) => call.startsWith("commit"))).toEqual([
+        "commit:p2",
+        "commit:p1",
+      ]);
 
       // 4. Paginated browse shows all 5 unique items with syncedAt and fresh metadata.
       const page1 = await app.inject({
@@ -207,6 +210,20 @@ describe("P2-02 (#33): Paginated GitHub bootstrap sync, freshness metadata, and 
       expect(page1Body.freshness.status).toBe("fresh");
       expect(page1Body.freshness.isStale).toBe(false);
       expect(page1Body.freshness.lastSyncedAt).toBeTruthy();
+
+      // The project is only as fresh as the kind that was read longest ago.
+      await db.exec(
+        `UPDATE github_sync_cursors SET last_synced_at = '2026-01-02T03:04:05.000Z'
+         WHERE project_id = 'proj-alpha' AND repository_id = 'repo-1' AND kind = 'pr'`,
+      );
+      for (const path of ["github/activity", "progress"]) {
+        const res = await app.inject({
+          method: "GET",
+          url: `/api/v1/projects/proj-alpha/${path}`,
+          headers: { authorization: `Bearer ${devToken}` },
+        });
+        expect(res.json().freshness.lastSyncedAt, path).toBe("2026-01-02T03:04:05.000Z");
+      }
 
       // 5. Crash-interrupted cursor left in 'syncing' reports isStale=true and resumes from next_page.
       await db.exec(
@@ -232,8 +249,11 @@ describe("P2-02 (#33): Paginated GitHub bootstrap sync, freshness metadata, and 
       });
       expect(resumeFromCrash.statusCode).toBe(200);
       expect(resumeFromCrash.json()).toMatchObject({ status: "fresh" });
-      expect(fetchedCalls).toContain("commit:p2");
-      expect(fetchedCalls).not.toContain("commit:p1");
+      // It goes on from page 2, then reads page 1 again, because the list may have moved meanwhile.
+      expect(fetchedCalls.filter((call) => call.startsWith("commit"))).toEqual([
+        "commit:p2",
+        "commit:p1",
+      ]);
 
       // Cross-project user cannot browse activity (403); malformed pagination returns 400 (never 500).
       const badPage = await app.inject({
@@ -277,6 +297,129 @@ describe("P2-02 (#33): Paginated GitHub bootstrap sync, freshness metadata, and 
         headers: { authorization: `Bearer ${otherToken}` },
       });
       expect(crossFeed.statusCode).toBe(403);
+    } finally {
+      await app.close();
+      await db.close();
+    }
+  });
+
+  it("does not call itself fresh while it misses what changed during an interruption", async () => {
+    const db = await createSeededDb();
+    const pr = (number: number, title: string, day: number): GitHubActivitySourceRecord => ({
+      externalId: `pr-${number}`,
+      number,
+      title,
+      state: "open",
+      author: "mina",
+      url: `https://github.com/Slow-Inc/Kyron/pull/${number}`,
+      sourceUpdatedAt: `2026-12-${day}T01:00:00.000Z`,
+    });
+    // The newest change comes first, two on each page.
+    let list = [pr(4, "Four", 14), pr(3, "Three", 13), pr(2, "Two", 12), pr(1, "One", 11)];
+    let isDown = true;
+    const app = buildApp(
+      parseApiConfig({
+        KYRON_ENV: "test",
+        KYRON_SESSION_SECRET: "test-gh-sync-secret-0123456789abcd",
+      }),
+      {
+        db,
+        verifyGitHubInstallation: async () => ({ approved: true }),
+        githubSyncSource: {
+          async fetchPage(_binding, kind, page) {
+            if (kind !== "pr") return { items: [], nextPage: null };
+            if (page === 2 && isDown) throw new Error("Simulated network drop");
+            const items = list.slice((page - 1) * 2, page * 2);
+            return { items, nextPage: page * 2 < list.length ? page + 1 : null };
+          },
+        },
+      },
+    );
+    try {
+      const login = await app.inject({
+        method: "POST",
+        url: "/api/v1/auth/session",
+        payload: { email: "lead@example.com" },
+      });
+      const headers = { authorization: `Bearer ${(login.json() as { token: string }).token}` };
+      const github = "/api/v1/projects/proj-alpha/github";
+      const payload = { installationId: "1", repositoryId: "repo-1", fullName: "Slow-Inc/Kyron" };
+      await app.inject({ method: "POST", url: `${github}/repositories`, headers, payload });
+      const url = `${github}/repositories/repo-1/sync`;
+      const sync = async () => (await app.inject({ method: "POST", url, headers })).json();
+      expect(await sync()).toMatchObject({ status: "stale" });
+
+      isDown = false;
+      list = [pr(2, "Two, changed", 15), ...list.filter((item) => item.number !== 2)];
+      expect(await sync()).toMatchObject({ status: "fresh" });
+      const saved = await db.query<{ title: string }>(
+        "SELECT title FROM github_activity_items ORDER BY number",
+      );
+      expect(saved.rows.map((row) => row.title)).toEqual(["One", "Two, changed", "Three", "Four"]);
+    } finally {
+      await app.close();
+      await db.close();
+    }
+  });
+
+  it("saves a whole page at once, and keeps the newest version of a repeated item", async () => {
+    const db = await createSeededDb();
+    const config = parseApiConfig({
+      KYRON_ENV: "test",
+      KYRON_SESSION_SECRET: "test-gh-sync-secret-0123456789abcd",
+    });
+    const pr = (number: number, title: string, day: number): GitHubActivitySourceRecord => ({
+      externalId: `pr-${number}`,
+      number,
+      title,
+      state: "open",
+      author: "mina",
+      url: `https://github.com/Slow-Inc/Kyron/pull/${number}`,
+      sourceUpdatedAt: `2026-12-${day}T01:00:00.000Z`,
+    });
+    const page = Array.from({ length: 100 }, (_, index) => pr(index + 1, `PR ${index + 1}`, 10));
+    let items = [...page, pr(1, "Newest", 12), pr(1, "Older", 11)];
+    const app = buildApp(config, {
+      db,
+      verifyGitHubInstallation: async () => ({ approved: true }),
+      githubSyncSource: {
+        fetchPage: async (_binding, kind) => ({
+          items: kind === "pr" ? items : [],
+          nextPage: null,
+        }),
+      },
+    });
+    try {
+      const login = await app.inject({
+        method: "POST",
+        url: "/api/v1/auth/session",
+        payload: { email: "lead@example.com" },
+      });
+      const headers = { authorization: `Bearer ${(login.json() as { token: string }).token}` };
+      const github = "/api/v1/projects/proj-alpha/github";
+      await app.inject({
+        method: "POST",
+        url: `${github}/repositories`,
+        headers,
+        payload: { installationId: "1001", repositoryId: "repo-1", fullName: "Slow-Inc/Kyron" },
+      });
+      const sync = async () =>
+        (
+          await app.inject({ method: "POST", url: `${github}/repositories/repo-1/sync`, headers })
+        ).json();
+      const query = vi.spyOn(db, "query");
+      expect(await sync()).toMatchObject({ status: "fresh", syncedItems: 100 });
+      const saves = query.mock.calls.filter(([sql]) =>
+        sql.includes("INSERT INTO github_activity_items"),
+      );
+      expect(saves).toHaveLength(1);
+
+      items = [pr(1, "Late but old", 11), pr(2, "Changed", 13)];
+      expect(await sync()).toMatchObject({ status: "fresh", syncedItems: 1 });
+      const { rows } = await db.query<{ title: string }>(
+        "SELECT title FROM github_activity_items WHERE number <= 3 ORDER BY number",
+      );
+      expect(rows.map(({ title }) => title)).toEqual(["Newest", "Changed", "PR 3"]);
     } finally {
       await app.close();
       await db.close();

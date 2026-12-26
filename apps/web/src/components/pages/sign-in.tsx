@@ -1,10 +1,15 @@
 import { type FormEvent, useState } from "react";
 import { DownloadSimpleIcon } from "../icons";
-import { Button, buttonClass, Field, fieldClass, Panel } from "../ui";
+import { Button, buttonClass, Field, fieldClass, Notice, Panel } from "../ui";
 import type { PageProps } from "../use-workspace";
 
-export function SignIn({ workspace, installerUrl }: PageProps & { installerUrl: string | null }) {
-  const { drafts, setDraft, signIn } = workspace;
+export function SignIn({
+  workspace,
+  hasSampleAccounts,
+  installerUrl,
+}: PageProps & { hasSampleAccounts: boolean; installerUrl: string | null }) {
+  const { drafts, setDraft, signIn, needsPassword, isExpired } = workspace;
+  const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -13,14 +18,27 @@ export function SignIn({ workspace, installerUrl }: PageProps & { installerUrl: 
     if (busy) return;
     setBusy(true);
     setError(null);
-    setError(await signIn());
+    setError(await signIn(password));
     setBusy(false);
   };
+
+  if (!needsPassword && !hasSampleAccounts) {
+    return (
+      <Notice tone="warning" title="เว็บนี้ยังไม่ได้ตั้งค่าการเข้าสู่ระบบ">
+        กรุณาแจ้งผู้ดูแลเซิร์ฟเวอร์ให้ตั้งค่า SUPABASE_URL และ SUPABASE_PUBLISHABLE_KEY
+      </Notice>
+    );
+  }
 
   return (
     <Panel className={`grid gap-6 p-4 sm:p-6 ${installerUrl ? "md:grid-cols-2" : "max-w-xl"}`}>
       <form onSubmit={handleSubmit} className="space-y-4">
-        <h2 className="text-lg font-semibold">เข้าสู่ระบบตัวอย่าง</h2>
+        <h2 className="text-lg font-semibold">{needsPassword ? "เข้าสู่ระบบ" : "เข้าสู่ระบบตัวอย่าง"}</h2>
+        {isExpired && !error && (
+          <Notice tone="danger" title="เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่">
+            ข้อความในฟอร์มที่กรอกค้างไว้จะกลับมาเมื่อเข้าสู่ระบบด้วยบัญชีเดิม
+          </Notice>
+        )}
         <Field id="login-email" label="อีเมล">
           <input
             id="login-email"
@@ -30,19 +48,35 @@ export function SignIn({ workspace, installerUrl }: PageProps & { installerUrl: 
             value={drafts.email}
             onChange={(event) => setDraft({ email: event.target.value })}
             aria-invalid={error ? true : undefined}
-            aria-describedby={error ? "login-error" : "login-hint"}
+            aria-describedby={error ? "login-error" : needsPassword ? undefined : "login-hint"}
             className={fieldClass}
           />
-          {error ? (
-            <p id="login-error" role="alert" className="text-sm text-danger-text">
-              {error}
-            </p>
-          ) : (
+          {!needsPassword && !error && (
             <p id="login-hint" className="text-sm text-muted">
               บัญชีตัวอย่างคือ lead@example.com และ dev@example.com
             </p>
           )}
         </Field>
+        {needsPassword && (
+          <Field id="login-password" label="รหัสผ่าน">
+            <input
+              id="login-password"
+              type="password"
+              autoComplete="current-password"
+              required
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? "login-error" : undefined}
+              className={fieldClass}
+            />
+          </Field>
+        )}
+        {error && (
+          <p id="login-error" role="alert" className="text-sm text-danger-text">
+            {error}
+          </p>
+        )}
         <Button type="submit" variant="primary" busy={busy} className="w-full sm:w-auto">
           {busy ? "กำลังเข้าสู่ระบบ" : "เข้าสู่ระบบ"}
         </Button>

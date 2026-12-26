@@ -189,7 +189,9 @@ export async function loadProjectDashboardViews(
       docsRes.status === 401 ||
       docsRes.status === 403 ||
       decisionsRes.status === 401 ||
-      decisionsRes.status === 403
+      decisionsRes.status === 403 ||
+      tasksRes.status === 401 ||
+      tasksRes.status === 403
     ) {
       return { ok: false, kind: "denied", message: "คุณไม่มีสิทธิ์เข้าถึงข้อมูลโครงการนี้" };
     }
@@ -200,7 +202,8 @@ export async function loadProjectDashboardViews(
       !activityRes.ok ||
       !reposRes.ok ||
       !docsRes.ok ||
-      !decisionsRes.ok
+      !decisionsRes.ok ||
+      !tasksRes.ok
     ) {
       return {
         ok: false,
@@ -225,7 +228,7 @@ export async function loadProjectDashboardViews(
     };
     const { revisions: documents } = (await docsRes.json()) as { revisions: DocumentRevision[] };
     const { decisions } = (await decisionsRes.json()) as { decisions: DecisionRecord[] };
-    const tasks = tasksRes.ok ? ((await tasksRes.json()) as { tasks: Task[] }).tasks : [];
+    const { tasks } = (await tasksRes.json()) as { tasks: Task[] };
     const myWork = myWorkRes.ok ? ((await myWorkRes.json()) as MyWorkProjection) : null;
     const schedulingRequests = schedReqRes.ok
       ? ((await schedReqRes.json()) as { requests: SchedulingRequestRecord[] }).requests

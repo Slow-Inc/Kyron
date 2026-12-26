@@ -3,6 +3,7 @@
 import type { ProviderCatalogEntry } from "@kyron/contracts";
 import { type ComponentType, useRef } from "react";
 import type { WorkspaceTab } from "../lib/project-switcher";
+import type { SupabaseSettings } from "../lib/sign-in";
 import type { SeededWorkspaceResult } from "../lib/workspace-client";
 import { ArrowClockwiseIcon } from "./icons";
 import { ApiPage } from "./pages/api";
@@ -64,6 +65,9 @@ const PROJECT_PAGES: Record<Exclude<WorkspaceTab, OpenTab>, ComponentType<Projec
 export interface WorkspaceShellProps {
   apiBaseUrl: string;
   installerUrl: string | null;
+  supabase: SupabaseSettings | null;
+  /** Sample accounts need no password, so only development has them. */
+  hasSampleAccounts: boolean;
   providers: readonly ProviderCatalogEntry[];
   initialSeed: SeededWorkspaceResult;
   initialTab?: WorkspaceTab;
@@ -73,12 +77,20 @@ export interface WorkspaceShellProps {
 export function WorkspaceShell({
   apiBaseUrl,
   installerUrl,
+  supabase,
+  hasSampleAccounts,
   providers,
   initialSeed,
   initialTab = "overview",
   initialProjectId = null,
 }: WorkspaceShellProps) {
-  const workspace = useWorkspace({ apiBaseUrl, providers, initialTab, initialProjectId });
+  const workspace = useWorkspace({
+    apiBaseUrl,
+    supabase,
+    providers,
+    initialTab,
+    initialProjectId,
+  });
   const { tab, token, userLabel, projects, projectList, loadProjectList, switcher } = workspace;
   const { activeProject, selectProject, reloadProject, views, viewsError, liveState } = workspace;
   const menuRef = useRef<HTMLDialogElement>(null);
@@ -96,7 +108,8 @@ export function WorkspaceShell({
   /** What replaces the page content until the project can be shown, or null when it can. */
   const renderBlocker = () => {
     if (!token) {
-      if (tab === "overview") return <OverviewPreview seed={initialSeed} />;
+      if (tab === "overview")
+        return hasSampleAccounts ? <OverviewPreview seed={initialSeed} /> : null;
       if (isOpenTab(tab)) return null;
       return (
         <EmptyState title="เข้าสู่ระบบเพื่อดูหน้านี้">ระบบแสดงเฉพาะข้อมูลที่บัญชีของคุณมีสิทธิ์ในโครงการนั้น</EmptyState>
@@ -213,7 +226,13 @@ export function WorkspaceShell({
             {tab === "overview" && activeProject && <OverviewScope workspace={workspace} />}
           </header>
 
-          {!token && <SignIn workspace={workspace} installerUrl={installerUrl} />}
+          {!token && (
+            <SignIn
+              workspace={workspace}
+              hasSampleAccounts={hasSampleAccounts}
+              installerUrl={installerUrl}
+            />
+          )}
 
           {token && views && (
             <div className="flex items-center justify-between gap-3 text-xs text-muted">

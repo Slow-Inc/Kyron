@@ -19,6 +19,7 @@ export {
   updateApiPlan,
 } from "./api-plans.ts";
 export {
+  type ClaimedOutboxEvent,
   deliverPendingOutbox,
   type FailedOutboxEvent,
   FinalDeliveryError,

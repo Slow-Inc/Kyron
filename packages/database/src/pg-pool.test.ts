@@ -115,6 +115,9 @@ describe("a connection that the server closes", () => {
       connection?.release();
       await db.query("SELECT");
       expect(sockets).toHaveLength(3);
+      // The message can hold the address of the database, so only the name is logged.
+      const logged = ["A database connection ended: Error"];
+      expect(vi.mocked(console.error).mock.calls).toEqual([logged, logged]);
     } finally {
       await db.close();
       server.close();

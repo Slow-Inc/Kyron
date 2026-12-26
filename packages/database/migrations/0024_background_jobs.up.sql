@@ -33,13 +33,15 @@ $$;
 DROP FUNCTION IF EXISTS kyron_record_outbox_attempt(text);
 DROP FUNCTION IF EXISTS kyron_mark_outbox_delivered(text);
 
-CREATE OR REPLACE FUNCTION kyron_claim_pending_outbox(p_lease_seconds integer DEFAULT 60)
+-- One event, so that its lease begins when the work on it begins. The worker gets no payload, because
+-- that belongs to the project. An event whose last attempt never ended is given up.
+DROP FUNCTION IF EXISTS kyron_claim_pending_outbox(integer);
+CREATE FUNCTION kyron_claim_pending_outbox(p_lease_seconds integer DEFAULT 60)
 RETURNS TABLE (
   id text,
   event_id text,
   project_id text,
   topic text,
-  payload jsonb,
   status text,
   attempts integer
 )
@@ -47,36 +49,38 @@ LANGUAGE sql
 SECURITY DEFINER
 SET search_path = public
 AS $$
-  WITH open_events AS (
+  WITH given_up AS (
+    UPDATE outbox_events
+    SET status = 'failed',
+        claimed_at = NULL,
+        last_error = 'The worker stopped during the last attempt'
+    WHERE id IN (
+      SELECT o.id
+      FROM outbox_events o
+      WHERE o.status = 'processing'
+        AND o.attempts >= kyron_max_job_attempts()
+        AND o.claimed_at <= now() - make_interval(secs => GREATEST(p_lease_seconds, 0))
+      FOR UPDATE SKIP LOCKED
+    )
+  ),
+  due AS (
     SELECT o.id
     FROM outbox_events o
     WHERE (o.status = 'pending' AND o.next_attempt_at <= now())
        OR (
          o.status = 'processing'
-         AND o.claimed_at IS NOT NULL
+         AND o.attempts < kyron_max_job_attempts()
          AND o.claimed_at <= now() - make_interval(secs => GREATEST(p_lease_seconds, 0))
        )
     ORDER BY o.created_at, o.id
-    LIMIT 20
+    LIMIT 1
     FOR UPDATE SKIP LOCKED
-  ),
-  claimed AS (
-    UPDATE outbox_events o
-    SET status = CASE WHEN o.attempts < kyron_max_job_attempts() THEN 'processing' ELSE 'failed' END,
-        claimed_at = CASE WHEN o.attempts < kyron_max_job_attempts() THEN now() END,
-        attempts = LEAST(o.attempts + 1, kyron_max_job_attempts()),
-        last_error = CASE
-          WHEN o.attempts < kyron_max_job_attempts() THEN o.last_error
-          ELSE 'The worker stopped during the last attempt'
-        END
-    FROM open_events
-    WHERE o.id = open_events.id
-    RETURNING o.*
   )
-  SELECT c.id, c.event_id, c.project_id, c.topic, c.payload, c.status, c.attempts
-  FROM claimed c
-  WHERE c.status = 'processing'
-  ORDER BY c.created_at, c.id;
+  UPDATE outbox_events o
+  SET status = 'processing', claimed_at = now(), attempts = o.attempts + 1
+  FROM due
+  WHERE o.id = due.id
+  RETURNING o.id, o.event_id, o.project_id, o.topic, o.status, o.attempts;
 $$;
 
 -- Without an error the event is delivered. A final error is not tried again.
@@ -240,6 +244,7 @@ $$;
 
 REVOKE ALL ON FUNCTION kyron_max_job_attempts() FROM PUBLIC;
 REVOKE ALL ON FUNCTION kyron_job_retry_delay(integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION kyron_claim_pending_outbox(integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION kyron_finish_outbox(text, integer, text, boolean) FROM PUBLIC;
 REVOKE ALL ON FUNCTION kyron_claim_due_card(integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION kyron_finish_card(text, integer, text, text) FROM PUBLIC;
@@ -248,6 +253,7 @@ REVOKE ALL ON FUNCTION kyron_background_job_status() FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION kyron_max_job_attempts() TO kyron_app;
 GRANT EXECUTE ON FUNCTION kyron_job_retry_delay(integer) TO kyron_app;
+GRANT EXECUTE ON FUNCTION kyron_claim_pending_outbox(integer) TO kyron_app;
 GRANT EXECUTE ON FUNCTION kyron_finish_outbox(text, integer, text, boolean) TO kyron_app;
 GRANT EXECUTE ON FUNCTION kyron_claim_due_card(integer) TO kyron_app;
 GRANT EXECUTE ON FUNCTION kyron_finish_card(text, integer, text, text) TO kyron_app;

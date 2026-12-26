@@ -1,16 +1,15 @@
-import { createServer } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ConfigError, parseWorkerConfig } from "@kyron/config";
 import { createPostgresPoolExecutor } from "@kyron/database";
 import { connectGitHub } from "./github-app.ts";
-import { createCardSender, startWorker } from "./worker.ts";
+import { createCardSender, createHealthServer, startWorker } from "./worker.ts";
 
 /** A sync of a large repository can take longer. The next worker goes on from its last page. */
 const STOP_WITHIN_MS = 20_000;
 
 async function main() {
   const config = parseWorkerConfig(process.env);
-  const github = connectGitHub(config);
+  const github = connectGitHub(config, "Worker");
   const db = createPostgresPoolExecutor(config.DATABASE_URL);
   const worker = startWorker({
     db,
@@ -21,12 +20,7 @@ async function main() {
     },
   });
 
-  const server = createServer(async (request, response) => {
-    if (request.url !== "/health") return response.writeHead(404).end();
-    const health = await worker.readHealth().catch(() => ({ status: "failing" as const }));
-    response.writeHead(health.status === "ok" ? 200 : 503, { "content-type": "application/json" });
-    response.end(JSON.stringify(health));
-  });
+  const server = createHealthServer(worker.readHealth);
   server.once("error", () => {
     console.error("kyron-worker cannot use the address of WORKER_HOST and WORKER_PORT.");
     process.exit(1);

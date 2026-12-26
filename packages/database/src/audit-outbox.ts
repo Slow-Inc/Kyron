@@ -126,45 +126,51 @@ export class FinalDeliveryError extends Error {
   override name = "FinalDeliveryError";
 }
 
-/** Claims events that are due, so other workers leave them alone, and gives each to `deliver`. */
+/** What a worker learns about an event. The payload stays with the project. */
+export type ClaimedOutboxEvent = Omit<OutboxEvent, "payload">;
+
+/** Claims the oldest event that is due, so other workers leave it alone, and gives it to `deliver`. */
 export async function deliverPendingOutbox(
   db: SqlExecutor,
-  deliver: (event: OutboxEvent) => Promise<void>,
+  deliver: (event: ClaimedOutboxEvent) => Promise<void>,
   options: { leaseSeconds?: number } = {},
 ): Promise<{ delivered: number; failed: number }> {
-  const leaseSeconds = options.leaseSeconds ?? 60;
   const claimed = await withUserContext(db, null, (tx) =>
-    tx.query<OutboxRow>(
-      `SELECT id, event_id, project_id, topic, payload, status, attempts
+    tx.query<Omit<OutboxRow, "payload">>(
+      `SELECT id, event_id, project_id, topic, status, attempts
        FROM kyron_claim_pending_outbox($1)`,
-      [leaseSeconds],
+      [options.leaseSeconds ?? 60],
     ),
   );
+  const row = claimed.rows[0];
+  if (!row) return { delivered: 0, failed: 0 };
 
-  let delivered = 0;
-  let failed = 0;
-  for (const row of claimed.rows) {
-    let error: unknown = null;
-    try {
-      await deliver(mapOutboxEvent(row));
-    } catch (caught) {
-      error = caught ?? new Error("Delivery failed");
-    }
-    const message = error instanceof Error ? error.message : error && "Delivery failed";
-    const finished = await withUserContext(db, null, (tx) =>
-      tx.query<{ status: string | null }>(`SELECT kyron_finish_outbox($1, $2, $3, $4) AS status`, [
-        row.id,
-        row.attempts,
-        message,
-        error instanceof FinalDeliveryError,
-      ]),
+  let error: Error | null = null;
+  try {
+    await deliver(
+      OutboxEventSchema.omit({ payload: true }).parse({
+        id: row.id,
+        eventId: row.event_id,
+        projectId: row.project_id,
+        topic: row.topic,
+        status: row.status,
+        attempts: row.attempts,
+      }),
     );
-    // Without a status another worker has taken the event over.
-    if (!finished.rows[0]?.status) continue;
-    if (error) failed += 1;
-    else delivered += 1;
+  } catch (caught) {
+    error = caught instanceof Error ? caught : new Error("Delivery failed");
   }
-  return { delivered, failed };
+  const finished = await withUserContext(db, null, (tx) =>
+    tx.query<{ status: string | null }>(`SELECT kyron_finish_outbox($1, $2, $3, $4) AS status`, [
+      row.id,
+      row.attempts,
+      error ? error.message : null,
+      error instanceof FinalDeliveryError,
+    ]),
+  );
+  // Without a status another worker has taken the event over.
+  if (!finished.rows[0]?.status) return { delivered: 0, failed: 0 };
+  return error ? { delivered: 0, failed: 1 } : { delivered: 1, failed: 0 };
 }
 
 /** The events that KYRON has given up on. */

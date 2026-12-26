@@ -450,7 +450,7 @@ async function main() {
     (isDev
       ? createHash("sha256").update(`calendar:${config.KYRON_SESSION_SECRET}`).digest("hex")
       : undefined);
-  const github = connectGitHub(config);
+  const github = connectGitHub(config, "API");
   const googleCalendar = connectGoogle(config);
   const sample = isDev ? "sample" : "off";
   const pgExecutor = config.DATABASE_URL ? createPostgresPoolExecutor(config.DATABASE_URL) : null;

@@ -5,7 +5,8 @@ DROP FUNCTION IF EXISTS kyron_finish_card(text, integer, text, text);
 DROP FUNCTION IF EXISTS kyron_claim_due_card(integer);
 DROP FUNCTION IF EXISTS kyron_finish_outbox(text, integer, text, boolean);
 
-CREATE OR REPLACE FUNCTION kyron_claim_pending_outbox(p_lease_seconds integer DEFAULT 60)
+DROP FUNCTION IF EXISTS kyron_claim_pending_outbox(integer);
+CREATE FUNCTION kyron_claim_pending_outbox(p_lease_seconds integer DEFAULT 60)
 RETURNS TABLE (
   id text,
   event_id text,
@@ -78,8 +79,10 @@ BEGIN
 END;
 $$;
 
+REVOKE ALL ON FUNCTION kyron_claim_pending_outbox(integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION kyron_mark_outbox_delivered(text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION kyron_record_outbox_attempt(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION kyron_claim_pending_outbox(integer) TO kyron_app;
 GRANT EXECUTE ON FUNCTION kyron_mark_outbox_delivered(text) TO kyron_app;
 GRANT EXECUTE ON FUNCTION kyron_record_outbox_attempt(text) TO kyron_app;
 

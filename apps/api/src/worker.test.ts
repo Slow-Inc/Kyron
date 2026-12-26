@@ -1,3 +1,5 @@
+import { once } from "node:events";
+import type { AddressInfo } from "node:net";
 import { PGlite } from "@electric-sql/pglite";
 import { parseApiConfig } from "@kyron/config";
 import {
@@ -16,7 +18,13 @@ import {
 import { REST } from "discord.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "./app.ts";
-import { createCardSender, startWorker, type WorkerOptions } from "./worker.ts";
+import {
+  createCardSender,
+  createHealthServer,
+  startWorker,
+  type WorkerHealth,
+  type WorkerOptions,
+} from "./worker.ts";
 
 let db: PGlite;
 let app: ReturnType<typeof buildApp>;
@@ -101,8 +109,6 @@ const fail = async () => {
 
 describe("the outbox of the worker", () => {
   it("acknowledges what KYRON records, and reports a topic without a rule", async () => {
-    const created = await call("lead@example.com", "POST", "/features");
-    expect(created.statusCode).toBe(400);
     await addEvent("known", "task.updated");
     await addEvent("unknown", "constructor");
     const worker = start();
@@ -166,6 +172,46 @@ describe("the outbox of the worker", () => {
   });
 });
 
+describe("the outbox, one event at a time", () => {
+  it("leaves the others to the next worker while one is slow", async () => {
+    await addEvent("out-1", "task.updated");
+    await addEvent("out-2", "task.updated");
+    const received: string[] = [];
+    let meanwhile: unknown;
+    const slow = await deliverPendingOutbox(db, async ({ id }) => {
+      received.push(id);
+      meanwhile = await deliverPendingOutbox(db, async (other) => {
+        received.push(other.id);
+      });
+    });
+    expect([slow, meanwhile]).toEqual([
+      { delivered: 1, failed: 0 },
+      { delivered: 1, failed: 0 },
+    ]);
+    expect(received.sort()).toEqual(["out-1", "out-2"]);
+  });
+
+  it("gives the worker nothing of what a project recorded", async () => {
+    await addEvent("out-1", "task.updated");
+    await db.exec(`UPDATE outbox_events SET payload = '{"title":"Private"}'`);
+    const claimed = await db.query("SELECT * FROM kyron_claim_pending_outbox(60)");
+    expect(claimed.rows).toMatchObject([{ id: "out-1", topic: "task.updated" }]);
+    expect(JSON.stringify(claimed.rows)).not.toContain("Private");
+  });
+
+  it.each([0, "", null, undefined, "text"])("counts a thrown %j as a failure", async (thrown) => {
+    await addEvent("out-1", "task.updated");
+    const result = await deliverPendingOutbox(db, async () => {
+      throw thrown;
+    });
+    expect(result).toEqual({ delivered: 0, failed: 1 });
+    expect(await readEvent("out-1")).toMatchObject({
+      status: "pending",
+      last_error: "Delivery failed",
+    });
+  });
+});
+
 describe("the cards of the worker", () => {
   const sent: string[] = [];
   const works: CardDeliveryTransport = {
@@ -204,7 +250,12 @@ describe("the cards of the worker", () => {
     await endWaits();
     await db.exec("UPDATE scheduling_requests SET status = 'declined'");
     expect(await deliverDueSchedulingCard(db, works)).toEqual({ delivered: 0, failed: 0 });
-    await db.exec("UPDATE scheduling_requests SET status = 'pending'");
+    await db.exec("UPDATE scheduling_requests SET status = 'pending', version = version + 1");
+    expect(await deliverDueSchedulingCard(db, works)).toEqual({ delivered: 0, failed: 0 });
+    await db.exec(`UPDATE scheduling_requests
+                   SET version = version - 1, expires_at = now() - interval '1 second'`);
+    expect(await deliverDueSchedulingCard(db, works)).toEqual({ delivered: 0, failed: 0 });
+    await db.exec("UPDATE scheduling_requests SET expires_at = now() + interval '1 hour'");
     expect(await deliverDueSchedulingCard(db, works)).toEqual({ delivered: 1, failed: 0 });
     await endWaits();
     expect(await deliverDueSchedulingCard(db, works)).toEqual({ delivered: 0, failed: 0 });
@@ -261,6 +312,22 @@ describe("the cards of the worker", () => {
     expect(rows[0]?.wait).toBeGreaterThan(15.9);
   });
 
+  it("changes nothing with the late answer of a worker whose card was taken over", async () => {
+    await propose();
+    await endWaits();
+    let takeover: unknown;
+    const slow = await deliverDueSchedulingCard(db, {
+      async sendCard() {
+        await db.exec("UPDATE scheduling_deliveries SET claimed_until = now()");
+        takeover = await deliverDueSchedulingCard(db, broken);
+        return { externalMessageId: "late" };
+      },
+    });
+    expect(takeover).toEqual({ delivered: 0, failed: 1 });
+    expect(slow).toEqual({ delivered: 0, failed: 0 });
+    expect(await readCard()).toMatchObject({ status: "failed", attempts: 2 });
+  });
+
   it("stops after the last attempt until the organizer sends the card again", async () => {
     await propose();
     for (let attempt = 1; attempt <= 8; attempt += 1) {
@@ -285,8 +352,22 @@ describe("the cards of the worker", () => {
     expect(await readCard()).toMatchObject({ last_error: "The recipient left the project" });
   });
 
-  it("sends through Discord without the connection of the bot", async () => {
-    vi.spyOn(REST.prototype, "get").mockResolvedValueOnce({
+  it("tries again later when the bot cannot sign in", async () => {
+    vi.spyOn(REST.prototype, "get").mockRejectedValue(new Error("401: secret detail"));
+    const post = vi.spyOn(REST.prototype, "post");
+    await propose();
+    await endWaits();
+    const sender = createCardSender(db, "token");
+    expect(await deliverDueSchedulingCard(db, sender)).toEqual({ delivered: 0, failed: 1 });
+    expect(await readCard()).toMatchObject({
+      status: "failed",
+      last_error: "The bot could not sign in to Discord",
+    });
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("sends through Discord without the connection of the bot, and signs in once", async () => {
+    const get = vi.spyOn(REST.prototype, "get").mockResolvedValue({
       id: "9",
       username: "KYRON",
       bot: true,
@@ -300,12 +381,17 @@ describe("the cards of the worker", () => {
       );
     await propose();
     await endWaits();
-    await deliverDueSchedulingCard(db, createCardSender(db, "token"));
+    const sender = createCardSender(db, "token");
+    await deliverDueSchedulingCard(db, sender);
     expect(await readCard()).toEqual({ status: "delivered", attempts: 1, last_error: null });
     expect(post.mock.calls.map(([route]) => route)).toEqual([
       "/users/@me/channels",
       "/channels/7/messages",
     ]);
+    await propose();
+    await endWaits();
+    expect(await deliverDueSchedulingCard(db, sender)).toEqual({ delivered: 1, failed: 0 });
+    expect(get).toHaveBeenCalledOnce();
   });
 });
 
@@ -356,6 +442,71 @@ describe("the GitHub refresh of the worker", () => {
     // Otherwise the health page would say that the worker does not keep up.
     const status = await readQueueStatus(db);
     expect(status.find(({ queue }) => queue === "github")).toMatchObject({ waiting: 0 });
+  });
+});
+
+describe("the health of the worker", () => {
+  it("counts the jobs that wait, and for how long", async () => {
+    const late = "now() - interval '90 seconds'";
+    await addEvent("out-1", "task.updated");
+    await addEvent("out-2", "task.updated");
+    const request = await createSchedulingRequest(db, "user-lead", "proj-alpha", {
+      title: "Security review",
+      slotStart: "2099-12-22T14:00:00.000Z",
+      slotEnd: "2099-12-22T15:00:00.000Z",
+      participantIds: ["user-dev"],
+      expiresAt: "2099-12-21T00:00:00.000Z",
+    });
+    await enqueueSchedulingDeliveries(db, "user-lead", "proj-alpha", request.id, ["discord_card"]);
+    await db.exec(`
+      INSERT INTO github_repo_bindings
+        (id, workspace_id, project_id, installation_id, repository_id, full_name, next_sync_at)
+      VALUES ('b-1', 'ws-1', 'proj-alpha', 'i', 'repo-a', 'o/a', ${late});
+      UPDATE outbox_events SET next_attempt_at = ${late} WHERE id = 'out-1';
+      UPDATE outbox_events SET status = 'processing', claimed_at = now() WHERE id = 'out-2';
+      UPDATE scheduling_deliveries SET next_attempt_at = ${late};
+    `);
+    const status = await readQueueStatus(db);
+    expect(status.map(({ queue, waiting, failed }) => [queue, waiting, failed])).toEqual([
+      ["outbox", 2, 0],
+      ["cards", 1, 0],
+      ["github", 1, 0],
+    ]);
+    for (const { queue, lagSeconds } of status) {
+      expect(lagSeconds, queue).toBeGreaterThanOrEqual(90);
+      expect(lagSeconds, queue).toBeLessThan(120);
+    }
+  });
+
+  it("keeps its shape when the database does not answer", async () => {
+    const worker = start();
+    await worker.stop();
+    vi.spyOn(db, "query").mockRejectedValue(new Error("secret detail"));
+    vi.spyOn(db, "exec").mockRejectedValue(new Error("secret detail"));
+    vi.spyOn(db, "transaction").mockRejectedValue(new Error("secret detail"));
+    expect(await worker.readHealth()).toEqual({
+      status: "failing",
+      failing: ["database"],
+      queues: [],
+    });
+  });
+
+  it("answers 200, 503 or 404", async () => {
+    let health: WorkerHealth = { status: "ok", failing: [], queues: [] };
+    const server = createHealthServer(async () => health).listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const read = (path: string) =>
+      fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`);
+    try {
+      const good = await read("/health");
+      expect([good.status, await good.json()]).toEqual([200, health]);
+      health = { status: "failing", failing: ["outbox"], queues: [] };
+      const bad = await read("/health");
+      expect([bad.status, await bad.json()]).toEqual([503, health]);
+      expect((await read("/")).status).toBe(404);
+    } finally {
+      server.close();
+    }
   });
 });
 

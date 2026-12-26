@@ -181,7 +181,7 @@ bun run worker
 | `GITHUB_SYNC_INTERVAL_MINUTES` | `15` | How often each repository is refreshed, from 1 to 1440 |
 | `WORKER_HOST` and `WORKER_PORT` | `127.0.0.1` and `4001` | The address of the health page |
 
-`http://127.0.0.1:4001/health` answers `200`, or `503` while the last pass of a queue failed. It shows numbers only. `lagSeconds` is how long the oldest job has been due, so a value that keeps growing means that the worker does not keep up.
+`http://127.0.0.1:4001/health` answers `200`, or `503` while the last pass of a queue failed. `failing` names those queues, and `database` when the queues cannot be counted. The page shows nothing of any project. `lagSeconds` is how long the oldest job has been due, so a value that keeps growing means that the worker does not keep up.
 
 You can run more than one worker: each job is claimed in the database. A failed job waits 1 minute, then 2, 4 and so on up to 64, and stops after 8 attempts. If a worker dies in the middle of a job, the next one takes the job over after a minute or two, and a repository after its usual interval. Stop a worker with Ctrl+C or `SIGTERM`: it finishes the job in hand, for up to 20 seconds.
 

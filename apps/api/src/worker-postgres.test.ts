@@ -49,9 +49,8 @@ describe.skipIf(!bin)("two workers on one PostgreSQL server", () => {
   beforeAll(async () => {
     const tool = (name: string) => join(bin ?? "", name);
     folder = mkdtempSync(join(tmpdir(), "kyron-postgres-"));
-    execFileSync(tool("initdb"), [
-      ...["-D", folder, "-U", "postgres", "-E", "UTF8", "--auth=trust", "--no-sync"],
-    ]);
+    const options = ["-U", "postgres", "-E", "UTF8", "--auth=trust", "--no-sync"];
+    execFileSync(tool("initdb"), ["-D", folder, ...options]);
     const port = await findFreePort();
     server = spawn(
       tool("postgres"),

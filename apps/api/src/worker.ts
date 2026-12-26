@@ -1,7 +1,9 @@
+import { createServer } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { AuditAction, AuditEntityType, OutboxEvent } from "@kyron/contracts";
+import type { AuditAction, AuditEntityType } from "@kyron/contracts";
 import {
   type CardDeliveryTransport,
+  type ClaimedOutboxEvent,
   deliverDueSchedulingCard,
   deliverPendingOutbox,
   FinalDeliveryError,
@@ -30,7 +32,7 @@ const OUTBOX_RULES: Record<`${AuditEntityType}.${AuditAction}`, "acknowledge"> =
   "api_plan.deleted": "acknowledge",
 };
 
-async function handleOutboxEvent({ id, topic }: OutboxEvent): Promise<void> {
+async function handleOutboxEvent({ id, topic }: ClaimedOutboxEvent): Promise<void> {
   if (Object.hasOwn(OUTBOX_RULES, topic)) return;
   console.error(`Worker outbox: no rule for the topic of ${id}`);
   throw new FinalDeliveryError("This version of KYRON has no rule for the topic");
@@ -67,7 +69,7 @@ export interface WorkerOptions {
 
 export interface WorkerHealth {
   status: "ok" | "failing";
-  /** The queues whose last pass failed. */
+  /** The queues whose last pass failed, and "database" when the queues cannot be counted. */
   failing: string[];
   queues: QueueStatus[];
 }
@@ -119,7 +121,8 @@ export function startWorker({ db, cards, github, pauseMs = 5_000 }: WorkerOption
   return {
     async readHealth(): Promise<WorkerHealth> {
       const isOff: Record<string, boolean> = { cards: !cards, github: !github };
-      const known = await readQueueStatus(db);
+      const known = await readQueueStatus(db).catch(() => null);
+      if (!known) return { status: "failing", failing: [...failing, "database"], queues: [] };
       return {
         status: failing.size > 0 ? "failing" : "ok",
         failing: [...failing],
@@ -132,4 +135,14 @@ export function startWorker({ db, cards, github, pauseMs = 5_000 }: WorkerOption
       await Promise.all(queues);
     },
   };
+}
+
+/** `/health` answers 200 while every queue works, and 503 otherwise. */
+export function createHealthServer(readHealth: () => Promise<WorkerHealth>) {
+  return createServer(async (request, response) => {
+    if (request.url !== "/health") return response.writeHead(404).end();
+    const health = await readHealth();
+    response.writeHead(health.status === "ok" ? 200 : 503, { "content-type": "application/json" });
+    response.end(JSON.stringify(health));
+  });
 }

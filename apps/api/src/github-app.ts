@@ -296,6 +296,7 @@ const isUsedUp = (res: Response) => res.headers.get("x-ratelimit-remaining") ===
 /** Undefined when the settings have no GitHub App. */
 export function connectGitHub(
   config: Pick<ApiConfig, "GITHUB_APP_ID" | "GITHUB_APP_PRIVATE_KEY_PATH">,
+  program: "API" | "Worker",
 ) {
   if (!config.GITHUB_APP_ID || !config.GITHUB_APP_PRIVATE_KEY_PATH) return undefined;
   try {
@@ -306,7 +307,7 @@ export function connectGitHub(
   } catch {
     // The reason may hold a part of the file, so it is not shown.
   }
-  throw new ConfigError("API", [
+  throw new ConfigError(program, [
     { field: "GITHUB_APP_PRIVATE_KEY_PATH", reason: "must be the path of an RSA private key" },
   ]);
 }

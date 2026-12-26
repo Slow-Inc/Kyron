@@ -2,7 +2,6 @@ export {
   AccessDeniedError,
   areProjectMembers,
   ConflictError,
-  findOrCreateUser,
   findUserByEmail,
   linkUserIdentity,
   listAccessibleProjects,

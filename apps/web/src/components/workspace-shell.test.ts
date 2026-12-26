@@ -692,6 +692,17 @@ describe("adding data", () => {
     }
   });
 
+  it("lets a member or a viewer add nobody", async () => {
+    api["GET /team/admin"] = () => Response.json({ error: "Forbidden" }, { status: 403 });
+    for (const role of ["member", "viewer"]) {
+      api["GET /projects/p1"] = { project: { ...PROJECT, role } };
+      await signIn("team");
+      expect(main().textContent, role).toContain("บัญชีนี้ไม่มีสิทธิ์จัดการทีม");
+      expect(main().querySelector("[data-add-button], form"), role).toBeNull();
+      await resetShell();
+    }
+  });
+
   it("offers the owner role to owners only", async () => {
     for (const role of ["owner", "maintainer"]) {
       const project = { ...PROJECT, role };

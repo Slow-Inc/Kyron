@@ -269,7 +269,8 @@ async function handleCard(
     return;
   }
   // A card from before this design has its text here, and Discord does not allow both.
-  await interaction.editReply({ content: null, ...formatSchedulingCard(result.card) });
+  const oldText = interaction.message?.content ? { content: null } : {};
+  await interaction.editReply({ ...oldText, ...formatSchedulingCard(result.card) });
 }
 
 export async function handleInteraction(

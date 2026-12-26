@@ -243,6 +243,8 @@ describe("P3-02 (#38): Scoped MCP tools with typed evidence, strict selectors & 
       expect(
         await labels("kyron_decisions_get_history", { asOf: "2026-10-15T00:00:00.000Z" }),
       ).toEqual(["GitHub sync · รุ่น 1 ยืนยันโดย Mina Lead (ถูกแทนที่แล้ว)"]);
+      await db.exec("UPDATE users SET display_name = ''");
+      expect(await labels("kyron_decisions_get_history")).toEqual(["GitHub sync · รุ่น 2 ยืนยันแล้ว"]);
       // People count from one.
       expect(await labels("kyron_knowledge_search", { query: "webhook" })).toEqual([
         "Webhook guide · รุ่น 1 ส่วนที่ 1",

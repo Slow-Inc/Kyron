@@ -35,6 +35,7 @@ interface Sent {
   enforce_nonce: boolean;
   allowed_mentions: object;
   flags: number;
+  content?: string;
   components: { accent_color?: number }[];
 }
 
@@ -265,6 +266,22 @@ describe("sending a scheduling card (#107)", () => {
     });
   });
 
+  it("shows the day of the end only when it is another day, and the last day to answer", async () => {
+    const stamp = (iso: string, style: string) =>
+      `<t:${Math.floor(Date.parse(iso) / 1000)}:${style}>`;
+    const slotStart = "2099-12-22T14:00:00.000Z";
+    const expiresAt = inHours(24);
+    for (const [slotEnd, style] of [
+      ["2099-12-22T15:00:00.000Z", "t"],
+      ["2099-12-24T15:00:00.000Z", "F"],
+    ] as const) {
+      await deliver((await propose({ slotEnd, expiresAt })).id);
+      expect(textOf(cards().at(-1)?.body)).toContain(
+        `\n${stamp(slotStart, "F")} ถึง ${stamp(slotEnd, style)}\nตอบภายใน ${stamp(expiresAt, "f")}\n`,
+      );
+    }
+  });
+
   it("sends a card once, and tries a failed one again with the same nonce", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     const { id } = await propose();
@@ -381,6 +398,7 @@ describe("sending a scheduling card (#107)", () => {
     });
     await deliver(id);
     expect(textOf(cards()[0]?.body)).toContain("**ตอบรับครบแล้ว รอจอง**");
+    expect(textOf(cards()[0]?.body)).not.toContain("ตอบภายใน");
     expect(buttons(cards()[0]?.body)).toEqual([]);
   });
 });
@@ -407,9 +425,7 @@ describe("answering a scheduling card (#107)", () => {
     expect(textOf(result().card)).toContain("**ตอบรับครบแล้ว รอจอง**");
     expect(textOf(result().card)).toContain("คุณเลือกตอบรับ");
     expect(buttons(result().card)).toEqual([]);
-    // A card from before this design has text here, which Discord does not allow beside the parts.
-    // discord.js sends its `null` as an empty text.
-    expect(result().card).toMatchObject({ content: "" });
+    expect(result().card?.content).toBeUndefined();
     // The colour follows the status.
     expect(cardOf(DEV)?.components[0]?.accent_color).toBeUndefined();
     expect(result().card?.components[0]?.accent_color).toBe(COLORS.success);
@@ -417,6 +433,16 @@ describe("answering a scheduling card (#107)", () => {
       status: "approved",
       responses: [{ actorUserId: "user-dev", action: "accept" }],
     });
+  });
+
+  it("clears the text of a card from before this design, which Discord does not allow beside the parts", async () => {
+    await deliver((await propose()).id);
+    const card = cardOf(DEV);
+    const { result } = await click(card && { ...card, content: "Security review" }, "ตอบรับ");
+    await vi.waitFor(() => expect(result().card).toBeDefined());
+    // discord.js sends its `null` as an empty text.
+    expect(result().card).toMatchObject({ content: "" });
+    expect(textOf(result().card)).toContain("**ตอบรับครบแล้ว รอจอง**");
   });
 
   it("takes a click after the bot started again", async () => {

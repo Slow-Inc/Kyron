@@ -298,7 +298,9 @@ describe("answering a mention where everyone may read the answer (#107)", () => 
     ["https://a..b/", "https://a..b/"],
     ["https://-bad-.com/", "https://-bad-.com/"],
     ["https://docs.example:99999/a", "https://docs.example:99999/a"],
+    // Node versions do not agree on which names with xn-- are valid, so none gets a button.
     ["https://xn--a.com/x", "https://xn--a.com/x"],
+    ["https://docs.XN--mnchen-3ya.de/x", "https://docs.XN--mnchen-3ya.de/x"],
     [`https://docs.example/${"a".repeat(3000)}`, `https://docs.example/${"a".repeat(179)}…`],
     // This one opens evil.example.
     ["https://github.com@evil.example/a", "https://github.com@evil.example/a"],
@@ -330,6 +332,14 @@ describe("answering a mention where everyone may read the answer (#107)", () => 
     expect(await say(messageFrom(DEV))).toContain(
       "**[1]** Sync · รุ่น 1 ยืนยันโดย Mina\n-# หน้าคลังความรู้และมติ บนเว็บ KYRON · ข้อมูล ณ",
     );
+
+    // A decision can be based on an earlier one.
+    const { rows } = await db.query<{ id: string }>("SELECT id FROM decisions");
+    await decide("next", `kyron://projects/proj-alpha/decisions/${rows[0]?.id}`);
+    answer = "Webhooks [decision:next:r1]";
+    const reply = await say(messageFrom(DEV));
+    expect(reply).toContain("\n-# หน้าคลังความรู้และมติ บนเว็บ KYRON · ข้อมูล ณ");
+    expect(reply).not.toContain("kyron://");
   });
 
   it.each([
@@ -620,7 +630,7 @@ describe("keeping project data from people without access (#107)", () => {
   });
 
   it.each([
-    ["ถามครบโควตาแล้ว", "วินาที", ""],
+    ["ถามครบโควตาแล้ว", "ในอีก 60 วินาที", ""],
     ["AI ไม่ได้ให้คำตอบ", "ลองถามใหม่", " "],
     ["คำตอบไม่มีแหล่งอ้างอิง", "เลข PR", "เสร็จแล้ว"],
     ["แหล่งอ้างอิงไม่ถูกต้อง", "ไม่มีสิทธิ์ดู", "เสร็จ [github:pr-999]"],

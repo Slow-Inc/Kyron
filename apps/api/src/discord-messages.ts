@@ -25,11 +25,13 @@ export interface BotMessage {
 const MAX_TEXT = 4000;
 /**
  * An address that a button can open, and its host. One that Discord does not accept would make it
- * refuse the whole message, and one with a user name can look like another site.
+ * refuse the whole message, and one with a user name can look like another site. A name with
+ * `xn--` has no button, because Node versions do not agree on which of these names are valid.
  */
 const BUTTON_ADDRESS =
-  /^https?:\/\/((?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)+[a-z]{2,})(?::\d{1,5})?(?:[/?#]\S*)?$/i;
+  /^https?:\/\/((?:(?!xn--)[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)+[a-z]{2,})(?::\d{1,5})?(?:[/?#]\S*)?$/i;
 const MAX_BUTTON_ADDRESS = 512;
+/** Shown as it is, also with `_` or `~`: a backslash before them would become part of the address. */
 const PLAIN_ADDRESS = /^https?:\/\/[^\s<>()[\]\\`*|]{1,200}$/;
 /** An address inside KYRON, which nothing outside the web app can open. */
 const KYRON_ADDRESS = /^kyron:\/\/projects\/[^/]+\/(features|documents|decisions)\//;

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { parseApiConfig } from "@kyron/config";
 import { applyMigrations, connectGoogleCalendar } from "@kyron/database";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "./app.ts";
 import { issueSessionToken } from "./auth.ts";
 import { createGoogleCalendar } from "./google-calendar.ts";
@@ -285,8 +285,16 @@ describe("using a connected calendar", () => {
     const account = { accountEmail: "lead@example.com", scopes: [FREE, EVENTS] };
     const tokens = { accessToken: "old", refreshToken: "refresh-1" };
     await connectGoogleCalendar(db, "user-lead", { ...account, ...tokens }, SECRET);
-    replies["POST /token"] = { status: 400, body: { error: "invalid_grant" } };
+    const status = async () =>
+      (await call("GET", "/calendar/google/status", "user-lead")).body.connection.status;
+    let whileAsking = "";
+    const meanwhile = async () => {
+      whileAsking = await status();
+    };
+    replies["POST /token"] = { status: 400, body: { error: "invalid_grant" }, meanwhile };
     expect((await call("GET", "/calendar/google/read-check", "user-lead")).status).toBe(403);
+    expect(calls.map(({ url }) => url.pathname)).toEqual(["/token"]);
+    expect([whileAsking, await status()]).toEqual(["connected", "revoked"]);
   });
 
   it("books nothing while the access cannot be renewed, and keeps the request", async () => {
@@ -387,12 +395,13 @@ describe("using a connected calendar", () => {
     expect(second.body).toEqual({ revoked: true, revokedAtGoogle: false });
   });
 
+  const withdrawn = () => calls.filter(({ url }) => url.pathname === "/revoke");
+  const connectAtGoogle = async () => {
+    const state = stateOf(await start("user-dev"));
+    return call("POST", "/calendar/google/finish", "user-dev", { code: "c", state });
+  };
+
   it("gives back the permission that a new connection replaces, but only of another account", async () => {
-    const withdrawn = () => calls.filter(({ url }) => url.pathname === "/revoke");
-    const connectAtGoogle = async () => {
-      const state = stateOf(await start("user-dev"));
-      return call("POST", "/calendar/google/finish", "user-dev", { code: "c", state });
-    };
     for (const reply of [{}, { status: 503 }]) {
       await connect("user-dev");
       replies["POST /revoke"] = reply;
@@ -416,5 +425,39 @@ describe("using a connected calendar", () => {
     calls = [];
     expect((await connectAtGoogle()).status).toBe(201);
     expect(withdrawn(), "nothing is left to give back").toEqual([]);
+  });
+
+  it("gives back the permission of another account that was connected a moment before", async () => {
+    replies["POST /revoke"] = {};
+    await connect("user-dev");
+    const other = await db.query<{ encrypted_tokens: string }>(
+      "SELECT encrypted_tokens FROM calendar_connections WHERE user_id = 'user-dev'",
+    );
+    // The account that the person now chooses again.
+    await connectAtGoogle();
+    const query = db.query.bind(db);
+    const spy = vi.spyOn(db, "query").mockImplementation(async (sql, ...rest) => {
+      const result = await query(sql, ...rest);
+      if (sql.includes("pg_advisory")) {
+        // Stands in for the other request, which held the lock first and has committed.
+        await query(
+          `UPDATE calendar_connections SET account_email = 'other@example.com', encrypted_tokens = $1
+           WHERE user_id = 'user-dev'`,
+          [other.rows[0]?.encrypted_tokens],
+        );
+      }
+      return result;
+    });
+    calls = [];
+    const done = await connectAtGoogle().finally(() => spy.mockRestore());
+    expect(done.body.connection.accountEmail).toBe("mina@example.com");
+    expect(withdrawn().map(({ body }) => body)).toEqual(["token=refresh-1"]);
+  });
+
+  it("connects over tokens that were stored with another secret", async () => {
+    const old = { accountEmail: "old@example.com", scopes: [FREE, EVENTS], accessToken: "old" };
+    await connectGoogleCalendar(db, "user-dev", old, "another-google-secret-0123456789abcdef");
+    expect((await connectAtGoogle()).status).toBe(201);
+    expect(withdrawn(), "nobody can read what to give back").toEqual([]);
   });
 });

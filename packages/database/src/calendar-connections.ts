@@ -151,12 +151,16 @@ export async function connectGoogleCalendar(
 
   return withUserContext(db, userId, async (tx) => {
     const id = `cal-${randomUUID()}`;
-    const previous = await tx.query<{ encrypted_tokens: string }>(
-      `SELECT encrypted_tokens FROM calendar_connections
-       WHERE user_id = $1 AND provider = 'google_calendar' AND encrypted_tokens <> ''
-         AND account_email <> $2
+    // Two connections of one person take turns, also the first two, when there is no row to lock.
+    // So each one sees the permission that it replaces.
+    await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
+      `kyron:calendar:${userId}`,
+    ]);
+    const previous = await tx.query<{ account_email: string; encrypted_tokens: string }>(
+      `SELECT account_email, encrypted_tokens FROM calendar_connections
+       WHERE user_id = $1 AND provider = 'google_calendar'
        FOR UPDATE`,
-      [userId, accountEmail],
+      [userId],
     );
     const result = await tx.query<CalendarConnectionRow>(
       `INSERT INTO calendar_connections
@@ -174,10 +178,13 @@ export async function connectGoogleCalendar(
     );
     const row = result.rows[0];
     if (!row) throw new AccessDeniedError("Unable to store Google Calendar connection");
-    const old = previous.rows[0]?.encrypted_tokens;
+    const old = previous.rows[0];
+    const isReplaced = old && old.encrypted_tokens !== "" && old.account_email !== accountEmail;
     return {
       connection: mapSummary(row),
-      replaced: old ? tryDecryptCalendarTokens(old, encryptionSecret) : null,
+      replaced: isReplaced
+        ? tryDecryptCalendarTokens(old.encrypted_tokens, encryptionSecret)
+        : null,
     };
   });
 }
@@ -224,7 +231,8 @@ export async function assertActiveCalendarCredentials(
   const { connection, tokens, stored } = active;
   const { expiresAt } = tokens;
   // Without an end time nobody knows whether the token still works.
-  const isFresh = expiresAt && Date.parse(expiresAt) - REFRESH_MARGIN_MS > now().getTime();
+  const isFresh =
+    expiresAt !== undefined && Date.parse(expiresAt) - REFRESH_MARGIN_MS > now().getTime();
   if (!refresh || isFresh) {
     return { connection, tokens };
   }

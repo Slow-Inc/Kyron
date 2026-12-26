@@ -100,6 +100,15 @@ function mapSummary(row: CalendarConnectionRow): CalendarConnectionSummary {
   });
 }
 
+/** Null when the tokens were stored with another secret. */
+function tryDecryptCalendarTokens(stored: string, secret: string): StoredCalendarTokens | null {
+  try {
+    return decryptCalendarTokens(stored, secret);
+  } catch {
+    return null;
+  }
+}
+
 export function validateMinimalGoogleCalendarScopes(scopes: readonly string[]): string[] {
   const normalized = Array.from(new Set(scopes.map((s) => s.trim()).filter(Boolean)));
   if (normalized.length === 0) {
@@ -118,12 +127,18 @@ export function validateMinimalGoogleCalendarScopes(scopes: readonly string[]): 
   return normalized;
 }
 
+/**
+ * `replaced` is the permission of another account that this connection took the place of, for the
+ * caller to give back. For the same account it is null: Google withdraws all permissions of an
+ * account together, so giving the old one back would end the new one.
+ */
 export async function connectGoogleCalendar(
   db: SqlExecutor,
   userId: string,
   input: ConnectGoogleCalendarRequest,
   encryptionSecret: string,
-): Promise<CalendarConnectionSummary> {
+): Promise<{ connection: CalendarConnectionSummary; replaced: StoredCalendarTokens | null }> {
+  const accountEmail = input.accountEmail.trim().toLowerCase();
   const scopes = validateMinimalGoogleCalendarScopes(input.scopes);
   const encryptedTokens = encryptCalendarTokens(
     {
@@ -136,6 +151,13 @@ export async function connectGoogleCalendar(
 
   return withUserContext(db, userId, async (tx) => {
     const id = `cal-${randomUUID()}`;
+    const previous = await tx.query<{ encrypted_tokens: string }>(
+      `SELECT encrypted_tokens FROM calendar_connections
+       WHERE user_id = $1 AND provider = 'google_calendar' AND encrypted_tokens <> ''
+         AND account_email <> $2
+       FOR UPDATE`,
+      [userId, accountEmail],
+    );
     const result = await tx.query<CalendarConnectionRow>(
       `INSERT INTO calendar_connections
          (id, user_id, provider, account_email, scopes, encrypted_tokens, status, connected_at, revoked_at)
@@ -148,11 +170,15 @@ export async function connectGoogleCalendar(
            connected_at = now(),
            revoked_at = NULL
        RETURNING id, user_id, provider, account_email, scopes, encrypted_tokens, status, connected_at, revoked_at`,
-      [id, userId, input.accountEmail.trim().toLowerCase(), scopes, encryptedTokens],
+      [id, userId, accountEmail, scopes, encryptedTokens],
     );
     const row = result.rows[0];
     if (!row) throw new AccessDeniedError("Unable to store Google Calendar connection");
-    return mapSummary(row);
+    const old = previous.rows[0]?.encrypted_tokens;
+    return {
+      connection: mapSummary(row),
+      replaced: old ? tryDecryptCalendarTokens(old, encryptionSecret) : null,
+    };
   });
 }
 

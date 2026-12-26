@@ -269,7 +269,9 @@ describe("mapping a Discord channel to a project (#107)", () => {
     const theirs = await run({ name: "disconnect" }, { discordUserId: "disc-other" });
     expect(theirs).toContain("ไม่ได้ผูก");
     expect(await channelsOf("proj-alpha")).toHaveLength(1);
-    expect(await run({ name: "disconnect" })).toContain("ยกเลิก");
+    const last = await run({ name: "disconnect" });
+    expect(last).toContain("ยกเลิก");
+    expect(last, "nothing is connected any more").toContain("การ์ดนัดหมาย");
     expect(await channelsOf("proj-alpha")).toEqual([]);
     expect(await connect("proj-beta")).toContain("Beacon Billing");
   });
@@ -287,7 +289,7 @@ describe("mapping a Discord channel to a project (#107)", () => {
     expect(await ids("proj-alpha")).toEqual(["chan-1", "chan-2"]);
     expect(await ids("proj-beta")).toEqual(["chan-3"]);
 
-    await run({ name: "disconnect" }, channel("chan-1"));
+    expect(await run({ name: "disconnect" }, channel("chan-1"))).not.toContain("การ์ดนัดหมาย");
     expect(await ids("proj-alpha")).toEqual(["chan-2"]);
     expect(await ids("proj-beta")).toEqual(["chan-3"]);
     await connect("proj-alpha", channel("chan-1"));

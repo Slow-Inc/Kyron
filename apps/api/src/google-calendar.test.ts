@@ -356,4 +356,35 @@ describe("using a connected calendar", () => {
     const second = await call("POST", "/calendar/google/revoke", "user-dev");
     expect(second.body).toEqual({ revoked: true, revokedAtGoogle: false });
   });
+
+  it("gives back the permission that a new connection replaces, but only of another account", async () => {
+    const withdrawn = () => calls.filter(({ url }) => url.pathname === "/revoke");
+    const connectAtGoogle = async () => {
+      const state = stateOf(await start("user-dev"));
+      return call("POST", "/calendar/google/finish", "user-dev", { code: "c", state });
+    };
+    for (const reply of [{}, { status: 503 }]) {
+      await connect("user-dev");
+      replies["POST /revoke"] = reply;
+      calls = [];
+      const done = await connectAtGoogle();
+      expect(done.status).toBe(201);
+      expect(done.body.connection).toMatchObject({
+        accountEmail: "mina@example.com",
+        status: "connected",
+      });
+      expect(done.text).not.toContain("refresh-1");
+      expect(withdrawn().map(({ body }) => body)).toEqual(["token=refresh-1"]);
+    }
+
+    // Google withdraws every permission of the account, which would end the new one too.
+    calls = [];
+    expect((await connectAtGoogle()).status).toBe(201);
+    expect(withdrawn()).toEqual([]);
+
+    await call("POST", "/calendar/google/revoke", "user-dev");
+    calls = [];
+    expect((await connectAtGoogle()).status).toBe(201);
+    expect(withdrawn(), "nothing is left to give back").toEqual([]);
+  });
 });

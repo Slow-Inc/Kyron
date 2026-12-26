@@ -48,6 +48,7 @@ credential หรือ layer อื่นก่อน) · 🔴 **UNTRACKED** (�
 | **[#109](https://github.com/Slow-Inc/Kyron/issues/109) Google Calendar จริง** | ✅ รอ merge | โค้ดผ่าน test ที่ใช้คำตอบจำลอง · ยังไม่ได้ลองอนุญาต จอง และเลิกเชื่อมกับ Google จริง | รีวิว PR แล้วให้คนที่มีบัญชี Google ลองจริงหนึ่งรอบ |
 | **[#110](https://github.com/Slow-Inc/Kyron/issues/110) Deploy ขึ้น staging** | 🟡 | รอ developer เลือก host และรอ #106 สำหรับทดสอบล็อกอิน | developer เลือก host · ย้าย `startRuntime` ออกจาก `spikes/opencode/fixture.mjs` ไปไว้กับ agent runtime ก่อนใช้บน host |
 | **[#135](https://github.com/Slow-Inc/Kyron/issues/135) ฟอร์มเพิ่มข้อมูลบนเว็บ** | ✅ รอ merge | ยังแก้ไขและลบข้อมูล เพิ่มสมาชิก หรือสร้างโครงการบนเว็บไม่ได้ | รีวิว PR · จากนั้นเปิด issue ของหน้าเพิ่มสมาชิก |
+| **[#142](https://github.com/Slow-Inc/Kyron/issues/142) ข้อเล็กจากรีวิวของ #137 และ #138** | ✅ รอ merge | ยังไม่ได้ลองถอนสิทธิ์กับบัญชี Google จริง · ข้อความของบอตจะชนกับ PR [#138](https://github.com/Slow-Inc/Kyron/pull/138) หนึ่งจุด | รีวิว PR |
 | **เผยแพร่แอป Windows** — `apps/desktop` build ตัวติดตั้งได้แล้ว แต่ยังไม่มีไฟล์เผยแพร่ ปุ่มดาวน์โหลดบนเว็บจึงซ่อนอยู่ | 🟡 | รอ host จริง ([#110](https://github.com/Slow-Inc/Kyron/issues/110)) และ developer: ต้องอนุมัติการเผยแพร่ไฟล์ ใบรับรองสำหรับเซ็นชื่อ และโลโก้ (ไอคอนตอนนี้เป็นตัวชั่วคราว) | ทำตามหัวข้อ "Desktop App (Windows)" ของ [RUNBOOK_SETUP.md](RUNBOOK_SETUP.md) แล้วตั้ง `DESKTOP_DOWNLOAD_URL` |
 
 ---

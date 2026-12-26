@@ -139,8 +139,10 @@ describe("P4-05 (#46): buildEvidenceTraceChains", () => {
       unavailable: true,
     });
 
+    expect(buildConfirmDecisionPayload("user-dev", [])).toEqual({ reviewerId: "user-dev" });
     expect(buildConfirmDecisionPayload("user-dev", ["feature:feat-1"])).toEqual({
       reviewerId: "user-dev",
+      sourceLocators: ["feature:feat-1"],
     });
     expect(
       buildConfirmDecisionPayload(

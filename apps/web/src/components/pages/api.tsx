@@ -37,9 +37,9 @@ const shellQuote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
 function readBaseUrl(text: string): string | null {
   const value = text.trim();
   if (!URL.canParse(value)) return null;
-  const { protocol, search, hash, username, password } = new URL(value);
+  const { protocol, username, password } = new URL(value);
   // A path is added at the end, and the browser refuses to call an address with a password.
-  if (!/^https?:$/.test(protocol) || search || hash || username || password) return null;
+  if (!/^https?:$/.test(protocol) || /[?#]/.test(value) || username || password) return null;
   return value.replace(/\/+$/, "");
 }
 
@@ -130,12 +130,18 @@ export function ApiPage({ workspace, views }: ProjectPageProps) {
   const baseUrl = readBaseUrl(baseText);
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
   const [snippetTab, setSnippetTab] = useState<SnippetTab>("curl");
-  const [trial, setTrial] = useState<{ planId: string; status: number; body: string } | null>(null);
+  const [trial, setTrial] = useState<{
+    planId: string;
+    baseUrl: string;
+    status: number;
+    body: string;
+  } | null>(null);
   const [tryingPlanId, setTryingPlanId] = useState<string | null>(null);
 
   const selectedPlan =
     views.apiPlans.find((plan) => plan.id === selectedPlanId) ?? views.apiPlans[0] ?? null;
-  const shownTrial = trial?.planId === selectedPlan?.id ? trial : null;
+  const shownTrial =
+    trial?.planId === selectedPlan?.id && trial?.baseUrl === baseUrl ? trial : null;
 
   if (views.viewState.api === "empty") {
     return (
@@ -179,7 +185,7 @@ export function ApiPage({ workspace, views }: ProjectPageProps) {
       } catch {
         // Keep plain text when response is not JSON.
       }
-      setTrial({ planId: plan.id, status: res.status, body: formatted });
+      setTrial({ planId: plan.id, baseUrl, status: res.status, body: formatted });
     } catch {
       fail(`เรียก ${plan.path} ไม่สำเร็จ ตรวจที่อยู่ และตรวจว่า API อนุญาตให้เว็บนี้เรียก (CORS)`);
     } finally {
@@ -327,7 +333,7 @@ export function ApiPage({ workspace, views }: ProjectPageProps) {
             )}
           </div>
 
-          <PlanEvidence key={selectedPlan.id} workspace={workspace} plan={selectedPlan} />
+          <PlanEvidence workspace={workspace} plan={selectedPlan} />
         </Panel>
       )}
     </div>

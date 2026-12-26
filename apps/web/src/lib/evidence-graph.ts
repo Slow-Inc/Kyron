@@ -107,15 +107,15 @@ export function buildEvidenceTraceChains(
   return chains.sort((a, b) => a.decisionKey.localeCompare(b.decisionKey));
 }
 
-/** The API replaces the draft's evidence with this list, so an added source joins the old ones. */
+/** The API replaces the draft's evidence with this list, so it has the old sources and the new. */
 export function buildConfirmDecisionPayload(
   sessionUserId: string,
   current: readonly string[],
   added?: string,
 ): { reviewerId: string; sourceLocators?: string[] } {
-  const locator = added?.trim();
+  const locators = [...new Set([...current, added?.trim() ?? ""])].filter(Boolean);
   return {
     reviewerId: sessionUserId,
-    ...(locator ? { sourceLocators: [...new Set([...current, locator])] } : {}),
+    ...(locators.length > 0 ? { sourceLocators: locators } : {}),
   };
 }

@@ -881,7 +881,7 @@ describe("adding data", () => {
     expect(sent("/decisions").decisionKey).not.toBe(first.decisionKey);
   });
 
-  it("keeps the evidence of a draft when the reviewer adds a document", async () => {
+  it("keeps the evidence of a draft that still opens, with or without another one", async () => {
     const [cited, gone, added] = [1, 2, 3].map(
       (number) => `kyron://projects/p1/documents/doc${number}/revisions/1`,
     );
@@ -915,6 +915,9 @@ describe("adding data", () => {
     await fill("#evidence-d1", added ?? "");
     await click(button("ยืนยันมติพร้อมแนบหลักฐาน", main()));
     expect(sent("/confirm").sourceLocators).toEqual([cited, "https://example.com/pr/1", added]);
+    await fill("#evidence-d1", "");
+    await click(button("ยืนยันมติพร้อมแนบหลักฐาน", main()));
+    expect(sent("/confirm").sourceLocators).toEqual([cited, "https://example.com/pr/1"]);
   });
 
   it("records a finished meeting with the people who may take part", async () => {
@@ -2045,6 +2048,19 @@ describe("API examples", () => {
     api["GET /api-plans"] = { plans: [PLAN] };
   });
 
+  it("copies with the browser's clipboard", async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    document.execCommand = vi.fn(() => false);
+    await signIn("api");
+    button("คัดลอกโค้ด", main())?.focus();
+    await click(button("คัดลอกโค้ด", main()));
+    expect(writeText).toHaveBeenCalledWith(main().querySelector("pre")?.textContent);
+    expect(document.execCommand).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("คัดลอกตัวอย่างโค้ดแล้ว");
+    expect(document.activeElement).toBe(button("คัดลอกโค้ด", main()));
+  });
+
   it("copies on a page without the clipboard", async () => {
     vi.stubGlobal("navigator", { ...navigator, clipboard: undefined });
     let copied = "";
@@ -2053,7 +2069,9 @@ describe("API examples", () => {
       return true;
     });
     await signIn("api");
+    button("คัดลอกโค้ด", main())?.focus();
     await click(button("คัดลอกโค้ด", main()));
+    expect(document.activeElement).toBe(button("คัดลอกโค้ด", main()));
     expect(copied).toContain("/v1/orders");
     expect(document.querySelector("textarea")).toBeNull();
     expect(document.body.textContent).toContain("คัดลอกตัวอย่างโค้ดแล้ว");
@@ -2097,6 +2115,8 @@ describe("API examples", () => {
       ["javascript:alert(1)", false],
       ["https://shop.test?a=1", false],
       ["https://shop.test/#top", false],
+      ["https://shop.test?", false],
+      ["https://shop.test/#", false],
       ["https://user:pass@shop.test", false],
       ["http://shop.test", true],
     ] as const) {
@@ -2116,7 +2136,24 @@ describe("API examples", () => {
     const call = vi.mocked(fetch).mock.calls.at(-1);
     expect(String(call?.[0])).toBe("https://shop.test/v1/orders");
     expect(JSON.stringify(call?.[1] ?? {}).toLowerCase()).not.toContain("authorization");
+    expect(call?.[1]).toMatchObject({ credentials: "omit", referrerPolicy: "no-referrer" });
     expect(main().textContent).toContain("HTTP 200");
+    await fill("#api-base-url", "https://other.test");
+    expect(main().textContent, "the result of another address").not.toContain("HTTP 200");
+  });
+
+  it("shows a reply that is not JSON as it is, and explains a call that failed", async () => {
+    api["GET /v1/orders"] = () => new Response("<h1>Not here</h1>", { status: 404 });
+    await signIn("api");
+    await fill("#api-base-url", "https://shop.test");
+    await click(button("ทดลองเรียก API", main()));
+    expect(main().textContent).toContain("HTTP 404");
+    expect(main().textContent).toContain("<h1>Not here</h1>");
+    api["GET /v1/orders"] = () => Promise.reject(new TypeError("Failed to fetch"));
+    await click(button("ทดลองเรียก API", main()));
+    expect(document.querySelector("[role=alert]")?.textContent).toContain("(CORS)");
+    expect(main().textContent).not.toContain("HTTP 404");
+    expect(button("ทดลองเรียก API", main())?.disabled).toBe(false);
   });
 
   it("shows the result of a trial only at the path that was called", async () => {
@@ -2159,6 +2196,44 @@ describe("API examples", () => {
     await signIn("api");
     expect(main().textContent).toContain("โหลดหลักฐานไม่สำเร็จ");
     expect(main().textContent).not.toContain("ยังไม่มีหลักฐาน");
+  });
+
+  it("never shows the evidence of one plan at another", async () => {
+    api["GET /api-plans"] = { plans: [PLAN, { ...PLAN, id: "a2", path: "/v1/users" }] };
+    const report = (sourceRef: string) =>
+      Response.json({
+        targetEnvironment: "staging",
+        byEnvironment: {
+          staging: {
+            evidence: [
+              {
+                id: sourceRef,
+                stage: "verified",
+                sourceType: "ci",
+                sourceRef,
+                observedAt: "2026-12-22T09:00:00.000Z",
+              },
+            ],
+          },
+        },
+      });
+    const wait: Record<string, () => void> = {};
+    for (const id of ["a1", "a2"]) {
+      api[`GET /${id}/readiness`] = () =>
+        new Promise<Response>((resolve) => {
+          wait[id] = () => resolve(report(`run-${id}`));
+        });
+    }
+    await signIn("api");
+    await act(async () => wait.a1?.());
+    expect(main().textContent).toContain("run-a1");
+    await click(button("GET /v1/users", main()));
+    expect(main().textContent, "while the other plan loads").not.toContain("run-a1");
+    await click(button("GET /v1/orders", main()));
+    await act(async () => wait.a1?.());
+    await act(async () => wait.a2?.());
+    expect(main().textContent, "after a late reply").toContain("run-a1");
+    expect(main().textContent).not.toContain("run-a2");
   });
 
   it("does not offer to call an API that would change something", async () => {

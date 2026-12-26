@@ -631,7 +631,6 @@ export function useWorkspace({
   const changeScope = (nextScope: ProgressScope) => reloadProject(nextScope, 1);
 
   return {
-    apiBaseUrl,
     tab,
     openTab,
     mainRef,

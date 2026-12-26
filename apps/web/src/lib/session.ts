@@ -26,6 +26,53 @@ export function readSession(): Session | null {
   }
 }
 
+const ATTEMPT_KEY = "kyron.sign-in";
+
+/** What this tab remembers while the reader signs in on the page of a provider. */
+export interface SignInAttempt {
+  verifier: string;
+  /** The page of this site to come back to. */
+  returnTo: string;
+}
+
+/** False when the browser blocks storage. The answer could not be used then. */
+export function tryKeepSignInAttempt(attempt: SignInAttempt): boolean {
+  try {
+    sessionStorage.setItem(ATTEMPT_KEY, JSON.stringify(attempt));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Each attempt gets one answer. */
+export function takeSignInAttempt(): SignInAttempt | null {
+  return take<SignInAttempt>(ATTEMPT_KEY);
+}
+
+const DRAFTS_KEY = "kyron.drafts";
+
+/** Keeps the forms of an account whose sign-in ended, while the reader signs in elsewhere. */
+export function keepHeldDrafts(held: unknown): void {
+  try {
+    if (held) sessionStorage.setItem(DRAFTS_KEY, JSON.stringify(held));
+  } catch {
+    // The browser blocks storage, or the text is too long for it.
+  }
+}
+
+export const takeHeldDrafts = <Held>() => take<Held>(DRAFTS_KEY);
+
+function take<Value>(key: string): Value | null {
+  try {
+    const saved = sessionStorage.getItem(key);
+    sessionStorage.removeItem(key);
+    return JSON.parse(saved ?? "null") as Value | null;
+  } catch {
+    return null;
+  }
+}
+
 const PROJECT_KEY = "kyron.project";
 
 /** Remembers the open project while the reader is on another site, such as Google. */

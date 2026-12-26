@@ -49,6 +49,7 @@ credential หรือ layer อื่นก่อน) · 🔴 **UNTRACKED** (�
 | **[#110](https://github.com/Slow-Inc/Kyron/issues/110) Deploy ขึ้น staging** | 🟡 | รอ developer เลือก host และรอ #106 สำหรับทดสอบล็อกอิน | developer เลือก host · ย้าย `startRuntime` ออกจาก `spikes/opencode/fixture.mjs` ไปไว้กับ agent runtime ก่อนใช้บน host |
 | **[#135](https://github.com/Slow-Inc/Kyron/issues/135) ฟอร์มเพิ่มข้อมูลบนเว็บ** | ✅ | ยังแก้ไขและลบข้อมูล หรือสร้างโครงการบนเว็บไม่ได้ | ทำต่อใน [#139](https://github.com/Slow-Inc/Kyron/issues/139) และ [#141](https://github.com/Slow-Inc/Kyron/issues/141) |
 | **[#139](https://github.com/Slow-Inc/Kyron/issues/139) เพิ่มสมาชิกบนเว็บด้วยอีเมล** | ✅ รอ merge | ระบบยังไม่ส่งอีเมลเชิญ และยังสร้างโครงการบนเว็บไม่ได้ | รีวิว PR |
+| **[#140](https://github.com/Slow-Inc/Kyron/issues/140) หน้าเข้าสู่ระบบและสมัคร ด้วยอีเมล, Google, Microsoft และ GitHub** | 🟡 รอ merge | ยังไม่ได้ลองกับผู้ให้บริการจริงและในแอป Windows จริง | เจ้าของโปรเจกต์ Supabase สร้าง OAuth app และเปิดผู้ให้บริการตาม RUNBOOK_SETUP §4 แล้วลองเข้าสู่ระบบอย่างละหนึ่งครั้ง |
 | **เผยแพร่แอป Windows** — `apps/desktop` build ตัวติดตั้งได้แล้ว แต่ยังไม่มีไฟล์เผยแพร่ ปุ่มดาวน์โหลดบนเว็บจึงซ่อนอยู่ | 🟡 | รอ host จริง ([#110](https://github.com/Slow-Inc/Kyron/issues/110)) และ developer: ต้องอนุมัติการเผยแพร่ไฟล์ ใบรับรองสำหรับเซ็นชื่อ และโลโก้ (ไอคอนตอนนี้เป็นตัวชั่วคราว) | ทำตามหัวข้อ "Desktop App (Windows)" ของ [RUNBOOK_SETUP.md](RUNBOOK_SETUP.md) แล้วตั้ง `DESKTOP_DOWNLOAD_URL` |
 
 ---

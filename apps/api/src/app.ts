@@ -100,6 +100,7 @@ import {
   listTeamAndIntegrationHealth,
   listUserIdentities,
   listUserSchedulingInbox,
+  openUserAccount,
   reconcileGitHubWebhook,
   recordMeetingConsentEvent,
   recordReadinessEvidence,
@@ -308,11 +309,8 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       return reply.code(401).send({ error: "Invalid or expired Supabase access token" });
     }
 
-    const user = await findUserByEmail(db, supaUser.email);
-    if (!user) {
-      return reply.code(403).send({ error: "No provisioned KYRON account for this email" });
-    }
-
+    // Supabase decides who may register. A new account sees no project until a manager adds it.
+    const user = await openUserAccount(db, supaUser.email, supaUser.displayName);
     const token = issueSessionToken(user.id, sessionSecret);
     return { token, user };
   });

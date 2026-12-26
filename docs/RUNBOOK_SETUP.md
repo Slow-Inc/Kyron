@@ -143,9 +143,29 @@ COMMIT;
 
 Owners and Maintainers add everybody else on the Team page, by email. KYRON sends no invitation, so tell the person which email to use.
 
-Each person also needs an account in Supabase Authentication with the same email. KYRON trusts that the email belongs to the person, so keep **Confirm email** on and turn public sign-ups off in the settings of Supabase Authentication.
+### Sign-in and registration
 
-For password sign-in, set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` for the API and for the web app. The API then refuses the sample sign-in by email alone. Outside development the web app shows no sign-in form until both are set.
+Set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` for the API and for the web app. The API then refuses the sample sign-in by email alone. Outside development the web app shows no sign-in form until both are set.
+
+The sign-in page asks Supabase which ways are turned on, so everything below is a setting in the Supabase dashboard under **Authentication**. KYRON needs no restart.
+
+1. **Confirm email** stays on. An account in KYRON belongs to whoever confirms its email. If this is off while sign-ups are on, the API refuses every Supabase sign-in and writes the reason in its log. Before you turn it on, or turn sign-ups off, delete every user under **Users** who registered in that time, and let them register again: Supabase marks their email as confirmed although nobody checked it.
+2. **Allow new users to sign up** decides who can register. When it is on, anybody who can open the web app can make an account, and that account sees no project until an Owner or Maintainer adds it on the Team page. When it is off, the page offers no registration, and a first sign-in with Google, Microsoft or GitHub is refused too. Add each person under **Users** then.
+3. Under **URL Configuration**, set the **Site URL** to the web address and add these **Redirect URLs**, with your own address: `https://kyron.example.com/oauth/supabase/callback` and `https://kyron.example.com/oauth/confirmed`. The Windows app needs no entry of its own: it takes the answer on `127.0.0.1`, which Supabase always allows.
+4. Supabase's own mail service is for trials: it sends only a few emails an hour, and only to members of the Supabase organization. Set up your own **SMTP** before other people register by email.
+5. Turn on the providers that you want. Each one needs an OAuth app with this callback address, where `<project-ref>` is the first part of `SUPABASE_URL`: `https://<project-ref>.supabase.co/auth/v1/callback`
+
+| Provider | Where to make the OAuth app | What to set |
+| --- | --- | --- |
+| Google | Google Cloud Console > Google Auth Platform > Clients, type **Web application**. It may be in the project of the calendar connection, but make a separate client | The callback address under **Authorized redirect URIs** |
+| Microsoft | Microsoft Entra admin center > App registrations | The callback address as a **Web** redirect URI. Under **Token configuration** add the optional claim `email`, and add `xms_edov` to the ID token in the **Manifest** |
+| GitHub | GitHub > Settings > Developer settings > OAuth Apps. This is not the GitHub App that syncs repositories | The callback address as **Authorization callback URL** |
+
+Do not leave `xms_edov` out. It tells Supabase whether Microsoft has checked that the email belongs to the person. Without it Supabase takes every email from Microsoft as confirmed, and in some Microsoft organizations an administrator can write any email there. To let in only your own organization, enter its address as the **Azure Tenant URL** in Supabase.
+
+Tell people not to open a confirmation email that they did not ask for. The password of a new account is the one that was typed when the email was first registered, so whoever typed it could use the account after that link is opened. If it has happened, delete that user under **Users** in Supabase and register again.
+
+After a change, check it once in a browser and once in the Windows app: sign in, cancel on the page of the provider, and sign in with another account.
 
 KYRON does not use Supabase's Data API. Migration `0022_supabase_public_roles` removes the rights of `anon` and `authenticated` on every table, sequence and function that the migration user owns in `public`, so another app that reads the same schema through the Data API would stop working. You can also turn the Data API off in the project's settings.
 
@@ -194,5 +214,7 @@ The installer is not signed, so Windows may warn before running it.
 | `node_modules directory missing` | Dependencies not installed | Run `bun install` at repo root |
 | `EADDRINUSE` on port `3000` or `4000` | Port already occupied | Set `API_PORT=4020`, `WEB_ORIGIN=http://127.0.0.1:3020`, `API_BASE_URL=http://127.0.0.1:4020` and start Next.js with `-p 3020` |
 | Live LLM calls unavailable | `.env.opencode.local` absent | Create gitignored `.env.opencode.local` with `OPENCODE_GO_API_KEY=...` or use seeded local mode |
+| Nobody can sign in through Supabase, and KYRON does not accept the sign-in | The API log shows `Supabase sign-in is refused` | First delete the users who registered while **Confirm email** was off (section 4, "Sign-in and registration"). Then turn it on in Supabase Authentication, or turn sign-ups off |
+| Google, Microsoft or GitHub sends people to another page than KYRON | The web address is missing in Supabase | Add the redirect URLs of section 4 |
 | Discord commands do not appear or answer | The API log shows `Discord ... failed` or `Discord bot stopped` | `login failed: ... [TokenInvalid]` or close code 4004: set the current `DISCORD_BOT_TOKEN`. Any other login error: check that the API can reach Discord. Then restart the API. If only a private channel is refused, let the bot view it |
 | KYRON cannot reach the AI provider | The API log shows `OpenCode ... failed (...)` | `unreachable`: start `bun run dev:ai`. `HTTP 401`: use the same `OPENCODE_SERVICE_AUTH` for both processes. `APIError`: check the provider key. `timed out`: check the plan's quota first, because OpenCode keeps retrying when the provider limits requests |

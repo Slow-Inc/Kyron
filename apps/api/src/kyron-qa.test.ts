@@ -240,7 +240,7 @@ describe("#104: a reader who leaves while the sign-in is checked", () => {
           async verifyAccessToken() {
             reader.abort();
             await gone;
-            return { id: "supabase-lead", email: "lead@example.com" };
+            return { id: "supabase-lead", email: "lead@example.com", displayName: "" };
           },
         },
       },

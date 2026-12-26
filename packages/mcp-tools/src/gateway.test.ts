@@ -1,5 +1,11 @@
 import { PGlite } from "@electric-sql/pglite";
-import { applyMigrations } from "@kyron/database";
+import {
+  applyMigrations,
+  confirmDecisionDraft,
+  createDecisionDraft,
+  supersedeDecision,
+  uploadDocumentRevision,
+} from "@kyron/database";
 import { GrantStore } from "@kyron/opencode-client";
 import { describe, expect, it } from "vitest";
 import { KyronMcpGateway } from "./gateway.ts";
@@ -162,6 +168,87 @@ describe("P3-02 (#38): Scoped MCP tools with typed evidence, strict selectors & 
         projectId: "proj-alpha",
       });
       expect(afterRevoke).toMatchObject({ ok: false, code: "access_denied" });
+    } finally {
+      await db.close();
+    }
+  });
+
+  it("names each source with the facts that a reader needs, without internal IDs", async () => {
+    const db = await createSeededDb();
+    await db.exec(`
+      INSERT INTO features (id, workspace_id, project_id, title, owner_id, status) VALUES
+        ('feat-2', 'ws-1', 'proj-alpha', 'Session review', 'user-lead', 'planned');
+      INSERT INTO github_activity_items
+        (id, workspace_id, project_id, repository_id, kind, external_id, number, title, state, author, url, source_updated_at) VALUES
+        ('gha-2', 'ws-1', 'proj-alpha', 'repo-1', 'issue', 'issue-7', 7, 'Track readiness', 'open', 'mina', 'https://github.com/Slow-Inc/Kyron/issues/7', '2026-12-18T02:00:00.000Z'),
+        ('gha-3', 'ws-1', 'proj-alpha', 'repo-1', 'pr', 'pr-6', 6, 'Old try', 'closed', 'mina', 'https://github.com/Slow-Inc/Kyron/pull/6', '2026-12-17T02:00:00.000Z'),
+        ('gha-4', 'ws-1', 'proj-alpha', 'repo-1', 'commit', 'abc123', NULL, 'Fix audit', 'committed', 'mina', 'https://github.com/Slow-Inc/Kyron/commit/abc123', '2026-12-16T02:00:00.000Z');`);
+    const decision = {
+      decisionKey: "sync",
+      title: "GitHub sync",
+      decision: "Use webhooks",
+      rationale: "Faster",
+      alternatives: [],
+      sourceLocators: ["https://github.com/Slow-Inc/Kyron/pull/101"],
+    };
+    const reviewer = { reviewerId: "user-lead" };
+    const first = await createDecisionDraft(db, "user-lead", "proj-alpha", decision);
+    await confirmDecisionDraft(db, "user-lead", "proj-alpha", first.id, {
+      ...reviewer,
+      effectiveAt: "2026-10-01T00:00:00.000Z",
+    });
+    await supersedeDecision(db, "user-lead", "proj-alpha", first.id, {
+      ...decision,
+      ...reviewer,
+      effectiveAt: "2026-11-15T00:00:00.000Z",
+    });
+    await uploadDocumentRevision(db, "user-lead", "proj-alpha", {
+      title: "Webhook guide",
+      filename: "guide.md",
+      mimeType: "text/markdown",
+      content: "Webhook deliveries are signed.",
+    });
+
+    const grants = new GrantStore();
+    const gateway = new KyronMcpGateway(db, grants);
+    const { token } = grants.issue(
+      {
+        tenantId: "ws-1",
+        projectId: "proj-alpha",
+        actorUserId: "user-lead",
+        conversationId: "conv-1",
+        policyVersion: 1,
+      },
+      { ttlMs: 45_000, maxToolCalls: 10 },
+    );
+    const labels = async (tool: string, selector = {}) => {
+      const result = await gateway.callTool(token, tool, { projectId: "proj-alpha", ...selector });
+      return result.ok ? result.citations.map(({ label }) => label) : result;
+    };
+    try {
+      expect(await labels("kyron_project_get_progress")).toEqual([
+        "Login Isolation · เสร็จ 1 จาก 2 งาน",
+        "Session review · ยังไม่มีงานย่อย",
+      ]);
+      expect(await labels("kyron_github_list_activity")).toEqual([
+        "PR #101 Add RLS policies · merge แล้ว",
+        "Issue #7 Track readiness · เปิดอยู่",
+        "PR #6 Old try · ปิดแล้ว",
+        // A state that KYRON has no word for stays as GitHub sent it.
+        "Commit Fix audit · committed",
+      ]);
+      expect(await labels("kyron_decisions_get_history")).toEqual([
+        "GitHub sync · รุ่น 2 ยืนยันโดย Mina Lead",
+      ]);
+      expect(
+        await labels("kyron_decisions_get_history", { asOf: "2026-10-15T00:00:00.000Z" }),
+      ).toEqual(["GitHub sync · รุ่น 1 ยืนยันโดย Mina Lead (ถูกแทนที่แล้ว)"]);
+      await db.exec("UPDATE users SET display_name = ''");
+      expect(await labels("kyron_decisions_get_history")).toEqual(["GitHub sync · รุ่น 2 ยืนยันแล้ว"]);
+      // People count from one.
+      expect(await labels("kyron_knowledge_search", { query: "webhook" })).toEqual([
+        "Webhook guide · รุ่น 1 ส่วนที่ 1",
+      ]);
     } finally {
       await db.close();
     }

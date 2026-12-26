@@ -10,6 +10,7 @@ import {
   runDiscordCommand,
   suggestProjects,
 } from "./discord-commands.ts";
+import { textOf } from "./discord-test-text.ts";
 
 const SECRET = "test-session-secret-0123456789abcdef";
 let db: PGlite;
@@ -32,14 +33,16 @@ const requestCode = async (userId: string) => {
   return res.json() as { code: string; expiresAt: string };
 };
 
-const run = (command: DiscordCommand, event: Partial<DiscordCommandEvent> = {}) =>
-  runDiscordCommand(db, {
+const run = async (command: DiscordCommand, event: Partial<DiscordCommandEvent> = {}) => {
+  const reply = await runDiscordCommand(db, {
     discordUserId: "disc-lead",
     channel: { guildId: "guild-1", channelId: "chan-1", name: "atlas-dev" },
     canManageChannel: true,
     command,
     ...event,
   });
+  return textOf(reply);
+};
 
 const link = async (userId: string, discordUserId: string) =>
   run({ name: "link", code: (await requestCode(userId)).code }, { discordUserId });

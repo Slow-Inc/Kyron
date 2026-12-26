@@ -13,9 +13,18 @@ import {
   type SqlExecutor,
   ValidationError,
 } from "@kyron/database";
-import { ButtonStyle, ComponentType, MessageFlags } from "discord.js";
+import { ButtonStyle, ComponentType, type InteractionButtonComponentData } from "discord.js";
 import { LINK_FIRST } from "./discord-commands.ts";
-import { toPlainText } from "./discord-handler.ts";
+import {
+  type BotMessage,
+  boxMessage,
+  COLORS,
+  LINE,
+  notice,
+  textBlock,
+  toDiscordTime,
+  toPlainText,
+} from "./discord-messages.ts";
 
 export const CARD_ACTIONS: Record<SchedulingResponseAction, string> = {
   accept: "ตอบรับ",
@@ -23,15 +32,26 @@ export const CARD_ACTIONS: Record<SchedulingResponseAction, string> = {
   decline: "ปฏิเสธ",
 };
 
-const BUTTON_STYLES = {
-  accept: ButtonStyle.Success,
-  discuss: ButtonStyle.Secondary,
-  decline: ButtonStyle.Danger,
-} as const;
+/** A status without a colour here has no result yet, or no longer needs one. */
+const STATUS_COLORS: Partial<Record<keyof typeof SCHEDULING_STATUS_LABELS, number>> = {
+  approved: COLORS.success,
+  booked: COLORS.success,
+  discuss: COLORS.warning,
+  conflict: COLORS.warning,
+  declined: COLORS.danger,
+};
+const DAY = 86_400_000;
 
-const NOT_YOURS =
-  "การ์ดนี้ใช้กับบัญชีของคุณไม่ได้ หรือโครงการปิดการเชื่อมต่อ Discord อยู่ เปิดหน้านัดหมายบนเว็บ KYRON แทน";
-const NEEDS_REASON = "ต้องบอกเหตุผลที่ปฏิเสธ กดปุ่มปฏิเสธอีกครั้งแล้วพิมพ์เหตุผล";
+const NOT_YOURS = notice(
+  "warning",
+  "ใช้การ์ดนี้ไม่ได้",
+  "การ์ดนี้ใช้กับบัญชีของคุณไม่ได้ หรือโครงการปิดการเชื่อมต่อ Discord อยู่ เปิดหน้านัดหมายบนเว็บ KYRON แทน",
+);
+const NEEDS_REASON = notice(
+  "warning",
+  "ยังไม่ได้บันทึกคำตอบ",
+  "ต้องบอกเหตุผลที่ปฏิเสธ กดปุ่มปฏิเสธอีกครั้งแล้วพิมพ์เหตุผล",
+);
 
 const ACTIONS = SchedulingResponseActionSchema.options;
 
@@ -48,43 +68,53 @@ export function readCardId(
 
 /** The card as it is now. It has buttons only while this person can still answer. */
 export function formatSchedulingCard(card: DiscordSchedulingCard) {
-  // Discord shows these in the reader's own language and time zone.
-  const time = (iso: string) => `<t:${Math.floor(Date.parse(iso) / 1000)}:F>`;
-  const isOver = card.status === "pending" && Date.now() > Date.parse(card.expiresAt);
+  const { slotStart, slotEnd, myAction } = card;
+  const isOpen = card.status === "pending" || card.status === "approved";
+  const isOver = isOpen && Date.now() > Date.parse(card.expiresAt);
   const status = isOver ? "expired" : card.status;
-  const canAnswer =
-    status === "pending" && !card.myAction && card.requestVersion === card.cardVersion;
+  const canAnswer = status === "pending" && !myAction && card.requestVersion === card.cardVersion;
+
+  const request = textBlock(
+    `-# คำขอนัดหมาย · ${toPlainText(card.projectName, 100)}\n### ${toPlainText(card.title)}\nจัดโดย ${toPlainText(card.organizerName, 100)}`,
+  );
+  const isShort = Date.parse(slotEnd) - Date.parse(slotStart) < DAY;
+  const time = `${toDiscordTime(slotStart, "F")} ถึง ${toDiscordTime(slotEnd, isShort ? "t" : "F")}`;
+  const deadline = `\nตอบภายใน ${toDiscordTime(card.expiresAt, "f")}`;
+  const answer = myAction ? ` · คุณเลือก${CARD_ACTIONS[myAction]}` : "";
   return {
-    content: [
-      `**คำขอนัดหมาย: ${toPlainText(card.title)}**`,
-      `โครงการ: ${toPlainText(card.projectName)}`,
-      `ผู้จัด: ${toPlainText(card.organizerName)}`,
-      `เวลา: ${time(card.slotStart)} ถึง ${time(card.slotEnd)}`,
-      `ตอบภายใน: ${time(card.expiresAt)}`,
-      `สถานะ: ${SCHEDULING_STATUS_LABELS[status]}`,
-      ...(card.myAction ? [`คำตอบของคุณ: ${CARD_ACTIONS[card.myAction]}`] : []),
-    ].join("\n"),
-    components: canAnswer
-      ? [
-          {
-            type: ComponentType.ActionRow as const,
-            components: ACTIONS.map((action) => ({
-              type: ComponentType.Button as const,
-              style: BUTTON_STYLES[action],
-              label: CARD_ACTIONS[action],
-              customId: `kyron-card:${action}:${card.deliveryId}`,
-            })),
-          },
-        ]
-      : [],
+    ...boxMessage(
+      [
+        request,
+        LINE,
+        textBlock(canAnswer ? time + deadline : time),
+        LINE,
+        textBlock(`**${SCHEDULING_STATUS_LABELS[status]}**${answer}`),
+        ...(canAnswer
+          ? [
+              {
+                type: ComponentType.ActionRow as const,
+                components: ACTIONS.map(
+                  (action): InteractionButtonComponentData => ({
+                    type: ComponentType.Button,
+                    // One main button. A refusal opens a form first, so it needs no red.
+                    style: action === "accept" ? ButtonStyle.Primary : ButtonStyle.Secondary,
+                    label: CARD_ACTIONS[action],
+                    customId: `kyron-card:${action}:${card.deliveryId}`,
+                  }),
+                ),
+              },
+            ]
+          : []),
+      ],
+      STATUS_COLORS[status],
+    ),
     allowedMentions: { parse: [] },
-    flags: MessageFlags.SuppressEmbeds as const,
   };
 }
 
 /**
  * Records the answer of the person whom the card was sent to. Returns the card as it is now, or a
- * text that explains why the card cannot be used.
+ * notice that explains why the card cannot be used.
  */
 export async function answerSchedulingCard(
   db: SqlExecutor,
@@ -95,12 +125,12 @@ export async function answerSchedulingCard(
     action: SchedulingResponseAction;
     reason?: string;
   },
-): Promise<DiscordSchedulingCard | string> {
+): Promise<{ card: DiscordSchedulingCard } | { notice: BotMessage }> {
   const { discordUserId, deliveryId, action, reason } = answer;
   const user = await resolveUserByIdentity(db, "discord", discordUserId);
-  if (!user) return LINK_FIRST;
+  if (!user) return { notice: LINK_FIRST };
   const card = await findDiscordSchedulingCard(db, user.id, deliveryId);
-  if (!card) return NOT_YOURS;
+  if (!card) return { notice: NOT_YOURS };
   try {
     await respondToSchedulingCard(db, user.id, card.projectId, card.requestId, {
       action,
@@ -108,10 +138,13 @@ export async function answerSchedulingCard(
       reason,
     });
   } catch (error) {
-    if (error instanceof ValidationError && action === "decline") return NEEDS_REASON;
-    if (error instanceof AccessDeniedError) return NOT_YOURS;
+    if (error instanceof ValidationError && action === "decline") {
+      return { notice: NEEDS_REASON };
+    }
+    if (error instanceof AccessDeniedError) return { notice: NOT_YOURS };
     // Answered before, too late or changed by someone else. The card below shows which.
     if (!(error instanceof ConflictError)) throw error;
   }
-  return (await findDiscordSchedulingCard(db, user.id, deliveryId)) ?? NOT_YOURS;
+  const current = await findDiscordSchedulingCard(db, user.id, deliveryId);
+  return current ? { card: current } : { notice: NOT_YOURS };
 }

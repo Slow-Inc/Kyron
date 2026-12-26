@@ -51,7 +51,7 @@ export type AskKyronResult =
       safeMessage: string;
     };
 
-export function formatCitedReply(
+function formatCitedReply(
   answer: string,
   citations: readonly ToolCitation[],
   observedAt: string,
@@ -106,7 +106,7 @@ export async function askKyron(input: AskKyronInput): Promise<AskKyronResult> {
       return {
         status: "rejected",
         code: "quota_exceeded",
-        safeMessage: "เกินโควตาคำถามในช่วงเวลานี้ กรุณารอสักครู่แล้วลองใหม่",
+        safeMessage: `คุณถามครบโควตาของช่วงนี้แล้ว ถามใหม่ได้ในอีก ${Math.ceil(quotaCheck.retryAfterMs / 1000)} วินาที`,
       };
     }
   }
@@ -243,7 +243,8 @@ export async function askKyron(input: AskKyronInput): Promise<AskKyronResult> {
   }
 
   if (validated.kind === "unknown") {
-    const unknownText = "ไม่พบหลักฐานเพียงพอในโครงการนี้ที่จะยืนยันคำตอบ (UNKNOWN)";
+    const unknownText =
+      "ไม่พบหลักฐานในโครงการนี้ที่ยืนยันคำตอบได้\nKYRON ตอบจากความคืบหน้าของงาน GitHub มติที่ยืนยันแล้ว และเอกสารของโครงการเท่านั้น ลองระบุชื่องาน เลข PR หรือชื่อมติในคำถาม";
     return {
       status: "unknown",
       answer: unknownText,

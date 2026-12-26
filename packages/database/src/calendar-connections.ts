@@ -220,9 +220,9 @@ export async function assertActiveCalendarCredentials(
           [userId, provider, stored],
         ),
   );
-  // The person connected again or disconnected meanwhile, so only the stored tokens count.
+  // Somebody renewed, connected again or disconnected meanwhile, so the stored tokens are new.
   if (saved.rows.length === 0) {
-    return assertActiveCalendarCredentials(db, userId, encryptionSecret, provider, refresh, now);
+    return assertActiveCalendarCredentials(db, userId, encryptionSecret, provider);
   }
   if (!renewed) {
     throw new AccessDeniedError("Google Calendar access is not connected or has been revoked");

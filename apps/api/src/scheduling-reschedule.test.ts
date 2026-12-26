@@ -12,14 +12,14 @@ let now = new Date("2026-12-20T10:00:00.000Z");
 const db = new PGlite();
 /** Google's side: the booking key of every event that it has. */
 const events = new Set<string>();
-let google: "works" | "loses replies" | "is slow" | "is down" = "works";
+let google: "works" | "loses replies" | "is slow" | "hides events" | "is down" = "works";
 let createCalls = 0;
 let isBusy = false;
 /** The people whose calendar Google does not show. */
 let unreadable: string[] = [];
 /** The organizer deleted the event in Google, so its ID cannot be used again. */
 let isDeleted = false;
-/** What another API process does while this one looks for free time. */
+/** What another API process does while this one asks Google. */
 let meanwhile = async () => {};
 const app = buildApp(parseApiConfig({ KYRON_ENV: "test", KYRON_SESSION_SECRET: SECRET }), {
   db,
@@ -35,6 +35,8 @@ const app = buildApp(parseApiConfig({ KYRON_ENV: "test", KYRON_SESSION_SECRET: S
   },
   calendarBookingProvider: {
     findEventByBookingKey: async ({ bookingKey }) => {
+      await meanwhile();
+      if (google === "hides events") return { found: false };
       const isLost = google === "loses replies" && events.has(bookingKey);
       if (google === "is down" || isLost) throw new Error("Google cannot be reached");
       if (google === "is slow") {
@@ -288,6 +290,35 @@ describe("a calendar that cannot be read", () => {
   });
 });
 
+describe("somebody who has left the project", () => {
+  const setLeft = (userId: string, hasLeft: boolean) =>
+    db.query(
+      "UPDATE project_memberships SET revoked_at = CASE WHEN $2 THEN now() END WHERE user_id = $1",
+      [userId, hasLeft],
+    );
+
+  it("gets no event, and no event is made in their calendar", async () => {
+    for (const userId of ["user-org", "user-dev"]) await connect(userId);
+    const id = await createId();
+    await post("user-dev", `/${id}/respond`, { action: "accept", expectedVersion: 1 });
+    createCalls = 0;
+    for (const userId of ["user-org", "user-dev"]) {
+      await setLeft(userId, true);
+      const booked = await post("user-lead", `/${id}/book`);
+      now = new Date("2026-12-22T12:00:00.000Z");
+      const body = { expectedVersion: 2, ...NEW_SLOT };
+      const moved = await post("user-lead", `/${id}/reschedule`, body);
+      now = new Date("2026-12-20T10:00:00.000Z");
+      await setLeft(userId, false);
+      for (const res of [booked, moved]) {
+        expect(res, userId).toMatchObject({ status: 409, error: expect.stringContaining("left") });
+      }
+    }
+    expect(createCalls).toBe(0);
+    expect((await post("user-lead", `/${id}/book`)).status).toBe(201);
+  });
+});
+
 describe("a booking whose reply was lost", () => {
   const LATE = new Date("2026-12-22T12:00:00.000Z");
   /** Google has the event, but KYRON was not told. Then the last day to answer passes. */
@@ -308,7 +339,10 @@ describe("a booking whose reply was lost", () => {
     google = "works";
     isBusy = false;
     isDeleted = false;
+    meanwhile = async () => {};
   });
+  const statusOf = async (id: string) =>
+    (await db.query("SELECT status FROM scheduling_requests WHERE id = $1", [id])).rows[0];
 
   it("is found again by booking, even after the last day to answer", async () => {
     const id = await loseReply();
@@ -323,8 +357,60 @@ describe("a booking whose reply was lost", () => {
     expect((await move()).status, "nobody knows whether there is an event").toBe(502);
     google = "works";
     expect(await move()).toMatchObject({ status: 409, error: expect.stringContaining("booked") });
-    const saved = await db.query("SELECT status FROM scheduling_requests WHERE id = $1", [id]);
-    expect(saved.rows).toEqual([{ status: "booked" }]);
+    expect(await statusOf(id)).toEqual({ status: "booked" });
+  });
+
+  it("does not become a second event when somebody seemed busy in between", async () => {
+    const id = await loseReply();
+    now = new Date("2026-12-20T10:00:00.000Z");
+    google = "hides events";
+    isBusy = true;
+    expect(await post("user-org", `/${id}/book`)).toMatchObject({ outcome: "conflict" });
+    google = "works";
+    const body = { expectedVersion: 3, ...NEW_SLOT };
+    expect(await post("user-org", `/${id}/reschedule`, body)).toMatchObject({
+      status: 409,
+      error: expect.stringContaining("booked"),
+    });
+    expect(await statusOf(id)).toEqual({ status: "booked" });
+  });
+
+  it("gets no new time while KYRON has no calendar to look in", async () => {
+    const id = await loseReply();
+    const config = parseApiConfig({ KYRON_ENV: "test", KYRON_SESSION_SECRET: SECRET });
+    const withoutCalendar = buildApp(config, { db, sessionSecret: SECRET, clock: () => now });
+    const moved = await withoutCalendar.inject({
+      method: "POST",
+      url: `${PATH}/${id}/reschedule`,
+      headers: { authorization: `Bearer ${issueSessionToken("user-org", SECRET)}` },
+      payload: { expectedVersion: 2, ...NEW_SLOT },
+    });
+    await withoutCalendar.close();
+    expect(moved.statusCode).toBe(502);
+    expect(await statusOf(id)).toEqual({ status: "approved" });
+  });
+
+  it("is not booked late when there is no event after all", async () => {
+    const id = await loseReply();
+    events.clear();
+    createCalls = 0;
+    const booked = await post("user-org", `/${id}/book`);
+    expect(booked).toMatchObject({ status: 409, error: expect.stringContaining("expired") });
+    expect(createCalls).toBe(0);
+  });
+
+  it("gets no new time when another process changed the request meanwhile", async () => {
+    for (const change of ["version = version + 1", "booking_account_email = 'b@example.com'"]) {
+      const id = await loseReply();
+      events.clear();
+      meanwhile = async () => {
+        await db.query(`UPDATE scheduling_requests SET ${change} WHERE id = $1`, [id]);
+      };
+      const body = { expectedVersion: 2, ...NEW_SLOT };
+      expect((await post("user-org", `/${id}/reschedule`, body)).status, change).toBe(409);
+      meanwhile = async () => {};
+      now = new Date("2026-12-20T10:00:00.000Z");
+    }
   });
 
   it("does not become a second event after the organizer disconnects the calendar", async () => {

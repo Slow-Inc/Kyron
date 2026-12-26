@@ -124,6 +124,9 @@ describe("connecting a Google Calendar", () => {
     const state = stateOf(await start("user-lead"));
     const other = await call("POST", "/calendar/google/finish", "user-dev", { code: "c", state });
     expect(other.status).toBe(400);
+    await start("user-dev");
+    const mixed = await call("POST", "/calendar/google/finish", "user-dev", { code: "c", state });
+    expect(mixed.status, "also while the other person is at Google").toBe(400);
     expect(calls).toHaveLength(0);
   });
 
@@ -223,6 +226,14 @@ describe("using a connected calendar", () => {
       const read = calls.filter((sent) => sent.url.pathname.endsWith("/freeBusy"));
       expect(read.map((sent) => sent.auth)).toEqual(["Bearer old-user-lead"]);
     }
+  });
+
+  it("asks Google once for each of several checks at the same time", async () => {
+    await connect("user-lead");
+    const check = () => call("GET", "/calendar/google/read-check", "user-lead");
+    const checks = await Promise.all([check(), check(), check(), check()]);
+    expect(checks.map((res) => res.status)).toEqual([200, 200, 200, 200]);
+    expect(calls).toHaveLength(4);
   });
 
   it("stops when the person disconnects while the access is renewed", async () => {

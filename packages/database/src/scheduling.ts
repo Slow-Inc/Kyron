@@ -221,7 +221,7 @@ export async function rescheduleRequest(
     const found = await tx.query<SchedulingRequestRow>(
       `SELECT id, workspace_id, project_id, organizer_id, title, slot_start, slot_end,
               participant_ids, status, version, expires_at, booking_key, external_event_id,
-              created_at, updated_at
+              booking_account_email, created_at, updated_at
        FROM scheduling_requests
        WHERE id = $1 AND project_id = $2
        FOR UPDATE`,
@@ -240,12 +240,15 @@ export async function rescheduleRequest(
         `Stale scheduling request version (expected ${req.version}, got ${input.expectedVersion})`,
       );
     }
-
+    await assertAllAreMembers(tx, req);
     return req;
   };
-  const move = () =>
+  const move = (triedAccount: SchedulingRequestRow["booking_account_email"]) =>
     withUserContext(db, actorUserId, async (tx) => {
-      await lock(tx);
+      const req = await lock(tx);
+      if (req.booking_account_email !== triedAccount) {
+        throw new ConflictError("Somebody is booking this request right now");
+      }
       // A new booking key, so that booking never finds an event of the old time.
       const updated = await tx.query<SchedulingRequestRow>(
         `UPDATE scheduling_requests
@@ -270,20 +273,23 @@ export async function rescheduleRequest(
       return mapRequest(row, await loadRequestResponses(tx, projectId, requestId));
     });
   return oneBookingAtATime(projectId, requestId, async () => {
-    const isApproved = async (tx: SqlExecutor) => (await lock(tx)).status === "approved";
-    // Only an approved request can have an event whose reply was lost.
-    if (booking && (await withUserContext(db, actorUserId, isApproved))) {
+    const { booking_account_email: triedAccount } = await withUserContext(db, actorUserId, lock);
+    // The reply to that try may have been lost, whatever happened to the request since then.
+    if (triedAccount) {
+      if (!booking) {
+        throw new UncertainBookingError(
+          "Set up the calendar again first; it may have this meeting",
+        );
+      }
       const loaded = await loadForBooking(db, actorUserId, projectId, requestId);
-      if (loaded.req.booking_account_email) {
-        const calendar = await openOrganizerCalendar(db, loaded.req, booking);
-        const event = await findLostEvent(loaded, calendar, booking);
-        if (event?.eventId) {
-          await saveBooked(db, actorUserId, loaded, event.eventId);
-          throw new ConflictError("This meeting is already booked in the calendar");
-        }
+      const calendar = await openOrganizerCalendar(db, loaded.req, booking);
+      const event = await findLostEvent(loaded, calendar, booking);
+      if (event?.eventId) {
+        await saveBooked(db, actorUserId, loaded, event.eventId);
+        throw new ConflictError("This meeting is already booked in the calendar");
       }
     }
-    return move();
+    return move(triedAccount);
   });
 }
 
@@ -599,6 +605,19 @@ function loadForBooking(
   });
 }
 
+/** Nobody who left the project gets an invitation, and their calendar is not used any more. */
+async function assertAllAreMembers(tx: SqlExecutor, req: SchedulingRequestRow): Promise<void> {
+  const people = new Set([req.organizer_id, ...req.participant_ids]);
+  const members = await tx.query<{ user_id: string }>(
+    `SELECT DISTINCT user_id FROM project_memberships
+     WHERE project_id = $1 AND user_id = ANY($2::text[]) AND revoked_at IS NULL`,
+    [req.project_id, [...people]],
+  );
+  if (members.rows.length < people.size) {
+    throw new ConflictError("Somebody in this request has left the project; create a new request");
+  }
+}
+
 /** The calendar that holds the event. */
 function openOrganizerCalendar(
   db: SqlExecutor,
@@ -636,11 +655,11 @@ async function saveBooked(
            external_event_id = $3,
            version = version + 1,
            updated_at = now()
-       WHERE id = $1 AND project_id = $2 AND status = 'approved'
+       WHERE id = $1 AND project_id = $2 AND status <> 'booked' AND booking_key = $4
        RETURNING id, workspace_id, project_id, organizer_id, title, slot_start, slot_end,
                  participant_ids, status, version, expires_at, booking_key, external_event_id,
                  created_at, updated_at`,
-      [req.id, req.project_id, eventId],
+      [req.id, req.project_id, eventId, req.booking_key],
     );
     const row = updated.rows[0];
     if (!row) throw new ConflictError("Scheduling request was concurrently booked or modified");
@@ -652,18 +671,21 @@ async function saveConflict(
   db: SqlExecutor,
   actorUserId: string,
   { req, responses }: LoadedBooking,
+  isDeleted = false,
 ): Promise<SchedulingRequestRecord> {
   return withUserContext(db, actorUserId, async (tx) => {
+    // The account of an earlier try stays, unless its event is known to be gone.
     const updated = await tx.query<SchedulingRequestRow>(
       `UPDATE scheduling_requests
        SET status = 'conflict',
+           booking_account_email = CASE WHEN $3::boolean THEN NULL ELSE booking_account_email END,
            version = version + 1,
            updated_at = now()
        WHERE id = $1 AND project_id = $2 AND status = 'approved'
        RETURNING id, workspace_id, project_id, organizer_id, title, slot_start, slot_end,
                  participant_ids, status, version, expires_at, booking_key, external_event_id,
                  created_at, updated_at`,
-      [req.id, req.project_id],
+      [req.id, req.project_id, isDeleted],
     );
     const row = updated.rows[0];
     if (!row) throw new ConflictError("Scheduling request was concurrently booked or modified");
@@ -738,7 +760,7 @@ async function findLostBooking(
   if (event?.isDeleted) {
     return {
       outcome: "conflict",
-      request: await saveConflict(db, actorUserId, loaded),
+      request: await saveConflict(db, actorUserId, loaded, true),
       conflictingParticipants: [],
       reason: "The event was deleted in the calendar",
     };
@@ -771,6 +793,8 @@ async function bookApprovedSchedulingRequestUnlocked(
       `Only approved scheduling requests can be booked (current status: ${req.status})`,
     );
   }
+
+  await withUserContext(db, actorUserId, (tx) => assertAllAreMembers(tx, req));
 
   const slotStartIso = toIso(req.slot_start);
   const slotEndIso = toIso(req.slot_end);

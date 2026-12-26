@@ -87,6 +87,7 @@ import {
   listApprovedGitHubRepositories,
   listAvailableGitHubRepositories,
   listDocumentRevisions,
+  listFailedOutboxEvents,
   listGitHubActivity,
   listProjectApiPlans,
   listProjectAuditEvents,
@@ -102,6 +103,7 @@ import {
   reconcileGitHubWebhook,
   recordMeetingConsentEvent,
   recordReadinessEvidence,
+  replayFailedOutboxEvent,
   rescheduleRequest,
   respondToSchedulingCard,
   reviewMeetingMinutes,
@@ -688,6 +690,34 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     try {
       const events = await listProjectAuditEvents(db, actor.userId, projectId);
       return { events };
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.get("/api/v1/projects/:projectId/outbox/failed", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId } = request.params as { projectId: string };
+    try {
+      return { events: await listFailedOutboxEvents(db, actor.userId, projectId) };
+    } catch (error) {
+      if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.post("/api/v1/projects/:projectId/outbox/:id/replay", async (request, reply) => {
+    if (!db) return reply.code(503).send({ error: "Database not configured" });
+    const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
+    if (!actor) return reply.code(401).send({ error: "Authentication required" });
+    const { projectId, id } = request.params as { projectId: string; id: string };
+    try {
+      const isReplayed = await replayFailedOutboxEvent(db, actor.userId, projectId, id);
+      if (!isReplayed) return reply.code(404).send({ error: "No failed event with this id" });
+      return { replayed: true };
     } catch (error) {
       if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
       throw error;

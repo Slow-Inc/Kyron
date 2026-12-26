@@ -9,6 +9,7 @@ import {
 } from "@kyron/contracts";
 import { AccessDeniedError } from "./access.ts";
 import { type SqlExecutor, withUserContext } from "./migrate.ts";
+import { requireProjectManager } from "./project-helpers.ts";
 
 export interface RecordAuditParams {
   eventId: string;
@@ -118,51 +119,108 @@ export async function listProjectAuditEvents(
   });
 }
 
+export type FailedOutboxEvent = OutboxEvent & { lastError: string | null };
+
+/** Thrown by a handler when trying again cannot help. */
+export class FinalDeliveryError extends Error {
+  override name = "FinalDeliveryError";
+}
+
+/** What a worker learns about an event. The payload stays with the project. */
+export type ClaimedOutboxEvent = Omit<OutboxEvent, "payload">;
+
+/** Claims the oldest event that is due, so other workers leave it alone, and gives it to `deliver`. */
 export async function deliverPendingOutbox(
   db: SqlExecutor,
-  deliver: (event: OutboxEvent) => Promise<void>,
+  deliver: (event: ClaimedOutboxEvent) => Promise<void>,
   options: { leaseSeconds?: number } = {},
 ): Promise<{ delivered: number; failed: number }> {
-  const leaseSeconds = options.leaseSeconds ?? 60;
   const claimed = await withUserContext(db, null, (tx) =>
-    tx.query<OutboxRow>(
-      `SELECT id, event_id, project_id, topic, payload, status, attempts
+    tx.query<Omit<OutboxRow, "payload">>(
+      `SELECT id, event_id, project_id, topic, status, attempts
        FROM kyron_claim_pending_outbox($1)`,
-      [leaseSeconds],
+      [options.leaseSeconds ?? 60],
     ),
   );
+  const row = claimed.rows[0];
+  if (!row) return { delivered: 0, failed: 0 };
 
-  let delivered = 0;
-  let failed = 0;
-
-  for (const row of claimed.rows) {
-    const event = OutboxEventSchema.parse({
-      id: row.id,
-      eventId: row.event_id,
-      projectId: row.project_id,
-      topic: row.topic,
-      payload: row.payload,
-      status: row.status,
-      attempts: row.attempts,
-    });
-
-    try {
-      await deliver(event);
-      const marked = await withUserContext(db, null, (tx) =>
-        tx.query<{ marked: boolean }>(`SELECT kyron_mark_outbox_delivered($1) AS marked`, [
-          event.id,
-        ]),
-      );
-      if (marked.rows[0]?.marked) {
-        delivered += 1;
-      }
-    } catch {
-      await withUserContext(db, null, (tx) =>
-        tx.query(`SELECT kyron_record_outbox_attempt($1)`, [event.id]),
-      );
-      failed += 1;
-    }
+  let error: Error | null = null;
+  try {
+    await deliver(
+      OutboxEventSchema.omit({ payload: true }).parse({
+        id: row.id,
+        eventId: row.event_id,
+        projectId: row.project_id,
+        topic: row.topic,
+        status: row.status,
+        attempts: row.attempts,
+      }),
+    );
+  } catch (caught) {
+    error = caught instanceof Error ? caught : new Error("Delivery failed");
   }
+  const finished = await withUserContext(db, null, (tx) =>
+    tx.query<{ status: string | null }>(`SELECT kyron_finish_outbox($1, $2, $3, $4) AS status`, [
+      row.id,
+      row.attempts,
+      error ? error.message : null,
+      error instanceof FinalDeliveryError,
+    ]),
+  );
+  // Without a status another worker has taken the event over.
+  if (!finished.rows[0]?.status) return { delivered: 0, failed: 0 };
+  return error ? { delivered: 0, failed: 1 } : { delivered: 1, failed: 0 };
+}
 
-  return { delivered, failed };
+/** The events that KYRON has given up on. */
+export async function listFailedOutboxEvents(
+  db: SqlExecutor,
+  userId: string,
+  projectId: string,
+): Promise<FailedOutboxEvent[]> {
+  return withUserContext(db, userId, async (tx) => {
+    await requireProjectManager(tx, projectId);
+    const result = await tx.query<OutboxRow & { last_error: string | null }>(
+      `SELECT id, event_id, project_id, topic, payload, status, attempts, last_error
+       FROM outbox_events
+       WHERE project_id = $1 AND status = 'failed'
+       ORDER BY created_at, id
+       LIMIT 100`,
+      [projectId],
+    );
+    return result.rows.map((row) => ({ ...mapOutboxEvent(row), lastError: row.last_error }));
+  });
+}
+
+/** Gives an event all its attempts again. False when the project has no such failed event. */
+export async function replayFailedOutboxEvent(
+  db: SqlExecutor,
+  userId: string,
+  projectId: string,
+  id: string,
+): Promise<boolean> {
+  return withUserContext(db, userId, async (tx) => {
+    await requireProjectManager(tx, projectId);
+    const result = await tx.query(
+      `UPDATE outbox_events
+       SET status = 'pending', attempts = 0, next_attempt_at = now()
+       WHERE id = $1 AND project_id = $2 AND status = 'failed'
+       RETURNING id`,
+      [id, projectId],
+    );
+    return result.rows.length > 0;
+  });
+}
+
+function mapOutboxEvent(row: OutboxRow): OutboxEvent {
+  return OutboxEventSchema.parse({
+    id: row.id,
+    eventId: row.event_id,
+    projectId: row.project_id,
+    topic: row.topic,
+    payload: row.payload,
+    status: row.status,
+    attempts: row.attempts,
+  });
 }

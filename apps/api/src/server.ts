@@ -1,5 +1,4 @@
-import { createHash, createPrivateKey } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { type ApiConfig, ConfigError, parseApiConfig } from "@kyron/config";
 import {
@@ -29,7 +28,7 @@ import { buildApp } from "./app.ts";
 import { selectAssistantTransport } from "./assistant-transport.ts";
 import { createSupabaseAuthVerifier, type SupabaseAuthVerifier } from "./auth.ts";
 import { createDiscordBot, createSchedulingCardTransport, loginDiscordBot } from "./discord-bot.ts";
-import { createGitHubApp } from "./github-app.ts";
+import { connectGitHub } from "./github-app.ts";
 import { createGoogleCalendar } from "./google-calendar.ts";
 
 interface LocalDbOptions {
@@ -432,21 +431,6 @@ function createLocalGitHubSyncSource(): GitHubSyncSource {
   };
 }
 
-function connectGitHub(config: ApiConfig) {
-  if (!config.GITHUB_APP_ID || !config.GITHUB_APP_PRIVATE_KEY_PATH) return undefined;
-  try {
-    const privateKey = createPrivateKey(readFileSync(config.GITHUB_APP_PRIVATE_KEY_PATH));
-    if (privateKey.asymmetricKeyType === "rsa") {
-      return createGitHubApp({ appId: config.GITHUB_APP_ID, privateKey });
-    }
-  } catch {
-    // The reason may hold a part of the file, so it is not shown.
-  }
-  throw new ConfigError("API", [
-    { field: "GITHUB_APP_PRIVATE_KEY_PATH", reason: "must be the path of an RSA private key" },
-  ]);
-}
-
 function connectGoogle(config: ApiConfig) {
   const { GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URI } = config;
   if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET || !GOOGLE_REDIRECT_URI) return undefined;
@@ -466,7 +450,7 @@ async function main() {
     (isDev
       ? createHash("sha256").update(`calendar:${config.KYRON_SESSION_SECRET}`).digest("hex")
       : undefined);
-  const github = connectGitHub(config);
+  const github = connectGitHub(config, "API");
   const googleCalendar = connectGoogle(config);
   const sample = isDev ? "sample" : "off";
   const pgExecutor = config.DATABASE_URL ? createPostgresPoolExecutor(config.DATABASE_URL) : null;

@@ -81,22 +81,44 @@ The bot links Discord accounts to KYRON accounts, connects channels to projects,
 1. In the [Discord Developer Portal](https://discord.com/developers/applications), create an application and copy its bot token. To let the bot answer mentions, turn on **Server Members Intent** on the Bot page: without it Discord does not tell the bot who can read a channel. Everything else works without it. The bot does not need the other two privileged intents.
 2. Add the bot to a test server with the scopes `bot` and `applications.commands` and the permissions View Channels, Send Messages and Read Message History. Do not give it Administrator. Discord then makes a role with the same name as the bot. People can pick that role instead of the bot when they type `@KYRON`, so rename it under Server Settings > Roles, for example to `KYRON bot role`.
 3. Set `DISCORD_BOT_TOKEN` in `apps/api/.env` (gitignored) and start the API. It logs `Discord bot is ready` after it has registered the commands. Without the token KYRON runs without the bot. Run one API process per token.
-4. Link your account: on the web page เริ่มต้นใช้งาน choose Discord and ask for a code, then type `/kyron-link` in Discord, pick the command from the list and paste the code. A code works once, within 10 minutes. A new code cancels the old one. Each person has one linked Discord account: linking again replaces it, which also removes an account that used a leaked code.
-5. Connect a channel: send `/kyron-channel connect` in it. You must be Owner or Maintainer of the project and have Manage Channels in that channel. `/kyron-channel disconnect` or the web page เชื่อมต่อแอป removes the connection.
+4. Link your account: on the web page เริ่มต้นใช้งาน ask for a code, then type `/kyron-link` in Discord, pick the command from the list and paste the code. A code works once, within 10 minutes. A new code cancels the old one. Each person has one linked Discord account: linking again replaces it, which also removes an account that used a leaked code.
+5. Connect a channel: send `/kyron-channel connect` in it. You must be Owner or Maintainer of the project and have Manage Channels in that channel. `/kyron-channel disconnect` or the web page เชื่อมต่อแอป removes the connection. Removing the last channel also stops scheduling cards.
 6. Ask a question in a connected channel. Answers need an AI runtime, the same one as the web app.
    - `/kyron` answers only you. Nobody else sees the answer.
    - A message that mentions the bot gets a reply that the whole channel sees. The bot withholds it unless everyone who can read the channel has a linked account and access to the project. The server's owner, administrators and other bots count as readers, so use a private channel. It also withholds it when it cannot list the readers, for example in a server with 1,000 members or more.
    - The mention must be of the bot, which has an APP label in the list, and the question must be in the same message. Discord does not give the bot the text of a message that mentions only its role, so the bot then explains how to ask.
    - An answer stays in the channel. People who get access to the channel later can read it there, so check who is added.
    - `/kyron-help` explains the commands. It works for everyone, also in a direct message and before linking an account.
-7. Send a scheduling card: `POST /api/v1/projects/:projectId/scheduling/requests/:requestId/deliver` with `{"channels":["web_inbox","discord_card"]}`, as the organizer or as an Owner or Maintainer. The web page นัดหมาย has no button for it yet.
-   - Each participant gets the card as a direct message from the bot, because in a channel other people would see it. The project must have a connected Discord (step 5), and the participant a linked account (step 4) and a server in common with the bot. Disconnecting a channel does not stop the cards. Disconnecting Discord on the web page เชื่อมต่อแอป does, and it also stops the buttons of cards that were sent.
+7. Send a scheduling card: `POST /api/v1/projects/:projectId/scheduling/requests/:requestId/deliver` with `{"channels":["web_inbox","discord_card"]}`, as the organizer or as an Owner or Maintainer. The web page นัดหมายและแจ้งเตือน does this when a request is created or gets a new time.
+   - Each participant gets the card as a direct message from the bot, because in a channel other people would see it. The project must have a connected Discord (step 5), and the participant a linked account (step 4) and a server in common with the bot. Disconnecting the last channel stops the cards, and it also stops the buttons of cards that were sent.
    - The buttons work only from the account that is linked now. After linking another account, answer on the web.
    - ตอบรับ answers at once. ขอคุยเพิ่ม and ปฏิเสธ open a form for the reason, which only ปฏิเสธ requires. KYRON checks the person, the version and the time limit when ตอบรับ is clicked or the form is sent, not when the form opens. A second click changes nothing.
    - A card shows the status at the time it was sent or last clicked. It does not change by itself when someone else answers.
    - A card that could not be sent has the status `failed` and a reason in `lastError`. Call the same route again to retry: while the request is still open, cards that were sent are not sent again. After it closed (everyone accepted, or someone declined or asked to talk), the same call sends every participant its final status, without buttons. Discord recognises a retry only for a few minutes, so if its answer was lost, a later retry can give a second card. Both cards then work, and only the first answer counts.
 
 Links made before migration `0021_discord_links` are not trusted, because anyone could type any Discord ID. Their owners must link again with a code.
+
+### Data that stays
+
+Without `DATABASE_URL`, the API keeps its data in memory and loses it when it stops. The page เชื่อมต่อแอป shows a warning. Set `KYRON_LOCAL_DATA_DIR` to a folder outside the repository to keep the data on this computer. Keep the same `KYRON_SESSION_SECRET` too: it also protects the calendar tokens in a development database. Run one API process per folder.
+
+The folder also keeps its sample connections. Before you set up a real GitHub App or Google on it, use a new, empty folder. Otherwise the page shows a sample calendar or repository as connected.
+
+### GitHub
+
+1. Create a GitHub App with read-only access to Metadata, Issues and Pull requests. Add read-only Contents if KYRON should also show commits. Without it, KYRON leaves commits out.
+2. Install the App only on the repositories that KYRON may read, and download a private key to a folder outside the repository.
+3. Set `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY_PATH` for the API and restart it.
+4. As Owner or Maintainer, open เชื่อมต่อแอป > GitHub then search and choose a repository. The list has every repository that the App may read, and only an Owner or Maintainer sees it. KYRON reads the chosen one once. Later, use ซิงก์ตอนนี้ on the GitHub page.
+
+### Google Calendar
+
+1. In Google Cloud, create an OAuth client of the type "Web application" and add the web app's address with `/oauth/google/callback` as a redirect address. Google accepts `https://` addresses and, for this computer only, `http://127.0.0.1` or `http://localhost`. It does not accept `http://` with a network address.
+2. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GOOGLE_REDIRECT_URI` for the API and restart it. Outside development also set `KYRON_CALENDAR_ENCRYPTION_SECRET` to at least 32 random letters and digits, for example from `openssl rand -hex 32`. The API does not start without it. Keep it: if it changes, everyone must connect their calendar again.
+3. Open the web app at exactly the address in `GOOGLE_REDIRECT_URI`, including the port, and sign in there. The sign-in belongs to one address, so another address cannot finish the connection. Run one API process: it remembers in memory who is on Google's page, and it books one meeting at a time. If it restarts while somebody is there, that person starts the connection again.
+4. Open เชื่อมต่อแอป > Google Calendar. Each person connects their own calendar and allows both permissions at Google. Do this in a browser: the Windows app opens Google in the browser, where the person is not signed in to KYRON, so the connection cannot finish there.
+
+When a booking ends without an answer from Google, the request goes on only with the same Google account and with the Google settings of step 2 in place. If that account cannot be used any more, or the organizer has left the project, ask the organizer whether the meeting is in that calendar. Create a new request only if it is not there.
 
 ## 4. Hosted Database (Supabase)
 
@@ -105,6 +127,23 @@ Use a Supabase project that only KYRON uses. Set `DATABASE_URL` in the shell, th
 ```bash
 bun run db:migrate
 ```
+
+A hosted database starts empty: it has no sample accounts and no projects. KYRON has no page for this yet, so add the first Owner and the first project in the SQL Editor. Change the names and the email first, and write the email in lower case:
+
+```sql
+BEGIN;
+INSERT INTO workspaces (id, slug, name) VALUES ('ws-1', 'my-team', 'My Team');
+INSERT INTO users (id, email, display_name) VALUES ('user-owner', 'owner@example.com', 'Owner');
+INSERT INTO projects (id, workspace_id, slug, name, summary)
+  VALUES ('proj-1', 'ws-1', 'my-project', 'My Project', 'What the project is for');
+INSERT INTO project_memberships (id, workspace_id, project_id, user_id, role)
+  VALUES ('mem-1', 'ws-1', 'proj-1', 'user-owner', 'owner');
+COMMIT;
+```
+
+Each person also needs an account in Supabase Authentication with the same email. KYRON trusts that the email belongs to the person, so keep **Confirm email** on and turn public sign-ups off in the settings of Supabase Authentication.
+
+For password sign-in, set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` for the API and for the web app. The API then refuses the sample sign-in by email alone. Outside development the web app shows no sign-in form until both are set.
 
 KYRON does not use Supabase's Data API. Migration `0022_supabase_public_roles` removes the rights of `anon` and `authenticated` on every table, sequence and function that the migration user owns in `public`, so another app that reads the same schema through the Data API would stop working. You can also turn the Data API off in the project's settings.
 

@@ -5,6 +5,7 @@ export {
   findUserByEmail,
   linkUserIdentity,
   listAccessibleProjects,
+  listUserIdentities,
   resolveUserByIdentity,
   unlinkUserIdentity,
   upsertProjectIntegration,
@@ -32,6 +33,8 @@ export {
 } from "./availability.ts";
 export {
   assertActiveCalendarCredentials,
+  type CalendarTokenRefresher,
+  CalendarUnavailableError,
   connectGoogleCalendar,
   decryptCalendarTokens,
   encryptCalendarTokens,
@@ -91,7 +94,9 @@ export {
   assertApprovedGitHubRepoAccess,
   bindGitHubRepository,
   type GitHubInstallationVerifier,
+  type GitHubRepositoryLister,
   listApprovedGitHubRepositories,
+  listAvailableGitHubRepositories,
   revokeGitHubRepository,
 } from "./github-bindings.ts";
 export {
@@ -146,11 +151,13 @@ export {
   recordReadinessEvidence,
 } from "./readiness.ts";
 export {
+  type BookingOptions,
   type BookSchedulingOutcome,
   bookApprovedSchedulingRequest,
   type CalendarBookingProvider,
   createSchedulingRequest,
   listSchedulingRequests,
+  rescheduleRequest,
   respondToSchedulingCard,
   UncertainBookingError,
 } from "./scheduling.ts";

@@ -83,6 +83,24 @@ export const LinkIdentityRequestSchema = z.object({
   externalId: z.string().trim().min(1),
 });
 
+/** An account that a person linked. Only a proven one lets them act through that service. */
+export const LinkedIdentitySchema = z.object({
+  provider: ProviderIdSchema,
+  externalId: z.string().min(1),
+  verified: z.boolean(),
+});
+
+/** Whether a service is really connected on this server, answers with sample data, or is off. */
+export const ServiceModeSchema = z.enum(["live", "sample", "off"]);
+export const ConnectionsSchema = z.object({
+  assistant: ServiceModeSchema,
+  discordBot: z.enum(["online", "offline", "off"]),
+  github: ServiceModeSchema,
+  googleCalendar: ServiceModeSchema,
+  /** The data is lost when the API stops. */
+  temporaryData: z.boolean(),
+});
+
 export const DiscordLinkCodeSchema = z.object({
   code: z.string().min(1),
   expiresAt: z.string().datetime(),
@@ -256,8 +274,9 @@ export const GitHubRepoBindingSchema = z.object({
 });
 
 export const BindGitHubRepoRequestSchema = z.object({
-  installationId: z.string().trim().min(1),
-  repositoryId: z.string().trim().min(1),
+  /** The name is enough. IDs only make sure that it is still the same repository. */
+  installationId: z.string().trim().min(1).optional(),
+  repositoryId: z.string().trim().min(1).optional(),
   fullName: z
     .string()
     .trim()
@@ -498,6 +517,12 @@ export const ConnectGoogleCalendarRequestSchema = z.object({
   expiresAt: z.string().datetime().optional(),
 });
 
+/** What Google sends back after the person gave permission. */
+export const FinishGoogleConsentRequestSchema = z.object({
+  code: z.string().min(1).max(2048),
+  state: z.string().min(1).max(256),
+});
+
 export const FindMutualAvailabilityRequestSchema = z.object({
   participantIds: z.array(z.string().trim().min(1)).min(1),
   windowStart: z.string().datetime(),
@@ -562,6 +587,23 @@ export const SCHEDULING_STATUS_LABELS: Record<
   conflict: "เวลาชนกัน",
 };
 
+/** The states that end a round of answers without a meeting. */
+export const NEEDS_NEW_TIME: readonly z.infer<typeof SchedulingRequestStatusSchema>[] = [
+  "discuss",
+  "declined",
+  "conflict",
+  "expired",
+];
+
+/** The status now. Nothing changes a request by itself when its last day to answer passes. */
+export function currentSchedulingStatus(
+  request: { status: z.infer<typeof SchedulingRequestStatusSchema>; expiresAt: string },
+  now: number = Date.now(),
+): z.infer<typeof SchedulingRequestStatusSchema> {
+  const isOpen = request.status === "pending" || request.status === "approved";
+  return isOpen && now > Date.parse(request.expiresAt) ? "expired" : request.status;
+}
+
 export const SchedulingResponseActionSchema = z.enum(["accept", "discuss", "decline"]);
 
 export const SchedulingResponseSchema = z.object({
@@ -600,6 +642,12 @@ export const CreateSchedulingRequestSchema = z.object({
   participantIds: z.array(z.string().trim().min(1)).min(1),
   expiresAt: z.string().datetime(),
 });
+
+export const RescheduleRequestSchema = CreateSchedulingRequestSchema.pick({
+  slotStart: true,
+  slotEnd: true,
+  expiresAt: true,
+}).extend({ expectedVersion: z.number().int().min(1) });
 
 export const RespondSchedulingCardRequestSchema = z.object({
   action: SchedulingResponseActionSchema,
@@ -902,6 +950,9 @@ export type IntegrationStatus = z.infer<typeof IntegrationStatusSchema>;
 export type ProjectRole = z.infer<typeof ProjectRoleSchema>;
 export type AdapterStatus = z.infer<typeof AdapterStatusSchema>;
 export type ProviderCatalogEntry = z.infer<typeof ProviderCatalogEntrySchema>;
+export type LinkedIdentity = z.infer<typeof LinkedIdentitySchema>;
+export type ServiceMode = z.infer<typeof ServiceModeSchema>;
+export type Connections = z.infer<typeof ConnectionsSchema>;
 export type LinkIdentityRequest = z.infer<typeof LinkIdentityRequestSchema>;
 export type DiscordLinkCode = z.infer<typeof DiscordLinkCodeSchema>;
 export type DiscordChannelBinding = z.infer<typeof DiscordChannelBindingSchema>;
@@ -965,6 +1016,7 @@ export type SchedulingResponseAction = z.infer<typeof SchedulingResponseActionSc
 export type SchedulingResponseRecord = z.infer<typeof SchedulingResponseSchema>;
 export type SchedulingRequestRecord = z.infer<typeof SchedulingRequestSchema>;
 export type CreateSchedulingRequest = z.infer<typeof CreateSchedulingRequestSchema>;
+export type RescheduleRequest = z.infer<typeof RescheduleRequestSchema>;
 export type RespondSchedulingCardRequest = z.infer<typeof RespondSchedulingCardRequestSchema>;
 export type SchedulingDeliveryChannel = z.infer<typeof SchedulingDeliveryChannelSchema>;
 export type SchedulingDeliveryStatus = z.infer<typeof SchedulingDeliveryStatusSchema>;

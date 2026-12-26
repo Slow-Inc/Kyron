@@ -20,6 +20,29 @@ function fakeRequest(headers: Record<string, string | undefined>): FastifyReques
 }
 
 describe("apps/api auth token & provider signature verification", () => {
+  it("does not sign anyone in by email alone where people have passwords", async () => {
+    const db = new PGlite();
+    await applyMigrations(db);
+    await db.exec(
+      "INSERT INTO users (id, email, display_name) VALUES ('user-1', 'lead@example.com', 'Lead')",
+    );
+    const signIn = async (
+      supabaseAuthVerifier?: { verifyAccessToken: () => Promise<null> },
+      KYRON_ENV = "development",
+    ) => {
+      const config = parseApiConfig({ KYRON_ENV, KYRON_SESSION_SECRET: SECRET });
+      const app = buildApp(config, { db, supabaseAuthVerifier });
+      const payload = { email: "lead@example.com" };
+      const res = await app.inject({ method: "POST", url: "/api/v1/auth/session", payload });
+      await app.close();
+      return res.statusCode;
+    };
+    expect(await signIn()).toBe(200);
+    expect(await signIn({ verifyAccessToken: async () => null })).toBe(403);
+    expect(await signIn(undefined, "production"), "also before Supabase is set up").toBe(403);
+    await db.close();
+  });
+
   it("issues and verifies a valid session token and enforces exact exp <= nowMs boundary", () => {
     const issuedAt = 1_700_000_000_000;
     const token = issueSessionToken("user-1", SECRET, 60_000, issuedAt);

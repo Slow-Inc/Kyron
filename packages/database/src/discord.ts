@@ -120,6 +120,16 @@ export async function connectDiscordChannel(
   }
 }
 
+/** Keeps the project's Discord label true once its last channel is gone. */
+async function closeDiscordWithoutChannels(tx: SqlExecutor, projectId: string): Promise<void> {
+  await tx.query(
+    `UPDATE integrations SET status = 'disconnected', updated_at = now()
+     WHERE project_id = $1 AND provider = 'discord'
+       AND NOT EXISTS (SELECT 1 FROM discord_channel_bindings WHERE project_id = $1)`,
+    [projectId],
+  );
+}
+
 /** Returns false when the channel is not connected to a project that this person leads. */
 export async function disconnectDiscordChannel(
   db: SqlExecutor,
@@ -127,11 +137,13 @@ export async function disconnectDiscordChannel(
   channelId: string,
 ): Promise<boolean> {
   return withUserContext(db, userId, async (tx) => {
-    const result = await tx.query(
-      `DELETE FROM discord_channel_bindings WHERE channel_id = $1 RETURNING channel_id`,
+    const result = await tx.query<{ project_id: string }>(
+      `DELETE FROM discord_channel_bindings WHERE channel_id = $1 RETURNING project_id`,
       [channelId],
     );
-    return result.rows.length > 0;
+    const removed = result.rows[0];
+    if (removed) await closeDiscordWithoutChannels(tx, removed.project_id);
+    return removed !== undefined;
   });
 }
 
@@ -150,6 +162,7 @@ export async function disconnectProjectDiscordChannel(
        RETURNING channel_id`,
       [channelId, projectId],
     );
+    await closeDiscordWithoutChannels(tx, projectId);
     return result.rows.length > 0;
   });
 }

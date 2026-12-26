@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   type AccessibleProject,
   AccessibleProjectSchema,
+  type LinkedIdentity,
   type LinkIdentityRequest,
   PROVIDER_CATALOG,
   type ProjectIntegration,
@@ -59,6 +60,22 @@ export async function linkUserIdentity(
     }
     throw error;
   }
+}
+
+export async function listUserIdentities(
+  db: SqlExecutor,
+  userId: string,
+): Promise<LinkedIdentity[]> {
+  return withUserContext(db, userId, async (tx) => {
+    const result = await tx.query<LinkedIdentity>(
+      `SELECT provider, external_id AS "externalId", verified_at IS NOT NULL AS verified
+       FROM user_identities
+       WHERE user_id = $1
+       ORDER BY provider, external_id`,
+      [userId],
+    );
+    return result.rows;
+  });
 }
 
 export async function unlinkUserIdentity(

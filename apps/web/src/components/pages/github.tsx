@@ -1,8 +1,17 @@
+import { syncRepository } from "../../lib/github-sync";
 import { Button, EmptyState, PanelList, SectionTitle, sourceClass, Tag, Time } from "../ui";
 import type { ProjectPageProps } from "../use-workspace";
 
-export function GithubPage({ workspace, views }: ProjectPageProps) {
+export function GithubPage({ workspace, project, views }: ProjectPageProps) {
   const { scope, githubPage, reloadProject, saveChange, confirmProps } = workspace;
+  const { isManager, request, actionProps, succeed, fail, reloadAfterChange } = workspace;
+
+  const syncNow = async (repositoryId: string) => {
+    const problem = await syncRepository(request, project.id, repositoryId);
+    if (problem) fail(problem);
+    else succeed("ซิงก์ GitHub แล้ว");
+    await reloadAfterChange();
+  };
 
   const revokeRepository = (bindingId: string) =>
     saveChange(
@@ -28,17 +37,27 @@ export function GithubPage({ workspace, views }: ProjectPageProps) {
                   <span className="font-mono font-medium">{repo.fullName}</span>{" "}
                   <span className="text-muted">อ่านอย่างเดียว</span>
                 </p>
-                <Button
-                  variant="dangerQuiet"
-                  aria-label={`เพิกถอนสิทธิ์ ${repo.fullName}`}
-                  {...confirmProps(`repo:${repo.id}`, () => revokeRepository(repo.id), {
-                    title: "เพิกถอนสิทธิ์อ่าน repository",
-                    body: `KYRON จะหยุดอ่าน ${repo.fullName} ในโครงการนี้ จนกว่าจะอนุมัติใหม่`,
-                    confirmLabel: "เพิกถอนสิทธิ์",
-                  })}
-                >
-                  เพิกถอนสิทธิ์
-                </Button>
+                {isManager && (
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      aria-label={`ซิงก์ ${repo.fullName} ตอนนี้`}
+                      {...actionProps(`sync:${repo.id}`, () => syncNow(repo.repositoryId))}
+                    >
+                      ซิงก์ตอนนี้
+                    </Button>
+                    <Button
+                      variant="dangerQuiet"
+                      aria-label={`เพิกถอนสิทธิ์ ${repo.fullName}`}
+                      {...confirmProps(`repo:${repo.id}`, () => revokeRepository(repo.id), {
+                        title: "เพิกถอนสิทธิ์อ่าน repository",
+                        body: `KYRON จะหยุดอ่าน ${repo.fullName} ในโครงการนี้ จนกว่าจะอนุมัติใหม่`,
+                        confirmLabel: "เพิกถอนสิทธิ์",
+                      })}
+                    >
+                      เพิกถอนสิทธิ์
+                    </Button>
+                  </div>
+                )}
               </li>
             ))}
           </PanelList>

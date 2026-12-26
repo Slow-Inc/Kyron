@@ -32,6 +32,40 @@ describe("@kyron/config", () => {
     expect(parseWebConfig({ DESKTOP_DOWNLOAD_URL: "" }).DESKTOP_DOWNLOAD_URL).toBeUndefined();
   });
 
+  it("never lets a secret Supabase key reach the browser", () => {
+    const jwt = (role: string) =>
+      `e30.${Buffer.from(JSON.stringify({ role })).toString("base64url")}.c2ln`;
+    for (const key of ["sb_publishable_abc", jwt("anon")]) {
+      const config = parseWebConfig({
+        SUPABASE_URL: "https://a.supabase.co",
+        SUPABASE_PUBLISHABLE_KEY: key,
+      });
+      expect(config.SUPABASE_PUBLISHABLE_KEY).toBe(key);
+    }
+    for (const key of ["sb_secret_abc", jwt("service_role"), "anything"]) {
+      expect(() => parseWebConfig({ SUPABASE_PUBLISHABLE_KEY: key })).toThrow(/publishable key/);
+      expect(() => parseWebConfig({ SUPABASE_PUBLISHABLE_KEY: key })).not.toThrow(key);
+    }
+  });
+
+  it("refuses half of the Supabase settings, which would leave password sign-in off", () => {
+    const both = {
+      SUPABASE_URL: "https://a.supabase.co",
+      SUPABASE_PUBLISHABLE_KEY: "sb_publishable_abc",
+    };
+    const parse = [
+      parseWebConfig,
+      (env: Record<string, string | undefined>) =>
+        parseApiConfig({ KYRON_SESSION_SECRET: TEST_SESSION_SECRET, ...env }),
+    ];
+    for (const read of parse) {
+      expect(() => read(both)).not.toThrow();
+      for (const name of ["SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY"]) {
+        expect(() => read({ ...both, [name]: "" })).toThrow(`${name}: SUPABASE_URL and`);
+      }
+    }
+  });
+
   it("ignores an unsafe installer link with a warning and keeps the rest of the config", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const API_BASE_URL = "https://api.example.com";
@@ -163,6 +197,44 @@ describe("@kyron/config", () => {
     const configError = caught as ConfigError;
     expect(configError.message).toContain("API_BASE_URL");
     expect(configError.message).not.toContain("secret-host");
+  });
+
+  it("needs every setting of a GitHub App and of Google Calendar, or none", () => {
+    const fields = (env: Record<string, string>) => {
+      try {
+        parseApiConfig({
+          KYRON_ENV: "development",
+          KYRON_SESSION_SECRET: TEST_SESSION_SECRET,
+          ...env,
+        });
+        return [];
+      } catch (error) {
+        return (error as ConfigError).issues.map((issue) => issue.field);
+      }
+    };
+    expect(fields({ GITHUB_APP_ID: "9", GITHUB_APP_PRIVATE_KEY_PATH: "key.pem" })).toEqual([]);
+    expect(fields({ GITHUB_APP_ID: "", GOOGLE_CLIENT_ID: "" })).toEqual([]);
+    expect(fields({ GITHUB_APP_ID: "9" })).toEqual(["GITHUB_APP_PRIVATE_KEY_PATH"]);
+    expect(fields({ GITHUB_APP_ID: "x", GITHUB_APP_PRIVATE_KEY_PATH: "key.pem" })).toEqual([
+      "GITHUB_APP_ID",
+    ]);
+    expect(fields({ GOOGLE_CLIENT_ID: "id" })).toEqual([
+      "GOOGLE_CLIENT_SECRET",
+      "GOOGLE_REDIRECT_URI",
+    ]);
+    const google = { GOOGLE_CLIENT_ID: "id", GOOGLE_CLIENT_SECRET: "secret" };
+    expect(fields({ ...google, GOOGLE_REDIRECT_URI: "http://localhost:3000/x" })).toEqual([]);
+    expect(fields({ ...google, GOOGLE_REDIRECT_URI: "http://kyron.example.com/x" })).toEqual([
+      "GOOGLE_REDIRECT_URI",
+    ]);
+    // Only development makes its own secret for the calendar tokens.
+    const live = {
+      ...google,
+      KYRON_ENV: "production",
+      GOOGLE_REDIRECT_URI: "https://kyron.example.com/x",
+    };
+    expect(fields(live)).toEqual(["KYRON_CALENDAR_ENCRYPTION_SECRET"]);
+    expect(fields({ ...live, KYRON_CALENDAR_ENCRYPTION_SECRET: TEST_SESSION_SECRET })).toEqual([]);
   });
 
   it("reads an empty Discord bot token as no bot, and refuses a blank one", () => {

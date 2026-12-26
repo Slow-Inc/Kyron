@@ -14,6 +14,7 @@ import type {
   ProjectProgressProjection,
   SchedulingInboxItem,
   SchedulingRequestRecord,
+  Task,
   TeamAdminOverview,
   TranscriptSegment,
 } from "@kyron/contracts";
@@ -45,6 +46,7 @@ export interface ProjectDashboardViews {
   };
   documents: DocumentRevision[];
   decisions: DecisionRecord[];
+  tasks: Task[];
   myWork: MyWorkProjection | null;
   schedulingRequests: SchedulingRequestRecord[];
   schedulingInbox: SchedulingInboxItem[];
@@ -110,6 +112,7 @@ export async function loadProjectDashboardViews(
       reposRes,
       docsRes,
       decisionsRes,
+      tasksRes,
       myWorkRes,
       schedReqRes,
       inboxRes,
@@ -141,6 +144,10 @@ export async function loadProjectDashboardViews(
         cache: "no-store",
       }),
       fetchImpl(new URL(`/api/v1/projects/${projectId}/decisions`, apiBaseUrl), {
+        headers,
+        cache: "no-store",
+      }),
+      fetchImpl(new URL(`/api/v1/projects/${projectId}/tasks`, apiBaseUrl), {
         headers,
         cache: "no-store",
       }),
@@ -182,7 +189,9 @@ export async function loadProjectDashboardViews(
       docsRes.status === 401 ||
       docsRes.status === 403 ||
       decisionsRes.status === 401 ||
-      decisionsRes.status === 403
+      decisionsRes.status === 403 ||
+      tasksRes.status === 401 ||
+      tasksRes.status === 403
     ) {
       return { ok: false, kind: "denied", message: "คุณไม่มีสิทธิ์เข้าถึงข้อมูลโครงการนี้" };
     }
@@ -193,7 +202,8 @@ export async function loadProjectDashboardViews(
       !activityRes.ok ||
       !reposRes.ok ||
       !docsRes.ok ||
-      !decisionsRes.ok
+      !decisionsRes.ok ||
+      !tasksRes.ok
     ) {
       return {
         ok: false,
@@ -218,6 +228,7 @@ export async function loadProjectDashboardViews(
     };
     const { revisions: documents } = (await docsRes.json()) as { revisions: DocumentRevision[] };
     const { decisions } = (await decisionsRes.json()) as { decisions: DecisionRecord[] };
+    const { tasks } = (await tasksRes.json()) as { tasks: Task[] };
     const myWork = myWorkRes.ok ? ((await myWorkRes.json()) as MyWorkProjection) : null;
     const schedulingRequests = schedReqRes.ok
       ? ((await schedReqRes.json()) as { requests: SchedulingRequestRecord[] }).requests
@@ -243,6 +254,7 @@ export async function loadProjectDashboardViews(
         githubActivity,
         documents,
         decisions,
+        tasks,
         myWork,
         schedulingRequests,
         schedulingInbox,

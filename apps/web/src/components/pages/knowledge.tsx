@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import { draftApproval } from "../../lib/decision-approval";
 import { buildConfirmDecisionPayload, buildEvidenceTraceChains } from "../../lib/evidence-graph";
 import { ArrowSquareOutIcon, FileTextIcon, WarningCircleIcon } from "../icons";
+import { DecisionForm, DocumentForm } from "../knowledge-forms";
 import { DECISION_STATUS } from "../statuses";
 import {
   Button,
@@ -132,12 +133,12 @@ function Decisions({ workspace, project, views }: ProjectPageProps) {
   const { sessionUserId, request, reloadAfterChange } = workspace;
   const { actionProps, busy, succeed, fail, drafts, setDraft, inspectSource } = workspace;
 
-  const confirmDraft = async (decisionId: string, sourceLocator?: string) => {
+  const confirmDraft = async (decisionId: string, current: string[], added?: string) => {
     if (!sessionUserId) return;
     try {
       const res = await request(`/api/v1/projects/${project.id}/decisions/${decisionId}/confirm`, {
         method: "POST",
-        body: buildConfirmDecisionPayload(sessionUserId, sourceLocator),
+        body: buildConfirmDecisionPayload(sessionUserId, current, added),
       });
       if (!res.ok) {
         const error = await readError(res);
@@ -154,6 +155,7 @@ function Decisions({ workspace, project, views }: ProjectPageProps) {
   return (
     <section className="space-y-3">
       <SectionTitle hint="แต่ละมติเรียงจากรุ่นแรกไปรุ่นล่าสุด พร้อมหลักฐานที่ใช้ตัดสินใจ">มติและหลักฐาน</SectionTitle>
+      <DecisionForm workspace={workspace} views={views} />
       {views.decisions.length === 0 ? (
         <EmptyState title="ยังไม่มีมติในโครงการนี้" />
       ) : (
@@ -174,6 +176,10 @@ function Decisions({ workspace, project, views }: ProjectPageProps) {
                 {chain.steps.map(({ decision, evidenceNodes }) => {
                   const approval = draftApproval(decision.status, project.role);
                   const evidence = drafts.evidence[decision.id] ?? "";
+                  // The API refuses a decision that cites a document it cannot open.
+                  const usable = evidenceNodes
+                    .filter((node) => !node.unavailable)
+                    .map((node) => node.locator);
                   return (
                     <li
                       key={decision.id}
@@ -259,50 +265,48 @@ function Decisions({ workspace, project, views }: ProjectPageProps) {
                       {approval === "confirm" && (
                         <div className="flex flex-wrap items-end gap-3 pt-1">
                           {views.documents.length > 0 && (
-                            <>
-                              <Field
+                            <Field
+                              id={`evidence-${decision.id}`}
+                              label="เอกสารหลักฐาน"
+                              className="min-w-0 flex-1 basis-60 sm:max-w-sm"
+                            >
+                              <select
                                 id={`evidence-${decision.id}`}
-                                label="เอกสารหลักฐาน"
-                                className="min-w-0 flex-1 basis-60 sm:max-w-sm"
-                              >
-                                <select
-                                  id={`evidence-${decision.id}`}
-                                  value={evidence}
-                                  onChange={(event) =>
-                                    setDraft({
-                                      evidence: {
-                                        ...drafts.evidence,
-                                        [decision.id]: event.target.value,
-                                      },
-                                    })
-                                  }
-                                  className={fieldClass}
-                                >
-                                  <option value="">เลือกเอกสารหลักฐาน</option>
-                                  {views.documents.map((doc) => (
-                                    <option key={doc.id} value={doc.sourceLocator}>
-                                      {doc.title} (รุ่น {doc.revisionNumber})
-                                    </option>
-                                  ))}
-                                </select>
-                              </Field>
-                              <Button
-                                variant="primary"
-                                {...actionProps(`confirm:${decision.id}`, () =>
-                                  confirmDraft(decision.id, evidence || undefined),
-                                )}
-                                disabled={
-                                  busy || (!evidence && decision.sourceLocators.length === 0)
+                                value={evidence}
+                                onChange={(event) =>
+                                  setDraft({
+                                    evidence: {
+                                      ...drafts.evidence,
+                                      [decision.id]: event.target.value,
+                                    },
+                                  })
                                 }
+                                className={fieldClass}
                               >
-                                ยืนยันมติพร้อมแนบหลักฐาน
-                              </Button>
-                            </>
+                                <option value="">เลือกเอกสารหลักฐาน</option>
+                                {views.documents.map((doc) => (
+                                  <option key={doc.id} value={doc.sourceLocator}>
+                                    {doc.title} (รุ่น {doc.revisionNumber})
+                                  </option>
+                                ))}
+                              </select>
+                            </Field>
+                          )}
+                          {(views.documents.length > 0 || usable.length > 0) && (
+                            <Button
+                              variant="primary"
+                              {...actionProps(`confirm:${decision.id}`, () =>
+                                confirmDraft(decision.id, usable, evidence),
+                              )}
+                              disabled={busy || (!evidence && usable.length === 0)}
+                            >
+                              ยืนยันมติพร้อมแนบหลักฐาน
+                            </Button>
                           )}
                           {decision.sourceLocators.length === 0 && (
                             <Button
                               {...actionProps(`confirm:${decision.id}`, () =>
-                                confirmDraft(decision.id),
+                                confirmDraft(decision.id, []),
                               )}
                             >
                               ทดลองยืนยันโดยไม่มีหลักฐาน (ระบบต้องบล็อก)
@@ -327,6 +331,7 @@ function Documents({ workspace, views }: ProjectPageProps) {
   return (
     <section className="space-y-3">
       <SectionTitle>เอกสารต้นทาง ({views.documents.length})</SectionTitle>
+      <DocumentForm workspace={workspace} views={views} />
       {views.documents.length === 0 ? (
         <EmptyState title="ยังไม่มีเอกสารในโครงการนี้" />
       ) : (

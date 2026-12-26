@@ -1,4 +1,6 @@
 import type { FormEvent } from "react";
+import { isProjectEditor } from "../../lib/decision-approval";
+import { MeetingForm, MinutesForm } from "../meeting-forms";
 import { CAPTURE_STATUS, MINUTES_STATUS, PROPOSAL_LABELS } from "../statuses";
 import {
   Button,
@@ -121,6 +123,8 @@ function MeetingSuggestion({ workspace, project }: ProjectPageProps) {
 function MeetingHistory({ workspace, project, views }: ProjectPageProps) {
   const { sessionUserId, request, refresh, actionProps, succeed, fail } = workspace;
 
+  const canEdit = isProjectEditor(project.role);
+
   const reviewMinutes = async (minutesId: string, action: "publish" | "retract") => {
     if (!sessionUserId) return;
     try {
@@ -147,6 +151,7 @@ function MeetingHistory({ workspace, project, views }: ProjectPageProps) {
   return (
     <section className="space-y-3">
       <SectionTitle>ประวัติการประชุม</SectionTitle>
+      <MeetingForm workspace={workspace} views={views} />
       {views.meetings.length === 0 ? (
         <EmptyState title="ยังไม่มีประวัติการประชุมในโครงการนี้" />
       ) : (
@@ -165,10 +170,17 @@ function MeetingHistory({ workspace, project, views }: ProjectPageProps) {
               </div>
               <p className="max-w-[75ch]">{meeting.purpose}</p>
               <p className="max-w-[75ch] text-xs text-muted">
-                ผู้เข้าถึง {meeting.audience}, เก็บ {meeting.retentionDays} วัน, ยินยอมแล้ว{" "}
-                {meeting.consentedUserIds.length} จาก {meeting.expectedParticipantIds.length} คน
-                (รอบ {meeting.consentRound}), {tracks.length} แทร็กเสียง, วิธีหยุดบันทึก:{" "}
-                {meeting.stopControl}
+                ผู้เข้าถึง {meeting.audience}, เก็บ {meeting.retentionDays} วัน,{" "}
+                {sourceLabel === "manual_import" ? (
+                  // Nothing was recorded, so there is no consent to count.
+                  <>ผู้เข้าร่วม {meeting.expectedParticipantIds.length} คน, ไม่ได้บันทึกเสียง</>
+                ) : (
+                  <>
+                    ยินยอมแล้ว {meeting.consentedUserIds.length} จาก{" "}
+                    {meeting.expectedParticipantIds.length} คน (รอบ {meeting.consentRound}),{" "}
+                    {tracks.length} แทร็กเสียง, วิธีหยุดบันทึก: {meeting.stopControl}
+                  </>
+                )}
               </p>
             </div>
 
@@ -201,7 +213,7 @@ function MeetingHistory({ workspace, project, views }: ProjectPageProps) {
                 <div className="flex flex-wrap items-center gap-3">
                   <h4 className="font-semibold">รายงานการประชุม รุ่น {minutes.revisionNumber}</h4>
                   <StatusBadge meta={MINUTES_STATUS[minutes.status]} value={minutes.status} />
-                  {minutes.status === "draft" && (
+                  {canEdit && minutes.status === "draft" && (
                     <Button
                       variant="primary"
                       className="sm:ml-auto"
@@ -212,7 +224,7 @@ function MeetingHistory({ workspace, project, views }: ProjectPageProps) {
                       เผยแพร่เข้าการค้นหา
                     </Button>
                   )}
-                  {minutes.status === "published" && (
+                  {canEdit && minutes.status === "published" && (
                     <Button
                       variant="dangerQuiet"
                       className="sm:ml-auto"
@@ -237,6 +249,15 @@ function MeetingHistory({ workspace, project, views }: ProjectPageProps) {
                 )}
               </div>
             ))}
+
+            {canEdit && (
+              <div className="p-4">
+                <MinutesForm
+                  workspace={workspace}
+                  entry={{ meeting, sourceLabel, tracks, ...entry }}
+                />
+              </div>
+            )}
           </Panel>
         ))
       )}

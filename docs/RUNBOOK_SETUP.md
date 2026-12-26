@@ -164,6 +164,33 @@ If it lists a KYRON object, look at the owner:
 - **The user in `DATABASE_URL`:** migration `0022` has not run on this database, or someone granted the rights again later. Run `bun run db:migrate`. If the object is still listed, revoke the rights by hand.
 - **Another user:** the migration skips objects of other users. Sign in as the owner and revoke the rights.
 
+### Background worker
+
+The worker is a second process beside the API. It works through the recorded changes (`outbox_events`), sends scheduling cards again when Discord did not take them, and refreshes the bound GitHub repositories. Without it nothing is lost: people can still send a card or sync a repository by hand, and the recorded changes wait.
+
+1. Run `bun run db:migrate` first. The worker needs migration `0024_background_jobs`.
+2. Give it the same `DATABASE_URL` as the API. For the cards also set `DISCORD_BOT_TOKEN`, and for GitHub `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY_PATH`, with the same values as the API. It needs no session secret. It cannot use the local demo database, which belongs to one process.
+3. Start it from the root of the repository. Bun also reads `apps/api/.env`:
+
+```bash
+bun run worker
+```
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `GITHUB_SYNC_INTERVAL_MINUTES` | `15` | How often each repository is refreshed, from 1 to 1440 |
+| `WORKER_HOST` and `WORKER_PORT` | `127.0.0.1` and `4001` | The address of the health page |
+
+`http://127.0.0.1:4001/health` answers `200`, or `503` while the last pass of a queue failed. It shows numbers only. `lagSeconds` is how long the oldest job has been due, so a value that keeps growing means that the worker does not keep up.
+
+You can run more than one worker: each job is claimed in the database. A failed job waits 1 minute, then 2, 4 and so on up to 64, and stops after 8 attempts. If a worker stops in the middle of a job, another one takes the job over after a minute or two. Stop a worker with Ctrl+C or `SIGTERM`: it finishes the job in hand, for up to 20 seconds.
+
+After the last attempt a person has to act:
+
+- **A card:** the organizer, an Owner or a Maintainer sends the cards again on the scheduling page. The card then gets all its attempts back.
+- **A recorded change:** an Owner or Maintainer lists them with `GET /api/v1/projects/<project>/outbox/failed` and replays one with `POST /api/v1/projects/<project>/outbox/<id>/replay`. The web app has no page for this yet.
+- **A repository:** nothing. It is tried again after each interval, as an Owner or Maintainer of its project. The GitHub page shows that its data is old.
+
 ## 5. Desktop App (Windows)
 
 The app opens the same web app as the browser ([ADR 0003](adr/0003-desktop-app-opens-the-web-app.md)). Electron itself is downloaded the first time you run or package the app, not by `bun install`.

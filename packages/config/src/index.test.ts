@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ConfigError, parseApiConfig, parseWebConfig } from "./index.ts";
+import { ConfigError, parseApiConfig, parseWebConfig, parseWorkerConfig } from "./index.ts";
 
 const TEST_SESSION_SECRET = "test-session-secret-must-be-at-least-32-chars";
 
@@ -19,6 +19,24 @@ describe("@kyron/config", () => {
       API_BASE_URL: "http://127.0.0.1:4000",
     });
     expect(() => parseApiConfig({})).toThrow(ConfigError);
+  });
+
+  it("starts a worker without the secrets of the API, but not without a shared database", () => {
+    const DATABASE_URL = "postgres://kyron@127.0.0.1:5432/kyron";
+    expect(parseWorkerConfig({ DATABASE_URL })).toEqual({
+      DATABASE_URL,
+      WORKER_HOST: "127.0.0.1",
+      WORKER_PORT: 4001,
+      GITHUB_SYNC_INTERVAL_MINUTES: 15,
+    });
+    expect(() => parseWorkerConfig({})).toThrow(/DATABASE_URL: is required/);
+    for (const wrong of [
+      { GITHUB_SYNC_INTERVAL_MINUTES: "0" },
+      { WORKER_PORT: "70000" },
+      { GITHUB_APP_ID: "12" },
+    ]) {
+      expect(() => parseWorkerConfig({ DATABASE_URL, ...wrong })).toThrow(ConfigError);
+    }
   });
 
   it("accepts an https desktop installer link and treats an empty one as not published", () => {

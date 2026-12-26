@@ -143,6 +143,11 @@ describe("P1-05 (#31): Audit trail and transactional outbox deduplication", () =
       expect(firstAttempt).toEqual({ delivered: 0, failed: 1 });
       expect(deliveredIds).toEqual([]);
 
+      // It waits before the next attempt.
+      const tooEarly = await deliverPendingOutbox(db, async () => {});
+      expect(tooEarly).toEqual({ delivered: 0, failed: 0 });
+      const waitIsOver = () => db.query("UPDATE outbox_events SET next_attempt_at = now()");
+      await waitIsOver();
       const secondFailure = await deliverPendingOutbox(db, async (event) => {
         if (remainingFailures > 0) {
           remainingFailures -= 1;
@@ -157,6 +162,7 @@ describe("P1-05 (#31): Audit trail and transactional outbox deduplication", () =
         ["task:task-1:v2:updated"],
       );
       expect(outboxState.rows[0]).toEqual({ status: "pending", attempts: 2 });
+      await waitIsOver();
 
       // Simulated overlapping concurrent workers must claim atomically and invoke deliver ONLY ONCE.
       let releaseFirst!: () => void;

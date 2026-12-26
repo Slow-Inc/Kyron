@@ -33,6 +33,12 @@ const optionalText = () =>
     .transform((value) => (value === "" ? undefined : value))
     .pipe(z.string().trim().min(1, "must not be blank").optional());
 
+const PortSchema = z.coerce
+  .number()
+  .int("must be an integer")
+  .min(1, "must be between 1 and 65535")
+  .max(65535, "must be between 1 and 65535");
+
 const ApiConfigFields = z.object({
   KYRON_ENV: KyronEnvSchema.default("production"),
   KYRON_SESSION_SECRET: z.string().trim().min(32, "must be at least 32 characters"),
@@ -42,12 +48,7 @@ const ApiConfigFields = z.object({
     .transform((value) => (value === "" ? undefined : value))
     .pipe(z.string().trim().min(32, "must be at least 32 characters").optional()),
   API_HOST: z.string().trim().min(1, "must not be empty").default("127.0.0.1"),
-  API_PORT: z.coerce
-    .number()
-    .int("must be an integer")
-    .min(1, "must be between 1 and 65535")
-    .max(65535, "must be between 1 and 65535")
-    .default(4000),
+  API_PORT: PortSchema.default(4000),
   WEB_ORIGIN: HttpUrlSchema.default("http://127.0.0.1:3000"),
   DATABASE_URL: z
     .string()
@@ -151,6 +152,31 @@ export const ApiConfigSchema = ApiConfigFields.superRefine((config, context) => 
   for (const names of SET_TOGETHER) requireTogether(config, names, context);
 });
 
+export const WorkerConfigSchema = ApiConfigFields.pick({
+  DATABASE_URL: true,
+  DISCORD_BOT_TOKEN: true,
+  GITHUB_APP_ID: true,
+  GITHUB_APP_PRIVATE_KEY_PATH: true,
+})
+  .extend({
+    // The local database of development belongs to one process, so a worker cannot share it.
+    DATABASE_URL: z
+      .string("is required, because the worker shares the database of the API")
+      .pipe(PostgresUrlSchema),
+    /** Where the health page is. */
+    WORKER_HOST: ApiConfigFields.shape.API_HOST,
+    WORKER_PORT: PortSchema.default(4001),
+    GITHUB_SYNC_INTERVAL_MINUTES: z.coerce
+      .number()
+      .int("must be an integer")
+      .min(1, "must be between 1 and 1440")
+      .max(1440, "must be between 1 and 1440")
+      .default(15),
+  })
+  .superRefine((config, context) =>
+    requireTogether(config, ["GITHUB_APP_ID", "GITHUB_APP_PRIVATE_KEY_PATH"], context),
+  );
+
 /** The web app sends this key to every browser, so a secret one must stop it. */
 function isPublicSupabaseKey(key: string): boolean {
   if (key.startsWith("sb_publishable_")) return true;
@@ -192,6 +218,7 @@ export const WebConfigSchema = WebConfigFields.superRefine((config, context) => 
 
 export type ApiConfig = z.infer<typeof ApiConfigSchema>;
 export type WebConfig = z.infer<typeof WebConfigSchema>;
+export type WorkerConfig = z.infer<typeof WorkerConfigSchema>;
 
 export interface SafeConfigIssue {
   field: string;
@@ -220,6 +247,14 @@ export function parseApiConfig(env: Record<string, string | undefined>): ApiConf
   const result = ApiConfigSchema.safeParse(env);
   if (!result.success) {
     throw new ConfigError("API", toSafeIssues(result.error));
+  }
+  return result.data;
+}
+
+export function parseWorkerConfig(env: Record<string, string | undefined>): WorkerConfig {
+  const result = WorkerConfigSchema.safeParse(env);
+  if (!result.success) {
+    throw new ConfigError("Worker", toSafeIssues(result.error));
   }
   return result.data;
 }

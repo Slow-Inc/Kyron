@@ -26,7 +26,7 @@ describe("Supabase PostgreSQL pool & idempotent migrations", () => {
     const db = new PGlite();
     try {
       const firstRun = await applyMigrations(db);
-      expect(firstRun.length).toBe(23);
+      expect(firstRun.length).toBe(24);
       const secondRun = await applyMigrations(db);
       expect(secondRun).toEqual([]);
 
@@ -60,6 +60,7 @@ describe("Supabase PostgreSQL pool & idempotent migrations", () => {
         "0021_discord_links",
         "0022_supabase_public_roles",
         "0023_booking_account",
+        "0024_background_jobs",
       ]);
       expect(await decisionPolicies()).toEqual([
         "decisions_insert",

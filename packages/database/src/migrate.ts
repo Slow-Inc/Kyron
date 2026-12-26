@@ -40,6 +40,7 @@ const MIGRATIONS = [
   "0021_discord_links",
   "0022_supabase_public_roles",
   "0023_booking_account",
+  "0024_background_jobs",
 ] as const;
 
 function migrationPath(name: string, direction: "up" | "down"): string {

@@ -156,38 +156,92 @@ export async function enqueueSchedulingDeliveries(
   });
 }
 
-const IN_FLIGHT_DELIVERIES = new Map<string, Promise<unknown>>();
+/** Longer than a send takes, even when Discord makes the bot wait. */
+const CARD_LEASE_SECONDS = 120;
 
-export async function deliverPendingSchedulingCards(
+type ClaimedCard = DeliveryRow & { req_title: string; req_status: string };
+
+/** Sends a card that this process has claimed, and records how it went. */
+async function sendClaimedCard(
   db: SqlExecutor,
-  actorUserId: string,
-  projectId: string,
   transport: CardDeliveryTransport,
-  options?: { requestId?: string },
-): Promise<{
-  delivered: number;
-  failed: number;
-  skippedAlreadyDelivered: number;
-  deliveries: SchedulingDeliveryRecord[];
-}> {
-  const lockKey = `${projectId}:${options?.requestId ?? "all"}`;
-  const previous = IN_FLIGHT_DELIVERIES.get(lockKey) ?? Promise.resolve();
-  const run = previous
-    .catch(() => undefined)
-    .then(() =>
-      deliverPendingSchedulingCardsUnlocked(db, actorUserId, projectId, transport, options),
-    );
-  IN_FLIGHT_DELIVERIES.set(lockKey, run);
+  card: ClaimedCard,
+): Promise<"delivered" | "failed" | "taken over"> {
+  let externalMessageId: string | null = null;
+  let error: string | null = null;
   try {
-    return await run;
-  } finally {
-    if (IN_FLIGHT_DELIVERIES.get(lockKey) === run) {
-      IN_FLIGHT_DELIVERIES.delete(lockKey);
-    }
+    const sent = await transport.sendCard({
+      deliveryId: card.id,
+      deliveryKey: card.delivery_key,
+      requestId: card.request_id,
+      projectId: card.project_id,
+      recipientUserId: card.recipient_user_id,
+      channel: card.channel as SchedulingDeliveryChannel,
+      requestVersion: card.request_version,
+      title: card.req_title,
+      status: card.req_status,
+    });
+    externalMessageId = sent.externalMessageId;
+  } catch (caught) {
+    error = caught instanceof Error ? caught.message : "Delivery failed";
   }
+  return finishCard(db, card, externalMessageId, error);
 }
 
-async function deliverPendingSchedulingCardsUnlocked(
+async function finishCard(
+  db: SqlExecutor,
+  { id, attempts }: { id: string; attempts: number },
+  externalMessageId: string | null,
+  error: string | null,
+): Promise<"delivered" | "failed" | "taken over"> {
+  const finished = await withUserContext(db, null, (tx) =>
+    tx.query<{ status: "delivered" | "failed" | null }>(
+      `SELECT kyron_finish_card($1, $2, $3, $4) AS status`,
+      [id, attempts, externalMessageId, error],
+    ),
+  );
+  return finished.rows[0]?.status ?? "taken over";
+}
+
+const CLAIMED_CARD = `d.id, d.request_id, d.project_id, d.recipient_user_id, d.channel, d.request_version,
+              d.delivery_key, d.external_message_id, d.status, d.attempts, d.last_error, d.delivered_at,
+              r.title AS req_title, r.status AS req_status`;
+
+/** For the worker: sends the cards of every project that are due for another try. */
+export async function deliverDueSchedulingCards(
+  db: SqlExecutor,
+  transport: CardDeliveryTransport,
+): Promise<{ delivered: number; failed: number }> {
+  const claimed = await withUserContext(db, null, (tx) =>
+    tx.query<{ id: string; recipient_user_id: string; attempts: number }>(
+      `SELECT id, recipient_user_id, attempts FROM kyron_claim_due_cards($1)`,
+      [CARD_LEASE_SECONDS],
+    ),
+  );
+  let delivered = 0;
+  let failed = 0;
+  for (const { id, recipient_user_id: recipientId, attempts } of claimed.rows) {
+    const found = await withUserContext(db, recipientId, (tx) =>
+      tx.query<ClaimedCard>(
+        `SELECT ${CLAIMED_CARD}
+         FROM scheduling_deliveries d
+         JOIN scheduling_requests r ON r.id = d.request_id AND r.project_id = d.project_id
+         WHERE d.id = $1`,
+        [id],
+      ),
+    );
+    const card = found.rows[0];
+    const result = card
+      ? await sendClaimedCard(db, transport, { ...card, attempts })
+      : await finishCard(db, { id, attempts }, null, "The recipient left the project");
+    if (result === "delivered") delivered += 1;
+    if (result === "failed") failed += 1;
+  }
+  return { delivered, failed };
+}
+
+/** Sends the cards of a project now, whatever happened to them before. */
+export async function deliverPendingSchedulingCards(
   db: SqlExecutor,
   actorUserId: string,
   projectId: string,
@@ -214,10 +268,8 @@ async function deliverPendingSchedulingCardsUnlocked(
       filter += ` AND d.request_id = $${params.length}`;
     }
 
-    const allRes = await tx.query<DeliveryRow & { req_title: string; req_status: string }>(
-      `SELECT d.id, d.request_id, d.project_id, d.recipient_user_id, d.channel, d.request_version,
-              d.delivery_key, d.external_message_id, d.status, d.attempts, d.last_error, d.delivered_at,
-              r.title AS req_title, r.status AS req_status
+    const allRes = await tx.query<ClaimedCard>(
+      `SELECT ${CLAIMED_CARD}
        FROM scheduling_deliveries d
        JOIN scheduling_requests r ON r.id = d.request_id AND r.project_id = d.project_id
        WHERE ${filter} AND d.request_version = r.version
@@ -237,54 +289,26 @@ async function deliverPendingSchedulingCardsUnlocked(
       continue;
     }
 
-    let sent: { externalMessageId: string | null };
-    try {
-      sent = await transport.sendCard({
-        deliveryId: row.id,
-        deliveryKey: row.delivery_key,
-        requestId: row.request_id,
-        projectId: row.project_id,
-        recipientUserId: row.recipient_user_id,
-        channel: row.channel as SchedulingDeliveryChannel,
-        requestVersion: row.request_version,
-        title: row.req_title,
-        status: row.req_status,
-      });
-    } catch (error) {
-      const errMsg = error instanceof Error ? error.message : "Delivery failed";
-      await withUserContext(db, actorUserId, async (tx) => {
-        await tx.query(
-          `UPDATE scheduling_deliveries
-           SET status = 'failed',
-               attempts = attempts + 1,
-               last_error = $3
-           WHERE id = $1 AND project_id = $2 AND status <> 'delivered'`,
-          [row.id, projectId, errMsg],
-        );
-      });
-      failed += 1;
-      continue;
-    }
-
-    const updatedCount = await withUserContext(db, actorUserId, async (tx) => {
-      const res = await tx.query<{ id: string }>(
+    // The worker, or another click, may be sending this card right now. After the last automatic
+    // attempt a person asks for a new start.
+    const claimed = await withUserContext(db, actorUserId, (tx) =>
+      tx.query<{ attempts: number }>(
         `UPDATE scheduling_deliveries
-         SET status = 'delivered',
-             external_message_id = $3,
-             attempts = attempts + 1,
-             last_error = NULL,
-             delivered_at = now()
+         SET attempts = CASE WHEN attempts >= kyron_max_job_attempts() THEN 1 ELSE attempts + 1 END,
+             claimed_until = now() + make_interval(secs => $3),
+             next_attempt_at = now() + kyron_job_retry_delay(
+               CASE WHEN attempts >= kyron_max_job_attempts() THEN 1 ELSE attempts + 1 END)
          WHERE id = $1 AND project_id = $2 AND status <> 'delivered'
-         RETURNING id`,
-        [row.id, projectId, sent.externalMessageId],
-      );
-      return res.rows.length;
-    });
-    if (updatedCount > 0) {
-      delivered += 1;
-    } else {
-      skippedAlreadyDelivered += 1;
-    }
+           AND (claimed_until IS NULL OR claimed_until <= now())
+         RETURNING attempts`,
+        [row.id, projectId, CARD_LEASE_SECONDS],
+      ),
+    );
+    const attempt = claimed.rows[0];
+    if (!attempt) continue;
+    const result = await sendClaimedCard(db, transport, { ...row, attempts: attempt.attempts });
+    if (result === "delivered") delivered += 1;
+    if (result === "failed") failed += 1;
   }
 
   const finalDeliveries = await withUserContext(db, actorUserId, async (tx) => {

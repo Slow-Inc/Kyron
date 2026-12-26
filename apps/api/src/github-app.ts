@@ -1,4 +1,6 @@
-import { type KeyObject, sign } from "node:crypto";
+import { createPrivateKey, type KeyObject, sign } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { type ApiConfig, ConfigError } from "@kyron/config";
 import type { GitHubActivityKind, GitHubRepoBinding } from "@kyron/contracts";
 import type {
   GitHubActivitySourceRecord,
@@ -290,3 +292,21 @@ export function createGitHubApp({
 
 const hasNextPage = (res: Response) => /rel="next"/.test(res.headers.get("link") ?? "");
 const isUsedUp = (res: Response) => res.headers.get("x-ratelimit-remaining") === "0";
+
+/** Undefined when the settings have no GitHub App. */
+export function connectGitHub(
+  config: Pick<ApiConfig, "GITHUB_APP_ID" | "GITHUB_APP_PRIVATE_KEY_PATH">,
+) {
+  if (!config.GITHUB_APP_ID || !config.GITHUB_APP_PRIVATE_KEY_PATH) return undefined;
+  try {
+    const privateKey = createPrivateKey(readFileSync(config.GITHUB_APP_PRIVATE_KEY_PATH));
+    if (privateKey.asymmetricKeyType === "rsa") {
+      return createGitHubApp({ appId: config.GITHUB_APP_ID, privateKey });
+    }
+  } catch {
+    // The reason may hold a part of the file, so it is not shown.
+  }
+  throw new ConfigError("API", [
+    { field: "GITHUB_APP_PRIVATE_KEY_PATH", reason: "must be the path of an RSA private key" },
+  ]);
+}

@@ -297,9 +297,7 @@ function Decisions({ workspace, project, views }: ProjectPageProps) {
                                 {...actionProps(`confirm:${decision.id}`, () =>
                                   confirmDraft(decision.id, usable, evidence),
                                 )}
-                                disabled={
-                                  busy || (!evidence && decision.sourceLocators.length === 0)
-                                }
+                                disabled={busy || (!evidence && usable.length === 0)}
                               >
                                 ยืนยันมติพร้อมแนบหลักฐาน
                               </Button>

@@ -180,9 +180,6 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     options.calendarEncryptionSecret ?? config.KYRON_CALENDAR_ENCRYPTION_SECRET;
   const freeBusyProvider = options.freeBusyProvider;
   const calendarBookingProvider = options.calendarBookingProvider;
-  // Without the Discord bot, cards still reach the inbox on the web.
-  const schedulingCardTransport =
-    options.schedulingCardTransport ?? (db && createSchedulingCardTransport(db, undefined));
   const googleCalendar = options.googleCalendar;
   const clock = options.clock;
   const bookingOptions: BookingOptions | undefined =
@@ -1843,7 +1840,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
   app.post(
     "/api/v1/projects/:projectId/scheduling/requests/:requestId/deliver",
     async (request, reply) => {
-      if (!db || !schedulingCardTransport) {
+      if (!db) {
         return reply.code(503).send({ error: "Database not configured" });
       }
       const actor = await resolveRequestActor(request, db, sessionSecret, supabaseAuthVerifier);
@@ -1871,7 +1868,8 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
           db,
           actor.userId,
           projectId,
-          schedulingCardTransport,
+          // Without the Discord bot, cards still reach the inbox on the web.
+          options.schedulingCardTransport ?? createSchedulingCardTransport(db, undefined),
           { requestId },
         );
         return result;

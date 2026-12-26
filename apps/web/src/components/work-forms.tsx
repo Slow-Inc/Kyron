@@ -1,7 +1,14 @@
-import { ApiEnvironmentSchema, HttpMethodSchema } from "@kyron/contracts";
+import {
+  type ApiEndpointPlan,
+  ApiEnvironmentSchema,
+  type Feature,
+  FeatureStatusSchema,
+  HttpMethodSchema,
+  type Task,
+} from "@kyron/contracts";
 import type { ProjectDashboardViews } from "../lib/project-views";
 import { AddForm, type Option } from "./add-form";
-import { ENVIRONMENT_LABELS } from "./statuses";
+import { ENVIRONMENT_LABELS, WORK_STATUS } from "./statuses";
 import type { PageProps } from "./use-workspace";
 
 type FormProps = PageProps & { views: ProjectDashboardViews };
@@ -26,51 +33,91 @@ export function peopleOptions(
   return sessionUserId ? [{ value: sessionUserId, label: userLabel ?? sessionUserId }] : [];
 }
 
+/** The same people, and the present owner of an item also when this account cannot see their name. */
+function ownerOptions(props: FormProps, ownerId: string | null | undefined): Option[] {
+  const people = [NO_OWNER, ...peopleOptions(props)];
+  if (ownerId && !people.some(({ value }) => value === ownerId)) {
+    people.push({ value: ownerId, label: "ผู้รับผิดชอบคนเดิม" });
+  }
+  return people;
+}
+
 const featureOptions = (views: ProjectDashboardViews): Option[] =>
   views.progress.features.map(({ featureId, title }) => ({ value: featureId, label: title }));
 
-export function FeatureForm({ workspace, views }: FormProps) {
+/** Each form below adds an item. With a saved item it corrects that one. */
+export function FeatureForm({ workspace, views, feature }: FormProps & { feature?: Feature }) {
   return (
     <AddForm
       workspace={workspace}
-      name="feature"
-      label="เพิ่มฟีเจอร์"
-      hint="ฟีเจอร์คือกลุ่มของงาน ความคืบหน้าคิดจากงานข้างใน"
-      saved="เพิ่มฟีเจอร์แล้ว"
-      start={{ title: "", description: "", ownerId: "" }}
+      name={feature ? `edit-${feature.id}` : "feature"}
+      label={feature ? "แก้ไขฟีเจอร์" : "เพิ่มฟีเจอร์"}
+      itemTitle={feature?.title}
+      savedVersion={feature?.version}
+      hint={feature ? undefined : "ฟีเจอร์คือกลุ่มของงาน ความคืบหน้าคิดจากงานข้างใน"}
+      saved={feature ? "แก้ไขฟีเจอร์แล้ว" : "เพิ่มฟีเจอร์แล้ว"}
+      start={{
+        title: feature?.title ?? "",
+        description: feature?.description ?? "",
+        ownerId: feature?.ownerId ?? "",
+        ...(feature && { status: feature.status }),
+      }}
       fields={({ text, area, choose }) => (
         <>
           {text("title", "ชื่อฟีเจอร์", { required: true })}
           {area("description", "รายละเอียด")}
-          {choose("ownerId", "ผู้รับผิดชอบ", [NO_OWNER, ...peopleOptions({ workspace, views })])}
+          {choose("ownerId", "ผู้รับผิดชอบ", ownerOptions({ workspace, views }, feature?.ownerId))}
+          {feature &&
+            choose(
+              "status",
+              "สถานะ",
+              FeatureStatusSchema.options.map((value) => ({
+                value,
+                label: WORK_STATUS[value].label,
+              })),
+              { required: true },
+            )}
         </>
       )}
-      toRequest={({ title = "", description = "", ownerId }) => ({
-        path: "features",
-        body: { title: title.trim(), description: description.trim(), ownerId: ownerId || null },
+      toRequest={({ title = "", description = "", ownerId, status }) => ({
+        path: feature ? `features/${feature.id}` : "features",
+        body: {
+          title: title.trim(),
+          description: description.trim(),
+          ownerId: ownerId || null,
+          ...(feature && { status }),
+        },
       })}
     />
   );
 }
 
 /** With `forMe` the task belongs to the reader, so it shows on their own page. */
-export function TaskForm({ workspace, views, forMe = false }: FormProps & { forMe?: boolean }) {
+export function TaskForm({
+  workspace,
+  views,
+  forMe = false,
+  task,
+}: FormProps & { forMe?: boolean; task?: Task }) {
   const features = featureOptions(views);
   if (features.length === 0) return null;
+  const hasSubtasks = task && views.tasks.some((item) => item.parentTaskId === task.id);
   return (
     <AddForm
       workspace={workspace}
       // Two forms, because an owner chosen in one does not count in the other.
-      name={forMe ? "my-task" : "task"}
-      label="เพิ่มงาน"
+      name={task ? `edit-${task.id}` : forMe ? "my-task" : "task"}
+      label={task ? "แก้ไขงาน" : "เพิ่มงาน"}
+      itemTitle={task?.title}
+      savedVersion={task?.version}
       hint={forMe ? "งานนี้จะเป็นของคุณ" : undefined}
-      saved="เพิ่มงานแล้ว"
+      saved={task ? "แก้ไขงานแล้ว" : "เพิ่มงานแล้ว"}
       start={{
-        title: "",
-        featureId: features.length === 1 ? (features[0]?.value ?? "") : "",
-        parentTaskId: "",
-        ownerId: "",
-        weight: "1",
+        title: task?.title ?? "",
+        featureId: task?.featureId ?? (features.length === 1 ? (features[0]?.value ?? "") : ""),
+        parentTaskId: task?.parentTaskId ?? "",
+        ownerId: task?.ownerId ?? "",
+        weight: String(task?.weight ?? 1),
       }}
       fields={({ values, text, choose }) => (
         <>
@@ -83,14 +130,27 @@ export function TaskForm({ workspace, views, forMe = false }: FormProps & { forM
               // A subtask belongs to the same feature as its main task.
               { required: true, onChoose: () => ({ parentTaskId: "" }) },
             )}
-            {choose("parentTaskId", "เป็นงานย่อยของ", [
-              { value: "", label: "ไม่มี เป็นงานหลัก" },
-              ...views.tasks
-                .filter((task) => task.featureId === values.featureId && !task.parentTaskId)
-                .map((task) => ({ value: task.id, label: task.title })),
-            ])}
+            {choose(
+              "parentTaskId",
+              "เป็นงานย่อยของ",
+              [
+                { value: "", label: "ไม่มี เป็นงานหลัก" },
+                ...views.tasks
+                  .filter(
+                    (item) =>
+                      item.featureId === values.featureId &&
+                      !item.parentTaskId &&
+                      item.id !== task?.id &&
+                      !hasSubtasks,
+                  )
+                  .map((item) => ({ value: item.id, label: item.title })),
+              ],
+              hasSubtasks
+                ? { hint: "งานนี้มีงานย่อย จึงเป็นงานหลักเท่านั้น งานย่อยจะย้ายฟีเจอร์ตามไปด้วย" }
+                : undefined,
+            )}
             {!forMe &&
-              choose("ownerId", "ผู้รับผิดชอบ", [NO_OWNER, ...peopleOptions({ workspace, views })])}
+              choose("ownerId", "ผู้รับผิดชอบ", ownerOptions({ workspace, views }, task?.ownerId))}
             {text("weight", "น้ำหนัก", {
               required: true,
               type: "number",
@@ -102,7 +162,7 @@ export function TaskForm({ workspace, views, forMe = false }: FormProps & { forM
         </>
       )}
       toRequest={({ title = "", featureId, parentTaskId, ownerId, weight }) => ({
-        path: "tasks",
+        path: task ? `tasks/${task.id}` : "tasks",
         body: {
           title: title.trim(),
           featureId,
@@ -115,16 +175,28 @@ export function TaskForm({ workspace, views, forMe = false }: FormProps & { forM
   );
 }
 
-export function ApiPlanForm({ workspace, views }: FormProps) {
+export function ApiPlanForm({ workspace, views, plan }: FormProps & { plan?: ApiEndpointPlan }) {
   return (
     <AddForm
       workspace={workspace}
-      name="api-plan"
-      label="เพิ่มแผน API"
-      hint="แผนใหม่เริ่มที่สถานะยังไม่ยืนยัน จนกว่าจะมีหลักฐานการตรวจ"
-      saved="เพิ่มแผน API แล้ว"
+      name={plan ? `edit-${plan.id}` : "api-plan"}
+      label={plan ? "แก้ไขแผน API" : "เพิ่มแผน API"}
+      itemTitle={plan && `${plan.method} ${plan.path}`}
+      savedVersion={plan?.version}
+      hint={
+        plan
+          ? "หลักฐานเดิมยังผูกกับแผนนี้ ถ้าเป็นคนละเส้นทางให้เพิ่มแผนใหม่ ถ้าเปลี่ยนสภาพแวดล้อม ความพร้อมจะคิดใหม่จากหลักฐานของสภาพแวดล้อมนั้น"
+          : "แผนใหม่เริ่มที่สถานะยังไม่ยืนยัน จนกว่าจะมีหลักฐานการตรวจ"
+      }
+      saved={plan ? "แก้ไขแผน API แล้ว" : "เพิ่มแผน API แล้ว"}
       reasons={{ 409: "มีแผน API ของเส้นทางและสภาพแวดล้อมนี้อยู่แล้ว" }}
-      start={{ method: "GET", path: "", environment: "development", featureId: "", ownerId: "" }}
+      start={{
+        method: plan?.method ?? "GET",
+        path: plan?.path ?? "",
+        environment: plan?.environment ?? "development",
+        featureId: plan?.featureId ?? "",
+        ownerId: plan?.ownerId ?? "",
+      }}
       fields={({ text, choose }) => (
         <>
           <div className="grid gap-4 sm:grid-cols-[8rem_minmax(0,1fr)_12rem]">
@@ -150,14 +222,14 @@ export function ApiPlanForm({ workspace, views }: FormProps) {
               { value: "", label: "ไม่ผูกกับฟีเจอร์" },
               ...featureOptions(views),
             ])}
-            {choose("ownerId", "ผู้รับผิดชอบ", [NO_OWNER, ...peopleOptions({ workspace, views })])}
+            {choose("ownerId", "ผู้รับผิดชอบ", ownerOptions({ workspace, views }, plan?.ownerId))}
           </div>
         </>
       )}
       toRequest={({ method, path = "", environment, featureId, ownerId }) =>
         path.trim().startsWith("/")
           ? {
-              path: "api-plans",
+              path: plan ? `api-plans/${plan.id}` : "api-plans",
               body: {
                 method,
                 path: path.trim(),

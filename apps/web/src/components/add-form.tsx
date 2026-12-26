@@ -47,18 +47,36 @@ export interface FormFields {
   tick: (field: string, label: string, choices: readonly Option[], hint?: string) => ReactNode;
 }
 
-const STATUS_TEXT: Record<number, string> = {
+const ADD_REFUSED: Record<number, string> = {
   403: "บัญชีนี้ไม่มีสิทธิ์เพิ่มข้อมูลในโครงการนี้",
 };
+const EDIT_REFUSED: Record<number, string> = {
+  403: "แก้ไม่ได้ รายการนี้อาจถูกลบไปแล้ว หรือบัญชีนี้ไม่มีสิทธิ์แก้ข้อมูลในโครงการนี้",
+};
+const CHANGED_MEANWHILE =
+  "รายการนี้ถูกแก้หลังจากที่เปิดฟอร์มนี้ ช่องที่คุณไม่ได้แก้แสดงค่าล่าสุดแล้ว ตรวจดูแล้วกดบันทึกอีกครั้ง";
+/** In the draft of a saved item: the version that the reader started from. */
+const OPENED = "openedVersion";
+
+/** The parts of a request that differ from what is saved, or null when nothing does. */
+function changedParts(saved: object, next: object): Record<string, unknown> | null {
+  const before = new Map(Object.entries(saved));
+  const changed = Object.entries(next).filter(([key, value]) => before.get(key) !== value);
+  return changed.length > 0 ? Object.fromEntries(changed) : null;
+}
 
 /**
- * A button that opens a form, which adds one item to the open project. The draft is kept in the
- * workspace, so it survives another page or a failed save. A viewer gets neither.
+ * A button that opens a form, which adds one item to the open project or corrects a saved one. The
+ * draft is kept in the workspace, so it survives another page or a failed save. A viewer gets
+ * neither. The draft of a saved item has only what the reader changed, so the other fields always
+ * show the newest values, and only the changes are sent.
  */
 export function AddForm({
   workspace,
   name,
   label,
+  itemTitle,
+  savedVersion,
   hint,
   start,
   fields,
@@ -71,11 +89,16 @@ export function AddForm({
   /** Names the draft and the fields, so it is unique on the page. */
   name: string;
   label: string;
+  /** Names the saved item for people who only hear the button. */
+  itemTitle?: string;
+  /** With the version of a saved item, the form corrects that item. */
+  savedVersion?: number;
   hint?: string;
+  /** For a saved item these are its values. */
   start: FormValues;
   fields: (form: FormFields) => ReactNode;
   /** Text is a problem to show instead of sending. */
-  toRequest: (values: FormValues) => { path: string; body: unknown } | string;
+  toRequest: (values: FormValues) => { path: string; body: object } | string;
   saved: string;
   /** What a refusal means here, by HTTP status. */
   reasons?: Record<number, string>;
@@ -88,6 +111,7 @@ export function AddForm({
   const draft = workspace.formDrafts[name];
   const setDraft = (values: FormValues | undefined) => workspace.setFormDraft(name, values);
   const isOpen = draft !== undefined;
+  const isEdit = savedVersion !== undefined;
   const titleId = useId();
   const openerRef = useRef<HTMLButtonElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
@@ -105,21 +129,36 @@ export function AddForm({
   if (!isProjectEditor(activeProject?.role)) return null;
   if (!draft) {
     return (
-      <Button ref={openerRef} data-add-button onClick={() => setDraft(start)}>
+      <Button
+        ref={openerRef}
+        data-add-button={isEdit ? undefined : true}
+        aria-label={itemTitle && `${label} ${itemTitle}`}
+        onClick={() => setDraft(isEdit ? { [OPENED]: String(savedVersion) } : start)}
+      >
         {label}
       </Button>
     );
   }
 
-  const save = async (path: string, body: unknown) => {
+  const values = isEdit ? { ...start, ...draft } : draft;
+
+  const save = async (path: string, body: object) => {
     try {
       const res = await request(`/api/v1/projects/${activeProject?.id}/${path}`, {
-        method: "POST",
+        method: isEdit ? "PATCH" : "POST",
         body,
       });
       if (!res.ok) {
-        const reason = reasons?.[res.status] ?? STATUS_TEXT[res.status];
-        fail(reason ?? `${label}ไม่สำเร็จ: ${(await readError(res)) ?? "กรุณาลองใหม่"}`);
+        const error = await readError(res);
+        if (isEdit && res.status === 409 && error?.startsWith("Stale")) {
+          // The next save starts from the values that this loads.
+          edit(() => ({ [OPENED]: "" }));
+          await workspace.refresh();
+          fail(CHANGED_MEANWHILE);
+          return;
+        }
+        const reason = reasons?.[res.status] ?? (isEdit ? EDIT_REFUSED : ADD_REFUSED)[res.status];
+        fail(reason ?? `${label}ไม่สำเร็จ: ${error ?? "กรุณาลองใหม่"}`);
         return;
       }
       const problem = await afterSave?.(await res.json().catch(() => ({})));
@@ -144,9 +183,27 @@ export function AddForm({
       blank.focus();
       return;
     }
-    const next = toRequest(draft);
-    if (typeof next === "string") fail(next);
-    else actionProps(`add:${name}`, () => save(next.path, next.body)).onClick();
+    const next = toRequest(values);
+    if (typeof next === "string") {
+      fail(next);
+      return;
+    }
+    let { body } = next;
+    if (isEdit) {
+      if (draft[OPENED] && draft[OPENED] !== String(savedVersion)) {
+        edit(() => ({ [OPENED]: String(savedVersion) }));
+        fail(CHANGED_MEANWHILE);
+        return;
+      }
+      const before = toRequest(start);
+      const changes = changedParts(typeof before === "string" ? {} : before.body, body);
+      if (!changes) {
+        setDraft(undefined);
+        return;
+      }
+      body = { version: savedVersion, ...changes };
+    }
+    actionProps(`add:${name}`, () => save(next.path, body)).onClick();
   };
 
   const id = (field: string) => `${name}-${field}`;
@@ -156,7 +213,7 @@ export function AddForm({
   const control = (field: string, { required, hint }: FieldOptions) => ({
     id: id(field),
     required,
-    value: draft[field] ?? "",
+    value: values[field] ?? "",
     "aria-describedby": hint ? `${id(field)}-hint` : undefined,
     onChange: (event: { target: { value: string } }) => set({ [field]: event.target.value }),
     className: fieldClass,
@@ -177,7 +234,7 @@ export function AddForm({
     </Field>
   );
   const form: FormFields = {
-    values: draft,
+    values,
     edit,
     id,
     text: (field, text, { type = "text", min, max, placeholder, ...options } = {}) =>
@@ -208,7 +265,7 @@ export function AddForm({
         </select>,
       ),
     tick: (field, text, choices, tickHint) => {
-      const chosen = lines(draft[field]);
+      const chosen = lines(values[field]);
       return (
         <fieldset className="space-y-2">
           <legend className="text-sm font-medium text-text">{text}</legend>

@@ -13,6 +13,7 @@ import {
   requireProjectEditor,
   requireProjectWorkspace,
 } from "./project-helpers.ts";
+import { readProvenReadiness } from "./readiness.ts";
 
 interface ApiPlanRow {
   id: string;
@@ -177,8 +178,15 @@ export async function updateApiPlan(
 
       const nextOwnerId = input.ownerId !== undefined ? input.ownerId : current.owner_id;
       const nextFeatureId = input.featureId !== undefined ? input.featureId : current.feature_id;
-      await assertActiveProjectOwner(tx, projectId, nextOwnerId);
+      // An owner who has left the project does not stop other changes.
+      await assertActiveProjectOwner(tx, projectId, input.ownerId);
       await assertProjectFeature(tx, projectId, nextFeatureId);
+
+      // The evidence of one environment proves nothing for another one.
+      const provenReadiness =
+        input.environment && input.environment !== current.environment
+          ? await readProvenReadiness(tx, projectId, planId, input.environment)
+          : current.readiness;
 
       const updated = await tx.query<ApiPlanRow>(
         `UPDATE api_plans
@@ -198,7 +206,7 @@ export async function updateApiPlan(
           input.path ?? current.path,
           input.environment ?? current.environment,
           nextOwnerId,
-          input.readiness ?? current.readiness,
+          input.readiness ?? provenReadiness,
           planId,
           projectId,
           input.version,
@@ -236,13 +244,25 @@ export async function deleteApiPlan(
 ): Promise<boolean> {
   try {
     return await withUserContext(db, userId, async (tx) => {
-      await requireProjectWorkspace(tx, projectId);
+      const workspaceId = await requireProjectWorkspace(tx, projectId);
       await requireProjectEditor(tx, projectId);
-      const result = await tx.query<{ id: string }>(
-        `DELETE FROM api_plans WHERE id = $1 AND project_id = $2 RETURNING id`,
+      const result = await tx.query<{ title: string }>(
+        `DELETE FROM api_plans WHERE id = $1 AND project_id = $2 RETURNING method || ' ' || path AS title`,
         [planId, projectId],
       );
-      return result.rows.length > 0;
+      const row = result.rows[0];
+      if (!row) return false;
+      await recordAuditAndOutbox(tx, {
+        eventId: `api_plan:${planId}:deleted`,
+        workspaceId,
+        projectId,
+        actorUserId: userId,
+        entityType: "api_plan",
+        entityId: planId,
+        action: "deleted",
+        payload: { title: row.title },
+      });
+      return true;
     });
   } catch (error) {
     mapApiPlanDbError(error);

@@ -3,6 +3,7 @@ import type {
   DecisionRecord,
   DiscordChannelBinding,
   DocumentRevision,
+  Feature,
   GitHubActivityItem,
   GitHubRepoBinding,
   GitHubSyncStatus,
@@ -31,6 +32,7 @@ export interface MeetingHistoryEntry {
 
 export interface ProjectDashboardViews {
   progress: ProjectProgressProjection;
+  features: Feature[];
   apiPlans: ApiEndpointPlan[];
   githubRepositories: GitHubRepoBinding[];
   githubActivity: {
@@ -107,6 +109,7 @@ export async function loadProjectDashboardViews(
   try {
     const [
       progressRes,
+      featuresRes,
       plansRes,
       activityRes,
       reposRes,
@@ -121,6 +124,10 @@ export async function loadProjectDashboardViews(
       channelsRes,
     ] = await Promise.all([
       fetchImpl(new URL(`/api/v1/projects/${projectId}/progress?scope=${scope}`, apiBaseUrl), {
+        headers,
+        cache: "no-store",
+      }),
+      fetchImpl(new URL(`/api/v1/projects/${projectId}/features`, apiBaseUrl), {
         headers,
         cache: "no-store",
       }),
@@ -180,6 +187,8 @@ export async function loadProjectDashboardViews(
     if (
       progressRes.status === 401 ||
       progressRes.status === 403 ||
+      featuresRes.status === 401 ||
+      featuresRes.status === 403 ||
       plansRes.status === 401 ||
       plansRes.status === 403 ||
       activityRes.status === 401 ||
@@ -198,6 +207,7 @@ export async function loadProjectDashboardViews(
 
     if (
       !progressRes.ok ||
+      !featuresRes.ok ||
       !plansRes.ok ||
       !activityRes.ok ||
       !reposRes.ok ||
@@ -213,6 +223,7 @@ export async function loadProjectDashboardViews(
     }
 
     const progress = (await progressRes.json()) as ProjectProgressProjection;
+    const { features } = (await featuresRes.json()) as { features: Feature[] };
     const { plans: apiPlans } = (await plansRes.json()) as { plans: ApiEndpointPlan[] };
     const { repositories: githubRepositories } = (await reposRes.json()) as {
       repositories: GitHubRepoBinding[];
@@ -249,6 +260,7 @@ export async function loadProjectDashboardViews(
       ok: true,
       views: {
         progress,
+        features,
         apiPlans,
         githubRepositories,
         githubActivity,

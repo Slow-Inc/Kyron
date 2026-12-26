@@ -1,6 +1,7 @@
 import type { TaskStatus } from "@kyron/contracts";
 import { useRef, useState } from "react";
 import { isProjectEditor } from "../../lib/decision-approval";
+import { TaskActions } from "../feature-detail";
 import { UNCERTAINTY_LABELS, WORK_STATUS } from "../statuses";
 import { Button, EmptyState, Panel, SectionTitle, StatusBadge, Tag } from "../ui";
 import { type ProjectPageProps, readError } from "../use-workspace";
@@ -248,6 +249,11 @@ export function MyWorkPage({ workspace, project, views }: ProjectPageProps) {
                       </Button>
                     ))}
                   </div>
+                </div>
+              )}
+              {taskDetail && isProjectEditor(project.role) && (
+                <div className="flex flex-wrap gap-3 border-t border-line pt-4">
+                  <TaskActions workspace={workspace} views={views} task={taskDetail} />
                 </div>
               )}
             </Panel>

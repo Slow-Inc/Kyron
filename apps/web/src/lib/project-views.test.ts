@@ -152,6 +152,7 @@ describe("P3-05 (#41): Dashboard views distinguish ready, empty, stale, denied a
             features: [],
           });
         }
+        if (url.includes("/features")) return okJson({ features: [] });
         if (url.includes("/api-plans")) return okJson({ plans: [] });
         if (url.includes("/github/activity")) {
           return okJson({

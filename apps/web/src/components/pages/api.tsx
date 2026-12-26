@@ -1,6 +1,7 @@
 import type { ApiEndpointPlan, ApiEnvironment, ReadinessEvidence } from "@kyron/contracts";
 import { useState } from "react";
 import { copyText } from "../../lib/copy-text";
+import { DeleteButton } from "../delete-button";
 import { ArrowSquareOutIcon } from "../icons";
 import { ENVIRONMENT_LABELS, READINESS_STATUS } from "../statuses";
 import {
@@ -270,6 +271,22 @@ export function ApiPage({ workspace, views }: ProjectPageProps) {
             <StatusBadge
               meta={READINESS_STATUS[selectedPlan.readiness]}
               value={selectedPlan.readiness}
+            />
+          </div>
+
+          <div className="flex flex-wrap gap-3">
+            <ApiPlanForm
+              key={selectedPlan.id}
+              workspace={workspace}
+              views={views}
+              plan={selectedPlan}
+            />
+            <DeleteButton
+              workspace={workspace}
+              path={`api-plans/${selectedPlan.id}`}
+              label="ลบแผน API"
+              title={`${selectedPlan.method} ${selectedPlan.path}`}
+              consequence="หลักฐานความพร้อมของแผนนี้จะถูกลบไปด้วย"
             />
           </div>
 

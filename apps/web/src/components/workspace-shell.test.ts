@@ -2028,7 +2028,7 @@ describe("meeting times", () => {
         "คุณ, Dev",
         "กดจองอีกครั้ง",
       ],
-      [502, { error: "uncertain" }, "บัญชี Google เดิม", "กดจองอีกครั้ง"],
+      [502, { error: "uncertain" }, "บัญชี Google เดิม", "กดปุ่มเดิมอีกครั้ง"],
       [403, { error: "Not connected" }, "Not connected"],
     ] as const) {
       api["POST /r1/book"] = () => Response.json(reply, { status });
@@ -2036,6 +2036,66 @@ describe("meeting times", () => {
       const alert = document.querySelector("[role=alert]")?.textContent;
       for (const text of texts) expect(alert).toContain(text);
     }
+  });
+
+  it("can still look for a lost booking after the last day to answer", async () => {
+    const past = "2026-01-01T00:00:00.000Z";
+    const look = () => button("ตรวจว่ามีนัดในปฏิทินแล้วหรือไม่", main());
+    for (const [request, role, offered] of [
+      [{ status: "approved" }, "owner", true],
+      [{ status: "approved", organizerId: "u1" }, "member", true],
+      [{ status: "approved" }, "member", false],
+      [{ status: "approved", expiresAt: "2999-01-01T00:00:00.000Z" }, "owner", false],
+      [{ status: "pending" }, "owner", false],
+      [{ status: "expired" }, "owner", false],
+    ] as const) {
+      api["GET /projects/p1"] = { project: { ...PROJECT, role } };
+      api["GET /scheduling/requests"] = {
+        requests: [{ id: "r1", ...SLOT, expiresAt: past, ...request }],
+      };
+      await signIn("scheduling");
+      expect(look() !== undefined, JSON.stringify({ request, role })).toBe(offered);
+      await resetShell();
+    }
+
+    const show = (request: object) => {
+      api["GET /projects/p1"] = { project: PROJECT };
+      api["GET /scheduling/requests"] = {
+        requests: [{ id: "r1", ...SLOT, expiresAt: past, ...request }],
+      };
+    };
+    show({ status: "approved" });
+    await signIn("scheduling");
+    expect(button("เสนอเวลาใหม่", main())).toBeDefined();
+    api["POST /r1/book"] = () =>
+      Response.json({ error: "Scheduling request has expired" }, { status: 409 });
+    await click(look());
+    const alert = document.querySelector("[role=alert]")?.textContent;
+    for (const text of ["ไม่ได้จองนัดใหม่", "หมดเวลา", "เสนอเวลาใหม่", "ถามผู้จัด"]) {
+      expect(alert).toContain(text);
+    }
+    expect(alert).not.toContain("expired");
+
+    api["POST /r1/book"] = () => {
+      show({ status: "booked", externalEventId: "event-1" });
+      return Response.json({ outcome: "reconciled", externalEventId: "event-1" });
+    };
+    await click(look());
+    expect(document.body.textContent).toContain("จองนัดสำเร็จ (event-1)");
+    expect(main().textContent).toContain("จองแล้ว");
+    expect(look()).toBeUndefined();
+  });
+
+  it("says that a refused new time may mean the meeting is booked already", async () => {
+    api["GET /scheduling/requests"] = {
+      requests: [{ id: "r1", ...SLOT, status: "conflict", expiresAt: "2026-01-01T00:00:00.000Z" }],
+    };
+    api["POST /r1/reschedule"] = () => Response.json({ error: "booked" }, { status: 409 });
+    await signIn("scheduling");
+    await click(button("เสนอเวลาใหม่", main()));
+    await submit();
+    const alert = document.querySelector("[role=alert]")?.textContent;
+    for (const text of ["จองไว้แล้ว", "รีเฟรช", "ออกจากโครงการ"]) expect(alert).toContain(text);
   });
 
   it("does not count a request as waiting after the last day to answer", async () => {

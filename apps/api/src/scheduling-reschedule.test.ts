@@ -290,6 +290,15 @@ describe("a calendar that cannot be read", () => {
     expect(late).toMatchObject({ status: 409, error: expect.stringContaining("expired") });
   });
 
+  it("makes no event after the last day to answer when nobody has tried to book", async () => {
+    const id = await approve("user-dev");
+    now = new Date("2026-12-22T12:00:00.000Z");
+    createCalls = 0;
+    const late = await post("user-org", `/${id}/book`);
+    expect(late).toMatchObject({ status: 409, error: expect.stringContaining("expired") });
+    expect(createCalls).toBe(0);
+  });
+
   it("does not stop a new time when nobody has tried to book", async () => {
     const id = await approve("user-dev");
     await db.query("UPDATE scheduling_requests SET organizer_id = 'user-lead' WHERE id = $1", [id]);

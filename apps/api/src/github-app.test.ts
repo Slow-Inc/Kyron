@@ -47,7 +47,6 @@ const INSTALLED = {
 describe("binding a repository", () => {
   it("finds the IDs of a repository by its name, signed as the App", async () => {
     const { app, calls } = github(INSTALLED);
-    expect(await app.verifyInstallation({ fullName: "Team/App" })).toEqual({ approved: false });
     expect(await app.verifyInstallation({ fullName: "team/app" })).toEqual({
       approved: true,
       repository: { installationId: "42", repositoryId: "7", fullName: "team/app" },
@@ -60,6 +59,18 @@ describe("binding a repository", () => {
     expect(read(claims).exp - read(claims).iat).toBeLessThanOrEqual(600);
     const check = createVerify("RSA-SHA256").update(`${header}.${claims}`);
     expect(check.verify(publicKey, Buffer.from(signature, "base64url"))).toBe(true);
+  });
+
+  it("saves GitHub's own spelling of a name that was typed in another letter case", async () => {
+    const { app } = github({
+      ...INSTALLED,
+      "GET /repos/Team/APP/installation": { body: { id: 42 } },
+      "GET /repos/Team/APP": { body: REPO },
+    });
+    expect(await app.verifyInstallation({ fullName: "Team/APP" })).toMatchObject({
+      approved: true,
+      repository: { repositoryId: "7", fullName: "team/app" },
+    });
   });
 
   it("asks for a token that can only read this repository", async () => {
@@ -111,6 +122,19 @@ describe("listing repositories to choose from", () => {
     expect(calls.some((call) => call.key.includes("/43/"))).toBe(false);
     const asked = calls.find((call) => call.key.startsWith("POST"))?.body;
     expect(asked).toEqual({ permissions: { metadata: "read" } });
+  });
+
+  it("stops after ten pages of a list that never ends", async () => {
+    const { app, calls } = github({
+      "GET /app/installations": { body: [{ id: 42 }] },
+      "POST /app/installations/42/access_tokens": TOKEN,
+      "GET /installation/repositories": (url) => ({
+        body: { repositories: [{ full_name: `team/app-${url.searchParams.get("page")}` }] },
+        headers: { link: '<https://api.github.com/x?page=99>; rel="next"' },
+      }),
+    });
+    expect(await app.listRepositories()).toHaveLength(10);
+    expect(calls.filter((call) => call.key === "GET /installation/repositories")).toHaveLength(10);
   });
 
   it("does not call a GitHub failure an empty list", async () => {
@@ -189,6 +213,18 @@ describe("reading a repository", () => {
         sourceUpdatedAt: "2026-12-19T00:00:00Z",
       },
     ]);
+  });
+
+  it("reads ten pages at most, also when GitHub has more", async () => {
+    const { app } = github({
+      ...INSTALLED,
+      "GET /repos/team/app/issues": {
+        body: [],
+        headers: { link: '<https://api.github.com/x?page=99>; rel="next"' },
+      },
+    });
+    expect((await app.syncSource.fetchPage(BINDING, "issue", 9)).nextPage).toBe(10);
+    expect((await app.syncSource.fetchPage(BINDING, "issue", 10)).nextPage).toBeNull();
   });
 
   it("finds no commits in a repository that is still empty", async () => {

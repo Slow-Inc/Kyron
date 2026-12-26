@@ -54,7 +54,7 @@ function NewTimeForm({
       hint="ทุกคนต้องตอบใหม่ คำตอบของเวลาเดิมจะไม่นับ"
       saved="เสนอเวลาใหม่และแจ้งผู้เข้าร่วมแล้ว"
       reasons={{
-        409: "คำขอนี้เปลี่ยนไปแล้ว หรือมีคนในคำขอออกจากโครงการแล้ว กรุณารีเฟรชข้อมูล ถ้ามีคนออกแล้วให้สร้างคำขอใหม่ แต่ถ้าเคยกดจองไว้ ให้ถามผู้จัดก่อนว่ามีนัดในปฏิทินแล้วหรือไม่",
+        409: "นัดนี้จองไว้แล้ว คำขอเปลี่ยนไปแล้ว หรือมีคนในคำขอออกจากโครงการแล้ว กรุณารีเฟรชข้อมูลเพื่อดูสถานะล่าสุด ถ้ามีคนออกแล้วให้สร้างคำขอใหม่ แต่ถ้าเคยกดจองไว้ ให้ถามผู้จัดก่อนว่ามีนัดในปฏิทินแล้วหรือไม่",
         502: "ยังตรวจไม่ได้ว่ามีนัดนี้ในปฏิทินแล้วหรือไม่ ให้ผู้จัดเชื่อม Google Calendar ด้วยบัญชีเดิม แล้วลองใหม่ ถ้าใช้บัญชีเดิมไม่ได้แล้ว ให้ผู้จัดเปิดปฏิทินดูว่ามีนัดนี้หรือไม่ ถ้าไม่มีค่อยสร้างคำขอใหม่",
       }}
       start={suggestTime()}
@@ -109,7 +109,7 @@ export function SchedulingPage({ workspace, project, views }: ProjectPageProps) 
       )
       .join(", ");
 
-  const bookRequest = async (requestId: string) => {
+  const bookRequest = async (requestId: string, isLate = false) => {
     try {
       const res = await request(
         `/api/v1/projects/${project.id}/scheduling/requests/${requestId}/book`,
@@ -134,7 +134,11 @@ export function SchedulingPage({ workspace, project, views }: ProjectPageProps) 
           );
         } else if (res.status === 502) {
           fail(
-            "ยังไม่รู้ว่ามีนัดนี้ในปฏิทินแล้วหรือไม่ ให้ผู้จัดเชื่อมต่อด้วยบัญชี Google เดิม แล้วกดจองอีกครั้ง ระบบจะตรวจก่อนเพื่อไม่ให้เกิดนัดซ้ำ ถ้าใช้บัญชีเดิมไม่ได้แล้ว ให้ผู้จัดเปิดปฏิทินดูว่ามีนัดนี้หรือไม่ ถ้าไม่มีค่อยสร้างคำขอใหม่",
+            "ยังไม่รู้ว่ามีนัดนี้ในปฏิทินแล้วหรือไม่ ให้ผู้จัดเชื่อมต่อด้วยบัญชี Google เดิม แล้วกดปุ่มเดิมอีกครั้ง ระบบจะตรวจก่อนเพื่อไม่ให้เกิดนัดซ้ำ ถ้าใช้บัญชีเดิมไม่ได้แล้ว ให้ผู้จัดเปิดปฏิทินดูว่ามีนัดนี้หรือไม่ ถ้าไม่มีค่อยสร้างคำขอใหม่",
+          );
+        } else if (isLate && res.status === 409) {
+          fail(
+            "ไม่ได้จองนัดใหม่ เพราะคำขอหมดเวลา เปลี่ยนไปแล้ว หรือมีคนในคำขอออกจากโครงการแล้ว ถ้ารายการยังไม่ขึ้นว่าจองแล้ว ให้เสนอเวลาใหม่ หรือสร้างคำขอใหม่ถ้ามีคนออกแล้ว แต่ถ้าผู้จัดเป็นคนที่ออก ให้ถามผู้จัดก่อนว่ามีนัดในปฏิทินแล้วหรือไม่",
           );
         } else {
           fail(`จองนัดไม่สำเร็จ (${res.status}): ${body.error ?? "กรุณาลองใหม่"}`);
@@ -193,6 +197,8 @@ export function SchedulingPage({ workspace, project, views }: ProjectPageProps) 
           {views.schedulingRequests.map((req) => {
             const inbox = views.schedulingInbox.find((item) => item.requestId === req.id);
             const status = currentSchedulingStatus(req);
+            // Booking also finds the event of an earlier try, whose reply may have been lost.
+            const mayBeBooked = req.status === "approved" && status === "expired";
             const isOrganizer = isManager || req.organizerId === sessionUserId;
             const respond = (action: SchedulingResponseAction, reason?: string) =>
               actionProps(`${action}:${req.id}`, () =>
@@ -242,6 +248,14 @@ export function SchedulingPage({ workspace, project, views }: ProjectPageProps) 
                   >
                     ตรวจเวลาซ้ำและจองนัด
                   </Button>
+                )}
+                {mayBeBooked && isOrganizer && (
+                  <>
+                    <Button {...actionProps(`book:${req.id}`, () => bookRequest(req.id, true))}>
+                      ตรวจว่ามีนัดในปฏิทินแล้วหรือไม่
+                    </Button>
+                    <p className="text-xs text-muted">ถ้าเคยกดจองแล้วไม่รู้ผล ให้ตรวจก่อนเสนอเวลาใหม่</p>
+                  </>
                 )}
                 {NEEDS_NEW_TIME.includes(status) &&
                   (isOrganizer ? (

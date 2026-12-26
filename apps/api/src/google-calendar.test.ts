@@ -324,6 +324,23 @@ describe("using a connected calendar", () => {
     await expect(google.bookingProvider.findEventByBookingKey(key)).rejects.toThrow("Google");
   });
 
+  it("does not call an event booked when Google refuses it", async () => {
+    // The body has an ID, so that only the status can tell.
+    for (const status of [409, 500]) {
+      replies["POST /calendar/v3/calendars/primary/events"] = { status, body: { id: "event-1" } };
+      const created = google.bookingProvider.createEvent({
+        organizerEmail: "o@example.com",
+        accessToken: "t",
+        bookingKey: "book-1",
+        title: "Review",
+        slotStart: "2026-12-21T02:00:00.000Z",
+        slotEnd: "2026-12-21T03:00:00.000Z",
+        attendeeEmails: [],
+      });
+      await expect(created, String(status)).rejects.toThrow(`HTTP ${status}`);
+    }
+  });
+
   it("gives the permission back to Google when the person disconnects", async () => {
     await connect("user-dev");
     replies["POST /revoke"] = {};

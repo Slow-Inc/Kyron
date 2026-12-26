@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import { draftApproval } from "../../lib/decision-approval";
 import { buildConfirmDecisionPayload, buildEvidenceTraceChains } from "../../lib/evidence-graph";
 import { ArrowSquareOutIcon, FileTextIcon, WarningCircleIcon } from "../icons";
+import { DecisionForm, DocumentForm } from "../knowledge-forms";
 import { DECISION_STATUS } from "../statuses";
 import {
   Button,
@@ -154,6 +155,7 @@ function Decisions({ workspace, project, views }: ProjectPageProps) {
   return (
     <section className="space-y-3">
       <SectionTitle hint="แต่ละมติเรียงจากรุ่นแรกไปรุ่นล่าสุด พร้อมหลักฐานที่ใช้ตัดสินใจ">มติและหลักฐาน</SectionTitle>
+      <DecisionForm workspace={workspace} views={views} />
       {views.decisions.length === 0 ? (
         <EmptyState title="ยังไม่มีมติในโครงการนี้" />
       ) : (
@@ -327,6 +329,7 @@ function Documents({ workspace, views }: ProjectPageProps) {
   return (
     <section className="space-y-3">
       <SectionTitle>เอกสารต้นทาง ({views.documents.length})</SectionTitle>
+      <DocumentForm workspace={workspace} views={views} />
       {views.documents.length === 0 ? (
         <EmptyState title="ยังไม่มีเอกสารในโครงการนี้" />
       ) : (

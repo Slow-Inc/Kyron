@@ -475,7 +475,7 @@ async function main() {
     (await createLocalSeededDb({
       dataDir: config.KYRON_LOCAL_DATA_DIR,
       sampleCalendarSecret: isDev && !googleCalendar ? calendarEncryptionSecret : undefined,
-      sampleGitHub: !github,
+      sampleGitHub: isDev && !github,
     }));
   if (pgExecutor) {
     console.log("Connected to PostgreSQL (run `bun run db:migrate` to apply pending migrations).");

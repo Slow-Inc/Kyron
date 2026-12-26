@@ -551,6 +551,7 @@ export function useWorkspace({
     const check = async () => {
       const isOver = await callAs(token, "/api/v1/projects").then(
         (res) => res.status === 401,
+        // Without an answer the clock decides, so an offline page does not keep the project's data.
         () => true,
       );
       if (!isCurrent) return;

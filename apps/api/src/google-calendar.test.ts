@@ -130,6 +130,28 @@ describe("connecting a Google Calendar", () => {
     const res = await call("POST", "/calendar/google/finish", "user-dev", { code: "c", state });
     expect(res.status).toBe(400);
   });
+
+  it("refuses an answer that Google does not accept, or that names no account", async () => {
+    for (const reply of [
+      { status: 400, body: GRANTED.body },
+      { body: { ...GRANTED.body, id_token: undefined } },
+    ]) {
+      const state = stateOf(await start("user-dev"));
+      replies["POST /token"] = reply;
+      const res = await call("POST", "/calendar/google/finish", "user-dev", { code: "c", state });
+      expect(res.status).toBe(400);
+    }
+    const status = await call("GET", "/calendar/google/status", "user-dev");
+    expect(status.body.connection).toBeNull();
+  });
+
+  it("takes no pasted token where people can ask Google", async () => {
+    const pasted = { accountEmail: "dev@example.com", accessToken: "pasted", scopes: [FREE] };
+    const res = await call("POST", "/calendar/google/connect", "user-dev", pasted);
+    expect(res.status).toBe(409);
+    const status = await call("GET", "/calendar/google/status", "user-dev");
+    expect(status.body.connection).toBeNull();
+  });
 });
 
 describe("using a connected calendar", () => {
@@ -171,6 +193,29 @@ describe("using a connected calendar", () => {
     await findTimes();
     const status = await call("GET", "/calendar/google/status", "user-lead");
     expect(status.body.connection.status).toBe("revoked");
+  });
+
+  it("closes a connection that has ended and has no refresh token", async () => {
+    const ended = { accessToken: "old", expiresAt: "2026-12-20T09:00:00.000Z" };
+    const account = { accountEmail: "lead@example.com", scopes: [FREE, EVENTS] };
+    await connectGoogleCalendar(db, "user-lead", { ...account, ...ended }, SECRET);
+    expect((await findTimes()).body.participants[0].status).toBe("disconnected");
+    expect(calls).toHaveLength(0);
+    const status = await call("GET", "/calendar/google/status", "user-lead");
+    expect(status.body.connection.status).toBe("revoked");
+  });
+
+  it("does not blame Google for a failure of the database", async () => {
+    await connect("user-lead", "2026-12-20T09:00:00.000Z");
+    replies["POST /token"] = { status: 503 };
+    expect((await findTimes()).body.participants[0].status).toBe("provider_error");
+    await db.exec("ALTER TABLE calendar_connections RENAME TO hidden_connections");
+    const answers = [
+      await findTimes(),
+      await call("GET", "/calendar/google/read-check", "user-lead"),
+    ];
+    await db.exec("ALTER TABLE hidden_connections RENAME TO calendar_connections");
+    expect(answers.map((answer) => answer.status)).toEqual([500, 500]);
   });
 
   it("does not say that the permission is gone when Google cannot be reached", async () => {
@@ -228,11 +273,13 @@ describe("using a connected calendar", () => {
     });
     replies[`GET ${path}`] = { body: { id, status: "confirmed" } };
     expect(await google.bookingProvider.findEventByBookingKey(key)).toMatchObject({ eventId: id });
-    replies[`GET ${path}`] = { body: { id, status: "cancelled" } };
-    expect(await google.bookingProvider.findEventByBookingKey(key)).toEqual({
-      found: false,
-      isDeleted: true,
-    });
+    for (const deleted of [{ body: { id, status: "cancelled" } }, { status: 410 }]) {
+      replies[`GET ${path}`] = deleted;
+      expect(await google.bookingProvider.findEventByBookingKey(key)).toEqual({
+        found: false,
+        isDeleted: true,
+      });
+    }
     replies[`GET ${path}`] = { status: 503 };
     await expect(google.bookingProvider.findEventByBookingKey(key)).rejects.toThrow("Google");
   });

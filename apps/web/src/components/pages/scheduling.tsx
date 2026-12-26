@@ -24,7 +24,7 @@ const timeFields = (text: (field: string, label: string, options?: TextOptions) 
 );
 
 /** Tells everyone who is invited, on the web and in Discord. Returns the problem, if any. */
-function useSendCards({ workspace, project }: Pick<ProjectPageProps, "workspace" | "project">) {
+function sendCardsFor({ workspace, project }: Pick<ProjectPageProps, "workspace" | "project">) {
   return async (requestId: string | undefined) => {
     const failed = "บันทึกแล้ว แต่ยังส่งการแจ้งเตือนไม่สำเร็จ กรุณาแจ้งผู้เข้าร่วมเอง";
     if (!requestId) return failed;
@@ -45,7 +45,7 @@ function NewTimeForm({
   project,
   request,
 }: PageProps & Pick<ProjectPageProps, "project"> & { request: SchedulingRequestRecord }) {
-  const sendCards = useSendCards({ workspace, project });
+  const sendCards = sendCardsFor({ workspace, project });
   return (
     <AddForm
       workspace={workspace}
@@ -74,7 +74,7 @@ function NewTimeForm({
 
 export function SchedulingPage({ workspace, project, views }: ProjectPageProps) {
   const { sessionUserId, isManager, request, refresh, actionProps, succeed, fail } = workspace;
-  const sendCards = useSendCards({ workspace, project });
+  const sendCards = sendCardsFor({ workspace, project });
 
   const respondToRequest = async (
     requestId: string,

@@ -114,11 +114,29 @@ const ApiConfigFields = z.object({
 });
 
 // Half a configuration would silently leave a service off.
+const SUPABASE_SIGN_IN = ["SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY"] as const;
 const SET_TOGETHER = [
+  SUPABASE_SIGN_IN,
   ["OPENCODE_BASE_URL", "OPENCODE_SERVICE_AUTH"],
   ["GITHUB_APP_ID", "GITHUB_APP_PRIVATE_KEY_PATH"],
   ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REDIRECT_URI"],
 ] as const;
+
+function requireTogether<Name extends string>(
+  config: Partial<Record<Name, unknown>>,
+  names: readonly Name[],
+  context: z.RefinementCtx,
+): void {
+  const missing = names.filter((name) => !config[name]);
+  if (missing.length === names.length) return;
+  for (const name of missing) {
+    context.addIssue({
+      code: "custom",
+      path: [name],
+      message: `${names.slice(0, -1).join(", ")} and ${names.at(-1)} must be set together`,
+    });
+  }
+}
 
 export const ApiConfigSchema = ApiConfigFields.superRefine((config, context) => {
   // Development makes its own secret. Elsewhere KYRON could not keep anyone's calendar.
@@ -130,17 +148,7 @@ export const ApiConfigSchema = ApiConfigFields.superRefine((config, context) => 
       message: "is required with Google Calendar outside development",
     });
   }
-  for (const names of SET_TOGETHER) {
-    const missing = names.filter((name) => !config[name]);
-    if (missing.length === names.length) continue;
-    for (const name of missing) {
-      context.addIssue({
-        code: "custom",
-        path: [name],
-        message: `${names.slice(0, -1).join(", ")} and ${names.at(-1)} must be set together`,
-      });
-    }
-  }
+  for (const names of SET_TOGETHER) requireTogether(config, names, context);
 });
 
 /** The web app sends this key to every browser, so a secret one must stop it. */
@@ -156,7 +164,7 @@ function isPublicSupabaseKey(key: string): boolean {
   }
 }
 
-export const WebConfigSchema = z.object({
+const WebConfigFields = z.object({
   KYRON_ENV: KyronEnvSchema.default("production"),
   API_BASE_URL: HttpUrlSchema.default("http://127.0.0.1:4000"),
   /** With both, people sign in with a password. Otherwise only the sample accounts can. */
@@ -176,6 +184,10 @@ export const WebConfigSchema = z.object({
       );
       return undefined;
     }),
+});
+
+export const WebConfigSchema = WebConfigFields.superRefine((config, context) => {
+  requireTogether(config, SUPABASE_SIGN_IN, context);
 });
 
 export type ApiConfig = z.infer<typeof ApiConfigSchema>;

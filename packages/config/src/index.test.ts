@@ -48,6 +48,24 @@ describe("@kyron/config", () => {
     }
   });
 
+  it("refuses half of the Supabase settings, which would leave password sign-in off", () => {
+    const both = {
+      SUPABASE_URL: "https://a.supabase.co",
+      SUPABASE_PUBLISHABLE_KEY: "sb_publishable_abc",
+    };
+    const parse = [
+      parseWebConfig,
+      (env: Record<string, string | undefined>) =>
+        parseApiConfig({ KYRON_SESSION_SECRET: TEST_SESSION_SECRET, ...env }),
+    ];
+    for (const read of parse) {
+      expect(() => read(both)).not.toThrow();
+      for (const name of ["SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY"]) {
+        expect(() => read({ ...both, [name]: "" })).toThrow(`${name}: SUPABASE_URL and`);
+      }
+    }
+  });
+
   it("ignores an unsafe installer link with a warning and keeps the rest of the config", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const API_BASE_URL = "https://api.example.com";

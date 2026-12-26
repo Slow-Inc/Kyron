@@ -123,6 +123,9 @@ function assertMeetingTime(
   const nowMs = now().getTime();
   if (slotStartMs <= nowMs) throw new ValidationError("slotStart must be in the future");
   if (expiresAtMs <= nowMs) throw new ValidationError("expiresAt must be in the future");
+  if (expiresAtMs > slotStartMs) {
+    throw new ValidationError("expiresAt must not be after slotStart");
+  }
 }
 
 export async function createSchedulingRequest(
@@ -213,34 +216,36 @@ export async function rescheduleRequest(
   booking?: BookingOptions,
 ): Promise<SchedulingRequestRecord> {
   assertMeetingTime(input, now);
-  /** Null while an approved request may still have an event. */
-  const move = (mayHaveEvent: boolean) =>
-    withUserContext(db, actorUserId, async (tx) => {
-      const found = await tx.query<SchedulingRequestRow>(
-        `SELECT id, workspace_id, project_id, organizer_id, title, slot_start, slot_end,
+  /** Locks the request, and refuses when it cannot get a new time. */
+  const lock = async (tx: SqlExecutor): Promise<SchedulingRequestRow> => {
+    const found = await tx.query<SchedulingRequestRow>(
+      `SELECT id, workspace_id, project_id, organizer_id, title, slot_start, slot_end,
               participant_ids, status, version, expires_at, booking_key, external_event_id,
               created_at, updated_at
        FROM scheduling_requests
        WHERE id = $1 AND project_id = $2
        FOR UPDATE`,
-        [requestId, projectId],
+      [requestId, projectId],
+    );
+    const req = found.rows[0];
+    if (!req) throw new AccessDeniedError("Scheduling request not found or not accessible");
+    if (req.organizer_id !== actorUserId) await requireProjectManager(tx, projectId);
+
+    const status = currentSchedulingStatus(mapRequest(req, []), now().getTime());
+    if (!NEEDS_NEW_TIME.includes(status)) {
+      throw new ConflictError(`A request in status '${req.status}' does not need a new time`);
+    }
+    if (input.expectedVersion !== req.version) {
+      throw new ConflictError(
+        `Stale scheduling request version (expected ${req.version}, got ${input.expectedVersion})`,
       );
-      const req = found.rows[0];
-      if (!req) throw new AccessDeniedError("Scheduling request not found or not accessible");
-      if (req.organizer_id !== actorUserId) await requireProjectManager(tx, projectId);
+    }
 
-      const status = currentSchedulingStatus(mapRequest(req, []), now().getTime());
-      if (!NEEDS_NEW_TIME.includes(status)) {
-        throw new ConflictError(`A request in status '${req.status}' does not need a new time`);
-      }
-      if (input.expectedVersion !== req.version) {
-        throw new ConflictError(
-          `Stale scheduling request version (expected ${req.version}, got ${input.expectedVersion})`,
-        );
-      }
-
-      if (mayHaveEvent && req.status === "approved") return null;
-
+    return req;
+  };
+  const move = () =>
+    withUserContext(db, actorUserId, async (tx) => {
+      await lock(tx);
       // A new booking key, so that booking never finds an event of the old time.
       const updated = await tx.query<SchedulingRequestRow>(
         `UPDATE scheduling_requests
@@ -265,9 +270,9 @@ export async function rescheduleRequest(
       return mapRequest(row, await loadRequestResponses(tx, projectId, requestId));
     });
   return oneBookingAtATime(projectId, requestId, async () => {
-    const moved = await move(booking !== undefined);
-    if (moved) return moved;
-    if (booking) {
+    const isApproved = async (tx: SqlExecutor) => (await lock(tx)).status === "approved";
+    // Only an approved request can have an event whose reply was lost.
+    if (booking && (await withUserContext(db, actorUserId, isApproved))) {
       const loaded = await loadForBooking(db, actorUserId, projectId, requestId);
       if (loaded.req.booking_account_email) {
         const calendar = await openOrganizerCalendar(db, loaded.req, booking).catch(
@@ -285,9 +290,7 @@ export async function rescheduleRequest(
         }
       }
     }
-    const checked = await move(false);
-    if (!checked) throw new ConflictError("Scheduling request was concurrently modified");
-    return checked;
+    return move();
   });
 }
 

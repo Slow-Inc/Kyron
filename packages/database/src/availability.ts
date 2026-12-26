@@ -10,6 +10,7 @@ import { AccessDeniedError, ValidationError } from "./access.ts";
 import {
   assertActiveCalendarCredentials,
   type CalendarTokenRefresher,
+  CalendarUnavailableError,
 } from "./calendar-connections.ts";
 import { type SqlExecutor, withUserContext } from "./migrate.ts";
 
@@ -309,11 +310,14 @@ export async function findMutualAvailability(
         options.now,
       );
     } catch (error: unknown) {
-      participants.push(
-        error instanceof AccessDeniedError
-          ? { userId, status: "disconnected", reason: "Calendar not connected or revoked" }
-          : { userId, status: "provider_error", reason: "Calendar access could not be renewed" },
-      );
+      if (error instanceof AccessDeniedError) {
+        const reason = "Calendar not connected or revoked";
+        participants.push({ userId, status: "disconnected", reason });
+      } else if (error instanceof CalendarUnavailableError) {
+        participants.push({ userId, status: "provider_error", reason: error.message });
+      } else {
+        throw error;
+      }
       unavailableParticipants.push(userId);
       continue;
     }

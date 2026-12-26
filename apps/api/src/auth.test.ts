@@ -26,8 +26,11 @@ describe("apps/api auth token & provider signature verification", () => {
     await db.exec(
       "INSERT INTO users (id, email, display_name) VALUES ('user-1', 'lead@example.com', 'Lead')",
     );
-    const signIn = async (supabaseAuthVerifier?: { verifyAccessToken: () => Promise<null> }) => {
-      const config = parseApiConfig({ KYRON_ENV: "development", KYRON_SESSION_SECRET: SECRET });
+    const signIn = async (
+      supabaseAuthVerifier?: { verifyAccessToken: () => Promise<null> },
+      KYRON_ENV = "development",
+    ) => {
+      const config = parseApiConfig({ KYRON_ENV, KYRON_SESSION_SECRET: SECRET });
       const app = buildApp(config, { db, supabaseAuthVerifier });
       const payload = { email: "lead@example.com" };
       const res = await app.inject({ method: "POST", url: "/api/v1/auth/session", payload });
@@ -36,6 +39,7 @@ describe("apps/api auth token & provider signature verification", () => {
     };
     expect(await signIn()).toBe(200);
     expect(await signIn({ verifyAccessToken: async () => null })).toBe(403);
+    expect(await signIn(undefined, "production"), "also before Supabase is set up").toBe(403);
     await db.close();
   });
 

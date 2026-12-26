@@ -46,6 +46,7 @@ import {
   bookApprovedSchedulingRequest,
   buildDocumentStoragePath,
   type CalendarBookingProvider,
+  CalendarUnavailableError,
   type CardDeliveryTransport,
   ConflictError,
   confirmDecisionDraft,
@@ -1580,7 +1581,10 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
       };
     } catch (error) {
       if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
-      return reply.code(502).send({ error: "Google Calendar could not be reached" });
+      if (error instanceof CalendarUnavailableError) {
+        return reply.code(502).send({ error: "Google Calendar could not be reached" });
+      }
+      throw error;
     }
   });
 

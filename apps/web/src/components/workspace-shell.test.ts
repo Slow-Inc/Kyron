@@ -1634,6 +1634,14 @@ describe("staying signed in", () => {
     expect(main().querySelector("[role=alert]")?.textContent).toContain("เซสชันหมดอายุ");
   });
 
+  it("closes an ended sign-in too when the server cannot be asked", async () => {
+    await signInUntil(Date.now() + 3_600_000);
+    api["GET /projects"] = () => Promise.reject(new TypeError("Failed to fetch"));
+    await act(() => vi.advanceTimersByTimeAsync(3_610_000));
+    expect(main().textContent).not.toContain("Sign-in work");
+    expect(main().querySelector("[role=alert]")?.textContent).toContain("เซสชันหมดอายุ");
+  });
+
   it("gives the typed text back to the same account only", async () => {
     const typed = () => main().querySelector<HTMLInputElement>("#feature-title")?.value;
     for (const next of ["u1", "u2"]) {

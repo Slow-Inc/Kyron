@@ -22,6 +22,11 @@ export type CalendarTokenRefresher = (
   tokens: StoredCalendarTokens,
 ) => Promise<StoredCalendarTokens | null>;
 
+/** Nobody knows whether the permission is still there, because the calendar service did not say. */
+export class CalendarUnavailableError extends Error {
+  override name = "CalendarUnavailableError";
+}
+
 const REFRESH_MARGIN_MS = 60_000;
 
 interface CalendarConnectionRow {
@@ -196,7 +201,9 @@ export async function assertActiveCalendarCredentials(
     return { connection, tokens };
   }
 
-  const renewed = await refresh(tokens);
+  const renewed = await refresh(tokens).catch((cause: unknown) => {
+    throw new CalendarUnavailableError("Calendar access could not be renewed", { cause });
+  });
   await withUserContext(db, userId, (tx) =>
     // Only while these are still the stored tokens: the person may have connected again meanwhile.
     renewed

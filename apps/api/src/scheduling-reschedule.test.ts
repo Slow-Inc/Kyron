@@ -19,15 +19,19 @@ let isBusy = false;
 let unreadable: string[] = [];
 /** The organizer deleted the event in Google, so its ID cannot be used again. */
 let isDeleted = false;
+/** What another API process does while this one looks for free time. */
+let meanwhile = async () => {};
 const app = buildApp(parseApiConfig({ KYRON_ENV: "test", KYRON_SESSION_SECRET: SECRET }), {
   db,
   sessionSecret: SECRET,
   calendarEncryptionSecret: SECRET,
   freeBusyProvider: {
-    getBusyIntervals: async ({ userId, windowStart: start, windowEnd: end }) =>
-      unreadable.includes(userId)
+    getBusyIntervals: async ({ userId, windowStart: start, windowEnd: end }) => {
+      await meanwhile();
+      return unreadable.includes(userId)
         ? { ok: false, reason: "timeout" }
-        : { ok: true, busy: isBusy ? [{ start, end }] : [] },
+        : { ok: true, busy: isBusy ? [{ start, end }] : [] };
+    },
   },
   calendarBookingProvider: {
     findEventByBookingKey: async ({ bookingKey }) => {
@@ -109,6 +113,8 @@ describe("a meeting time", () => {
     const past = "2026-12-20T09:59:00.000Z";
     expect((await create({ slotStart: past })).status).toBe(400);
     expect((await create({ expiresAt: past })).status).toBe(400);
+    const afterStart = { expiresAt: "2026-12-22T09:00:01.000Z" };
+    expect((await create(afterStart)).status, "answers after the start").toBe(400);
   });
 
   it("is not booked once it has begun", async () => {
@@ -170,6 +176,8 @@ describe("a new time for a request that needs one", () => {
     expect((await move({})).status, "old version").toBe(409);
     const past = { expectedVersion: 2, slotStart: "2026-12-19T09:00:00.000Z" };
     expect((await move(past)).status).toBe(400);
+    const afterStart = { expectedVersion: 2, expiresAt: NEW_SLOT.slotEnd };
+    expect((await move(afterStart)).status, "answers after the start").toBe(400);
     expect((await move({ expectedVersion: 2, slotEnd: NEW_SLOT.slotStart })).status).toBe(400);
   });
 
@@ -199,6 +207,7 @@ describe("a calendar that cannot be read", () => {
     now = new Date("2026-12-20T10:00:00.000Z");
     unreadable = [];
     isBusy = false;
+    meanwhile = async () => {};
   });
   const approve = async (participantId: string) => {
     for (const userId of ["user-org", "user-dev"]) await connect(userId);
@@ -220,6 +229,19 @@ describe("a calendar that cannot be read", () => {
     expect(createCalls).toBe(0);
     unreadable = [];
     expect(await post("user-org", `/${id}/book`)).toMatchObject({ status: 201 });
+  });
+
+  it("stops when another process tries in another account meanwhile", async () => {
+    const id = await approve("user-dev");
+    createCalls = 0;
+    meanwhile = async () => {
+      await db.query("UPDATE scheduling_requests SET booking_account_email = $2 WHERE id = $1", [
+        id,
+        "private@example.com",
+      ]);
+    };
+    expect((await post("user-org", `/${id}/book`)).status).toBe(409);
+    expect(createCalls).toBe(0);
   });
 
   it("is also one that was never connected", async () => {

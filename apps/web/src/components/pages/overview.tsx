@@ -1,4 +1,5 @@
 import type { DecisionRecord, ProgressScope, ReadinessState } from "@kyron/contracts";
+import { currentSchedulingStatus } from "@kyron/contracts";
 import type { SeededWorkspaceResult } from "../../lib/workspace-client";
 import { ArrowSquareOutIcon } from "../icons";
 import {
@@ -111,7 +112,9 @@ export function OverviewPage({ workspace, project, views }: ProjectPageProps) {
   const draftDecisions = views.decisions.filter((item) => item.status === "draft").length;
   // The list has each revision of a document.
   const documentCount = new Set(views.documents.map((item) => item.documentId)).size;
-  const pendingScheduling = views.schedulingInbox.filter((item) => item.needsAction).length;
+  const pendingScheduling = views.schedulingInbox.filter(
+    (item) => item.needsAction && currentSchedulingStatus(item) === "pending",
+  ).length;
   const connectedIntegrations = project.integrations.filter((item) => item.status === "connected");
   const myActiveTasks = views.myWork?.tasks.filter((task) => task.status !== "done").length ?? 0;
 

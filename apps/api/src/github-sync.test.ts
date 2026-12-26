@@ -211,6 +211,20 @@ describe("P2-02 (#33): Paginated GitHub bootstrap sync, freshness metadata, and 
       expect(page1Body.freshness.isStale).toBe(false);
       expect(page1Body.freshness.lastSyncedAt).toBeTruthy();
 
+      // The project is only as fresh as the kind that was read longest ago.
+      await db.exec(
+        `UPDATE github_sync_cursors SET last_synced_at = '2026-01-02T03:04:05.000Z'
+         WHERE project_id = 'proj-alpha' AND repository_id = 'repo-1' AND kind = 'pr'`,
+      );
+      for (const path of ["github/activity", "progress"]) {
+        const res = await app.inject({
+          method: "GET",
+          url: `/api/v1/projects/proj-alpha/${path}`,
+          headers: { authorization: `Bearer ${devToken}` },
+        });
+        expect(res.json().freshness.lastSyncedAt, path).toBe("2026-01-02T03:04:05.000Z");
+      }
+
       // 5. Crash-interrupted cursor left in 'syncing' reports isStale=true and resumes from next_page.
       await db.exec(
         `UPDATE github_sync_cursors

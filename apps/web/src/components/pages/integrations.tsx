@@ -7,6 +7,7 @@ import {
 } from "@kyron/contracts";
 import { useState } from "react";
 import { syncRepository } from "../../lib/github-sync";
+import { keepOpenProject } from "../../lib/session";
 import { AddForm } from "../add-form";
 import { DiscordLink } from "../discord-link";
 import { ClockIcon } from "../icons";
@@ -263,6 +264,7 @@ function CalendarSetup({
   };
   const openGoogle = ({ url }: Record<string, unknown>) => {
     if (typeof url === "string" && url.startsWith("https://accounts.google.com/")) {
+      keepOpenProject(workspace.activeProject?.id ?? null);
       window.location.assign(url);
     } else {
       fail("ที่อยู่สำหรับเข้าสู่ระบบ Google ไม่ถูกต้อง");
@@ -276,7 +278,7 @@ function CalendarSetup({
         <p className="max-w-[65ch] text-muted">
           {isSample
             ? "เซิร์ฟเวอร์นี้ยังไม่ได้ต่อ Google จริง ปฏิทินตัวอย่างใช้ลองขั้นตอนนัดหมายเท่านั้น ไม่มีนัดเข้าปฏิทินจริง"
-            : "KYRON ดูได้ว่าคุณว่างเมื่อไร และเพิ่มนัดที่ทุกคนตอบรับแล้ว คุณอนุญาตที่หน้าของ Google เอง"}
+            : "KYRON ดูได้ว่าคุณว่างเมื่อไร และเพิ่มนัดที่ทุกคนตอบรับแล้ว คุณอนุญาตที่หน้าของ Google เอง ข้อความที่พิมพ์ค้างไว้ในฟอร์มอื่นจะหายเมื่อไปหน้านั้น"}
         </p>
       </div>
       {connectedEmail ? (

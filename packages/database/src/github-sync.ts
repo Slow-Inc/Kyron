@@ -372,8 +372,8 @@ export async function listGitHubActivity(
       .map((cursor) => cursor.lastSyncedAt)
       .filter((value): value is string => value !== null)
       .sort();
-    const lastSyncedAt =
-      syncedDates.length > 0 ? (syncedDates[syncedDates.length - 1] ?? null) : null;
+    // The oldest one, because everything together is only as fresh as that.
+    const lastSyncedAt = syncedDates[0] ?? null;
 
     return {
       items: itemsRes.rows.map(mapActivity),

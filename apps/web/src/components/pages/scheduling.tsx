@@ -55,7 +55,7 @@ function NewTimeForm({
       saved="เสนอเวลาใหม่และแจ้งผู้เข้าร่วมแล้ว"
       reasons={{
         409: "คำขอนี้เปลี่ยนไปแล้ว กรุณารีเฟรชข้อมูลแล้วลองใหม่",
-        502: "ยังตรวจไม่ได้ว่ามีนัดนี้ในปฏิทินแล้วหรือไม่ ให้ผู้จัดเชื่อม Google Calendar แล้วลองใหม่",
+        502: "ยังตรวจไม่ได้ว่ามีนัดนี้ในปฏิทินแล้วหรือไม่ ให้ผู้จัดเชื่อม Google Calendar ด้วยบัญชีเดิม แล้วลองใหม่",
       }}
       start={suggestTime()}
       fields={({ text }) => timeFields(text)}
@@ -99,6 +99,16 @@ export function SchedulingPage({ workspace, project, views }: ProjectPageProps) 
     }
   };
 
+  const namesOf = (userIds: readonly string[]) =>
+    userIds
+      .map((userId) =>
+        userId === sessionUserId
+          ? "คุณ"
+          : (views.teamAdmin?.members.find((member) => member.userId === userId)?.displayName ??
+            "ผู้เข้าร่วมคนอื่น"),
+      )
+      .join(", ");
+
   const bookRequest = async (requestId: string) => {
     try {
       const res = await request(
@@ -108,10 +118,27 @@ export function SchedulingPage({ workspace, project, views }: ProjectPageProps) 
       const body = (await res.json().catch(() => ({}))) as {
         outcome?: string;
         externalEventId?: string;
+        conflictingParticipants?: string[];
+        unreadableParticipants?: string[];
         error?: string;
       };
       if (!res.ok) {
-        fail(`จองนัดไม่สำเร็จ (${res.status}): ${body.error ?? body.outcome ?? "ชนเวลา"}`);
+        if (body.outcome === "calendar_unavailable") {
+          fail(
+            `ยังจองไม่ได้ เพราะอ่านปฏิทินไม่ได้: ${namesOf(body.unreadableParticipants ?? [])} ตรวจว่าเชื่อม Google Calendar ในหน้าเชื่อมต่อแอปแล้ว แล้วกดจองอีกครั้ง ทุกคนไม่ต้องตอบใหม่`,
+          );
+        } else if (body.outcome === "conflict") {
+          const busy = namesOf(body.conflictingParticipants ?? []);
+          fail(
+            `จองนัดไม่สำเร็จ: ${busy ? `${busy} ไม่ว่างในเวลานี้` : "นัดนี้ถูกลบในปฏิทินแล้ว"} กรุณาเสนอเวลาใหม่`,
+          );
+        } else if (res.status === 502) {
+          fail(
+            "ยังไม่รู้ว่ามีนัดนี้ในปฏิทินแล้วหรือไม่ ให้ผู้จัดเชื่อมต่อด้วยบัญชี Google เดิม แล้วกดจองอีกครั้ง ระบบจะตรวจก่อนเพื่อไม่ให้เกิดนัดซ้ำ",
+          );
+        } else {
+          fail(`จองนัดไม่สำเร็จ (${res.status}): ${body.error ?? "กรุณาลองใหม่"}`);
+        }
         await refresh();
         return;
       }

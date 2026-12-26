@@ -181,6 +181,17 @@ describe("using a connected calendar", () => {
     expect(status.body.connection.status).toBe("connected");
   });
 
+  it("asks Google when somebody checks the permission, also before the token ends", async () => {
+    const check = () => call("GET", "/calendar/google/read-check", "user-lead");
+    await connect("user-lead");
+    replies["POST /token"] = { body: { access_token: "access-2", expires_in: 3600 } };
+    expect((await check()).status).toBe(200);
+    replies["POST /token"] = { status: 400, body: { error: "invalid_grant" } };
+    expect((await check()).status).toBe(403);
+    const status = await call("GET", "/calendar/google/status", "user-lead");
+    expect(status.body.connection.status).toBe("revoked");
+  });
+
   it("does not call a calendar that it cannot read free", async () => {
     const params = {
       userId: "u",
@@ -217,6 +228,11 @@ describe("using a connected calendar", () => {
     });
     replies[`GET ${path}`] = { body: { id, status: "confirmed" } };
     expect(await google.bookingProvider.findEventByBookingKey(key)).toMatchObject({ eventId: id });
+    replies[`GET ${path}`] = { body: { id, status: "cancelled" } };
+    expect(await google.bookingProvider.findEventByBookingKey(key)).toEqual({
+      found: false,
+      isDeleted: true,
+    });
     replies[`GET ${path}`] = { status: 503 };
     await expect(google.bookingProvider.findEventByBookingKey(key)).rejects.toThrow("Google");
   });

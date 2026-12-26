@@ -33,6 +33,8 @@ interface SchedulingRequestRow {
   expires_at: Date | string;
   booking_key: string;
   external_event_id: string | null;
+  /** Only loaded for booking. */
+  booking_account_email?: string | null;
   created_at: Date | string;
   updated_at: Date | string;
 }
@@ -243,7 +245,8 @@ export async function rescheduleRequest(
       const updated = await tx.query<SchedulingRequestRow>(
         `UPDATE scheduling_requests
        SET slot_start = $3::timestamptz, slot_end = $4::timestamptz, expires_at = $5::timestamptz,
-           status = 'pending', version = version + 1, booking_key = $6, updated_at = now()
+           status = 'pending', version = version + 1, booking_key = $6,
+           booking_account_email = NULL, updated_at = now()
        WHERE id = $1 AND project_id = $2
        RETURNING id, workspace_id, project_id, organizer_id, title, slot_start, slot_end,
                  participant_ids, status, version, expires_at, booking_key, external_event_id,
@@ -266,16 +269,20 @@ export async function rescheduleRequest(
     if (moved) return moved;
     if (booking) {
       const loaded = await loadForBooking(db, actorUserId, projectId, requestId);
-      const calendar = await openOrganizerCalendar(db, loaded.req, booking).catch(
-        (error: unknown) => {
-          if (!(error instanceof AccessDeniedError)) throw error;
-          throw new UncertainBookingError(
-            "Connect the organizer's calendar again first, because it may have this meeting already",
-          );
-        },
-      );
-      if (await findLostBooking(db, actorUserId, loaded, calendar, booking)) {
-        throw new ConflictError("This meeting is already booked in the calendar");
+      if (loaded.req.booking_account_email) {
+        const calendar = await openOrganizerCalendar(db, loaded.req, booking).catch(
+          (error: unknown) => {
+            if (!(error instanceof AccessDeniedError)) throw error;
+            throw new UncertainBookingError(
+              "Connect the organizer's calendar again first, because it may have this meeting already",
+            );
+          },
+        );
+        const event = await findLostEvent(loaded, calendar, booking);
+        if (event?.eventId) {
+          await saveBooked(db, actorUserId, loaded, event.eventId);
+          throw new ConflictError("This meeting is already booked in the calendar");
+        }
       }
     }
     const checked = await move(false);
@@ -469,7 +476,7 @@ export interface CalendarBookingProvider {
     organizerEmail: string;
     accessToken: string;
     bookingKey: string;
-  }): Promise<{ found: boolean; eventId?: string }>;
+  }): Promise<{ found: boolean; eventId?: string; isDeleted?: boolean }>;
   createEvent(params: {
     organizerEmail: string;
     accessToken: string;
@@ -490,8 +497,15 @@ export type BookSchedulingOutcome =
   | {
       outcome: "conflict";
       request: SchedulingRequestRecord;
+      /** The people who are busy. Empty when the event was deleted in the calendar. */
       conflictingParticipants: string[];
       reason: string;
+    }
+  | {
+      /** Nothing changed: the same request can be booked once these calendars can be read. */
+      outcome: "calendar_unavailable";
+      request: SchedulingRequestRecord;
+      unreadableParticipants: string[];
     };
 
 export class UncertainBookingError extends Error {
@@ -560,7 +574,7 @@ function loadForBooking(
     const reqRes = await tx.query<SchedulingRequestRow>(
       `SELECT id, workspace_id, project_id, organizer_id, title, slot_start, slot_end,
               participant_ids, status, version, expires_at, booking_key, external_event_id,
-              created_at, updated_at
+              booking_account_email, created_at, updated_at
        FROM scheduling_requests
        WHERE id = $1 AND project_id = $2`,
       [requestId, projectId],
@@ -633,7 +647,78 @@ async function saveBooked(
   });
 }
 
-/** Finds and saves an event that the calendar has already, but whose reply never arrived. */
+async function saveConflict(
+  db: SqlExecutor,
+  actorUserId: string,
+  { req, responses }: LoadedBooking,
+): Promise<SchedulingRequestRecord> {
+  return withUserContext(db, actorUserId, async (tx) => {
+    const updated = await tx.query<SchedulingRequestRow>(
+      `UPDATE scheduling_requests
+       SET status = 'conflict',
+           version = version + 1,
+           updated_at = now()
+       WHERE id = $1 AND project_id = $2 AND status = 'approved'
+       RETURNING id, workspace_id, project_id, organizer_id, title, slot_start, slot_end,
+                 participant_ids, status, version, expires_at, booking_key, external_event_id,
+                 created_at, updated_at`,
+      [req.id, req.project_id],
+    );
+    const row = updated.rows[0];
+    if (!row) throw new ConflictError("Scheduling request was concurrently booked or modified");
+    return mapRequest(row, responses);
+  });
+}
+
+/** Remembers the account before the event is created in it, because the reply may get lost. */
+async function rememberBookingAccount(
+  db: SqlExecutor,
+  actorUserId: string,
+  { req, ...rest }: LoadedBooking,
+  accountEmail: string,
+): Promise<LoadedBooking> {
+  const updated = await withUserContext(db, actorUserId, (tx) =>
+    tx.query<{ id: string }>(
+      `UPDATE scheduling_requests SET booking_account_email = $3
+       WHERE id = $1 AND project_id = $2 AND status = 'approved' AND booking_key = $4
+         AND (booking_account_email IS NULL OR booking_account_email = $3)
+       RETURNING id`,
+      [req.id, req.project_id, accountEmail, req.booking_key],
+    ),
+  );
+  if (updated.rows.length === 0) {
+    throw new ConflictError("Scheduling request was concurrently booked or modified");
+  }
+  return { ...rest, req: { ...req, booking_account_email: accountEmail } };
+}
+
+/** Looks for the event of an earlier try, whose reply never arrived. Null when there is none. */
+async function findLostEvent(
+  { req }: LoadedBooking,
+  calendar: ActiveCalendar,
+  options: BookingOptions,
+): Promise<{ eventId?: string; isDeleted?: boolean } | null> {
+  if (!req.booking_account_email) return null;
+  if (req.booking_account_email !== calendar.connection.accountEmail) {
+    throw new UncertainBookingError(
+      "Connect the Google account of the earlier try again, because it may have this meeting already",
+    );
+  }
+  try {
+    const { found, eventId, isDeleted } = await options.bookingProvider.findEventByBookingKey({
+      organizerEmail: calendar.connection.accountEmail,
+      accessToken: calendar.tokens.accessToken,
+      bookingKey: req.booking_key,
+    });
+    return (found && eventId) || isDeleted ? { eventId, isDeleted } : null;
+  } catch {
+    throw new UncertainBookingError(
+      "Unable to reconcile booking key with calendar provider; retry safely later",
+    );
+  }
+}
+
+/** Saves what happened to the event of an earlier try, if there is one. */
 async function findLostBooking(
   db: SqlExecutor,
   actorUserId: string,
@@ -641,24 +726,23 @@ async function findLostBooking(
   calendar: ActiveCalendar,
   options: BookingOptions,
 ): Promise<BookSchedulingOutcome | null> {
-  let lookup: { found: boolean; eventId?: string };
-  try {
-    lookup = await options.bookingProvider.findEventByBookingKey({
-      organizerEmail: calendar.connection.accountEmail,
-      accessToken: calendar.tokens.accessToken,
-      bookingKey: loaded.req.booking_key,
-    });
-  } catch {
-    throw new UncertainBookingError(
-      "Unable to reconcile booking key with calendar provider; retry safely later",
-    );
+  const event = await findLostEvent(loaded, calendar, options);
+  if (event?.eventId) {
+    return {
+      outcome: "reconciled",
+      request: await saveBooked(db, actorUserId, loaded, event.eventId),
+      externalEventId: event.eventId,
+    };
   }
-  if (!lookup.found || !lookup.eventId) return null;
-  return {
-    outcome: "reconciled",
-    request: await saveBooked(db, actorUserId, loaded, lookup.eventId),
-    externalEventId: lookup.eventId,
-  };
+  if (event?.isDeleted) {
+    return {
+      outcome: "conflict",
+      request: await saveConflict(db, actorUserId, loaded),
+      conflictingParticipants: [],
+      reason: "The event was deleted in the calendar",
+    };
+  }
+  return null;
 }
 
 async function bookApprovedSchedulingRequestUnlocked(
@@ -706,8 +790,7 @@ async function bookApprovedSchedulingRequestUnlocked(
   }
 
   // 3. Recheck free/busy availability for organizer and every participant right before booking.
-  // A calendar that cannot be read counts as busy.
-  const isFree = async (participantId: string): Promise<boolean> => {
+  const checkCalendar = async (participantId: string): Promise<"free" | "busy" | "unreadable"> => {
     try {
       const creds =
         participantId === req.organizer_id
@@ -727,21 +810,23 @@ async function bookApprovedSchedulingRequestUnlocked(
         windowStart: slotStartIso,
         windowEnd: slotEndIso,
       });
-      if (!lookup.ok) return false;
-      return !lookup.busy.some((block) => {
+      if (!lookup.ok) return "unreadable";
+      const isBusy = lookup.busy.some((block) => {
         const bStart = Date.parse(block.start);
         const bEnd = Date.parse(block.end);
         return (
           !Number.isNaN(bStart) && !Number.isNaN(bEnd) && slotStartMs < bEnd && slotEndMs > bStart
         );
       });
+      return isBusy ? "busy" : "free";
     } catch {
-      return false;
+      return "unreadable";
     }
   };
   const attendeesToRecheck = Array.from(new Set([req.organizer_id, ...req.participant_ids]));
-  const free = await Promise.all(attendeesToRecheck.map(isFree));
-  const conflictingParticipants = attendeesToRecheck.filter((_, index) => !free[index]);
+  const checks = await Promise.all(attendeesToRecheck.map(checkCalendar));
+  const conflictingParticipants = attendeesToRecheck.filter((_, i) => checks[i] === "busy");
+  const unreadableParticipants = attendeesToRecheck.filter((_, i) => checks[i] === "unreadable");
 
   // The organizer can be busy because of this very meeting, when the calendar shows it late.
   if (conflictingParticipants.includes(req.organizer_id)) {
@@ -750,34 +835,27 @@ async function bookApprovedSchedulingRequestUnlocked(
   }
 
   if (conflictingParticipants.length > 0) {
-    const conflictRequest = await withUserContext(db, actorUserId, async (tx) => {
-      const updated = await tx.query<SchedulingRequestRow>(
-        `UPDATE scheduling_requests
-         SET status = 'conflict',
-             version = version + 1,
-             updated_at = now()
-         WHERE id = $1 AND project_id = $2 AND status = 'approved'
-         RETURNING id, workspace_id, project_id, organizer_id, title, slot_start, slot_end,
-                   participant_ids, status, version, expires_at, booking_key, external_event_id,
-                   created_at, updated_at`,
-        [requestId, projectId],
-      );
-      const row = updated.rows[0];
-      if (!row) throw new ConflictError("Scheduling request was concurrently booked or modified");
-      return mapRequest(row, responses);
-    });
     return {
       outcome: "conflict",
-      request: conflictRequest,
+      request: await saveConflict(db, actorUserId, loaded),
       conflictingParticipants,
-      reason: "Availability recheck detected a conflict or unavailable calendar",
+      reason: "Somebody is busy at this time",
+    };
+  }
+  if (unreadableParticipants.length > 0) {
+    return {
+      outcome: "calendar_unavailable",
+      request: mapRequest(req, responses),
+      unreadableParticipants,
     };
   }
 
   // 4. Create exactly ONE event using the stable bookingKey, reconciling on uncertain failure.
+  const { accountEmail } = organizerCreds.connection;
+  const tried = await rememberBookingAccount(db, actorUserId, loaded, accountEmail);
   try {
     const created = await options.bookingProvider.createEvent({
-      organizerEmail: organizerCreds.connection.accountEmail,
+      organizerEmail: accountEmail,
       accessToken: organizerCreds.tokens.accessToken,
       bookingKey: req.booking_key,
       title: req.title,
@@ -793,7 +871,7 @@ async function bookApprovedSchedulingRequestUnlocked(
     };
   } catch {
     // When this fails too, the request stays 'approved', so a retry finds the event.
-    const found = await findLostBooking(db, actorUserId, loaded, organizerCreds, options).catch(
+    const found = await findLostBooking(db, actorUserId, tried, organizerCreds, options).catch(
       () => null,
     );
     if (found) return found;

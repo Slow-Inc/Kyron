@@ -102,6 +102,8 @@ Links made before migration `0021_discord_links` are not trusted, because anyone
 
 Without `DATABASE_URL`, the API keeps its data in memory and loses it when it stops. The page เชื่อมต่อแอป shows a warning. Set `KYRON_LOCAL_DATA_DIR` to a folder outside the repository to keep the data on this computer. Keep the same `KYRON_SESSION_SECRET` too: it also protects the calendar tokens in a development database. Run one API process per folder.
 
+The folder also keeps its sample connections. Before you set up a real GitHub App or Google on it, use a new, empty folder. Otherwise the page shows a sample calendar or repository as connected.
+
 ### GitHub
 
 1. Create a GitHub App with read-only access to Metadata, Issues and Pull requests. Add read-only Contents if KYRON should also show commits. Without it, KYRON leaves commits out.

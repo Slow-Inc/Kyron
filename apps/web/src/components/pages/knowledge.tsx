@@ -265,43 +265,43 @@ function Decisions({ workspace, project, views }: ProjectPageProps) {
                       {approval === "confirm" && (
                         <div className="flex flex-wrap items-end gap-3 pt-1">
                           {views.documents.length > 0 && (
-                            <>
-                              <Field
+                            <Field
+                              id={`evidence-${decision.id}`}
+                              label="เอกสารหลักฐาน"
+                              className="min-w-0 flex-1 basis-60 sm:max-w-sm"
+                            >
+                              <select
                                 id={`evidence-${decision.id}`}
-                                label="เอกสารหลักฐาน"
-                                className="min-w-0 flex-1 basis-60 sm:max-w-sm"
+                                value={evidence}
+                                onChange={(event) =>
+                                  setDraft({
+                                    evidence: {
+                                      ...drafts.evidence,
+                                      [decision.id]: event.target.value,
+                                    },
+                                  })
+                                }
+                                className={fieldClass}
                               >
-                                <select
-                                  id={`evidence-${decision.id}`}
-                                  value={evidence}
-                                  onChange={(event) =>
-                                    setDraft({
-                                      evidence: {
-                                        ...drafts.evidence,
-                                        [decision.id]: event.target.value,
-                                      },
-                                    })
-                                  }
-                                  className={fieldClass}
-                                >
-                                  <option value="">เลือกเอกสารหลักฐาน</option>
-                                  {views.documents.map((doc) => (
-                                    <option key={doc.id} value={doc.sourceLocator}>
-                                      {doc.title} (รุ่น {doc.revisionNumber})
-                                    </option>
-                                  ))}
-                                </select>
-                              </Field>
-                              <Button
-                                variant="primary"
-                                {...actionProps(`confirm:${decision.id}`, () =>
-                                  confirmDraft(decision.id, usable, evidence),
-                                )}
-                                disabled={busy || (!evidence && usable.length === 0)}
-                              >
-                                ยืนยันมติพร้อมแนบหลักฐาน
-                              </Button>
-                            </>
+                                <option value="">เลือกเอกสารหลักฐาน</option>
+                                {views.documents.map((doc) => (
+                                  <option key={doc.id} value={doc.sourceLocator}>
+                                    {doc.title} (รุ่น {doc.revisionNumber})
+                                  </option>
+                                ))}
+                              </select>
+                            </Field>
+                          )}
+                          {(views.documents.length > 0 || usable.length > 0) && (
+                            <Button
+                              variant="primary"
+                              {...actionProps(`confirm:${decision.id}`, () =>
+                                confirmDraft(decision.id, usable, evidence),
+                              )}
+                              disabled={busy || (!evidence && usable.length === 0)}
+                            >
+                              ยืนยันมติพร้อมแนบหลักฐาน
+                            </Button>
                           )}
                           {decision.sourceLocators.length === 0 && (
                             <Button

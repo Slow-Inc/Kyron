@@ -4,6 +4,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceTab } from "../lib/project-switcher";
+import { readOpenProject } from "../lib/session";
 import { WorkspaceShell } from "./workspace-shell";
 
 const PROJECT = {
@@ -123,6 +124,7 @@ beforeEach(() => {
     "GET /github/repositories": { repositories: [] },
     "GET /documents/revisions": { revisions: [] },
     "GET /decisions": { decisions: [] },
+    "GET /tasks": { tasks: [] },
     "GET /scheduling/requests": { requests: [{ id: "r1", ...SLOT }] },
     "GET /inbox/scheduling": {
       items: [{ requestId: "r1", ...SLOT, needsAction: true, deliveries: [] }],
@@ -811,9 +813,18 @@ describe("adding data", () => {
     expect(alert()).toContain(".md");
     await choose(new File([new Uint8Array([0xa1, 0xd2, 0xc3])], "old-thai.txt"));
     expect(alert()).toContain("UTF-8");
+    await choose(new File(["a\0b"], "binary.txt"));
+    expect(alert()).toContain("UTF-8");
+    await choose(new File(["a".repeat(512 * 1024 + 1)], "over.txt"));
+    expect(alert()).toContain("512");
     await choose(new File(["ก".repeat(200_000)], "big.txt"));
     expect(alert()).toContain("512");
     expect(content()).toBe("");
+    await choose(new File(["a".repeat(512 * 1024)], "limit.txt"));
+    expect(content()).toHaveLength(512 * 1024);
+    await submit();
+    expect(sent("/documents/revisions").filename).toBe("limit.txt");
+    await click(button("เพิ่มเอกสาร", main()));
     await choose(new File(['{"a":1}'], "config.JSON"));
     expect(content()).toBe('{"a":1}');
     expect(main().querySelector<HTMLInputElement>("#document-title")?.value).toBe("config");
@@ -824,6 +835,47 @@ describe("adding data", () => {
       mimeType: "application/json",
       content: '{"a":1}',
     });
+  });
+
+  it("uses the file that was chosen last, also when an earlier one is read later", async () => {
+    await signIn("knowledge");
+    await click(button("เพิ่มเอกสาร", main()));
+    const input = main().querySelector<HTMLInputElement>("#document-file");
+    if (!input) throw new Error("no file field");
+    const finish: Record<string, () => void> = {};
+    for (const name of ["first", "second"]) {
+      const file = new File(["x"], `${name}.md`);
+      file.text = () =>
+        new Promise((resolve) => {
+          finish[name] = () => resolve(`text of ${name}`);
+        });
+      Object.defineProperty(input, "files", { value: [file], configurable: true });
+      await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
+    }
+    await act(async () => finish.second?.());
+    await act(async () => finish.first?.());
+    expect(main().querySelector<HTMLTextAreaElement>("#document-content")?.value).toBe(
+      "text of second",
+    );
+    expect(main().querySelector("#document-file-hint")?.textContent).toContain("second.md");
+  });
+
+  it("offers the newest revision of each document, in whatever order they arrive", async () => {
+    api["GET /documents/revisions"] = {
+      revisions: [
+        { ...DOC, id: "a1", documentId: "a", title: "A", revisionNumber: 1 },
+        { ...DOC, id: "a2", documentId: "a", title: "A", revisionNumber: 2 },
+        { ...DOC, id: "b2", documentId: "b", title: "B", revisionNumber: 2 },
+        { ...DOC, id: "b1", documentId: "b", title: "B", revisionNumber: 1 },
+      ],
+    };
+    await signIn("knowledge");
+    await click(button("เพิ่มเอกสาร", main()));
+    const options = main().querySelectorAll("#document-documentId option");
+    expect([...options].slice(1).map((option) => option.textContent)).toEqual([
+      "A (ตอนนี้รุ่น 2)",
+      "B (ตอนนี้รุ่น 2)",
+    ]);
   });
 
   it("keeps what the reader does while a file is still being read", async () => {
@@ -918,6 +970,13 @@ describe("adding data", () => {
     await fill("#evidence-d1", "");
     await click(button("ยืนยันมติพร้อมแนบหลักฐาน", main()));
     expect(sent("/confirm").sourceLocators).toEqual([cited, "https://example.com/pr/1"]);
+    // A project without documents can still have a decision with other evidence.
+    api["GET /documents/revisions"] = { revisions: [] };
+    await resetShell();
+    await signIn("knowledge");
+    expect(main().querySelector("#evidence-d1")).toBeNull();
+    await click(button("ยืนยันมติพร้อมแนบหลักฐาน", main()));
+    expect(sent("/confirm").sourceLocators).toEqual(["https://example.com/pr/1"]);
   });
 
   it("records a finished meeting with the people who may take part", async () => {
@@ -953,11 +1012,12 @@ describe("adding data", () => {
     expect(calls("POST /meetings")).toBe(0);
     expect(document.querySelector("[role=alert]")?.textContent).toContain("ผู้เข้าร่วม");
     await tick("u2");
+    await fill("#meeting-retentionDays", "180");
     await submit();
     expect(sent("/meetings")).toMatchObject({
       title: "Retro",
       purpose: "Learn",
-      retentionDays: 90,
+      retentionDays: 180,
       sourceKind: "manual_import",
       expectedParticipantIds: ["u2"],
     });
@@ -972,6 +1032,17 @@ describe("adding data", () => {
     await fill("#minutes-m1-summary", "We agreed.");
     await submit();
     expect(sent("/meetings/m1/minutes")).toEqual({ summary: "We agreed." });
+    const written = {
+      id: "x1",
+      status: "draft",
+      revisionNumber: 1,
+      summary: "We agreed.",
+      proposals: [],
+    };
+    api["GET /meetings"] = { history: [{ ...MEETING, minutes: [written] }] };
+    await click(button("รีเฟรชข้อมูล"));
+    expect(button("เขียนรายงาน", main())).toBeUndefined();
+    expect(button("เขียนรายงานรุ่นใหม่", main())).toBeDefined();
   });
 
   it("offers no form to a viewer", async () => {
@@ -1769,6 +1840,7 @@ describe("real connections", () => {
     api["POST /calendar/google/start"] = { url };
     await click(button("เชื่อมด้วยบัญชี Google", main()));
     expect(assign).toHaveBeenCalledExactlyOnceWith(url);
+    expect(readOpenProject()).toBe("p1");
     assign.mockRestore();
   });
 
@@ -1929,6 +2001,40 @@ describe("meeting times", () => {
     await submit();
     expect(body("/r1/reschedule")).toMatchObject({ expectedVersion: 3 });
     expect(calls("POST /r1/deliver")).toBe(1);
+  });
+
+  it("explains why a booking did not work, and what to do next", async () => {
+    const future = new Date(Date.now() + 48 * 3_600_000).toISOString();
+    api["GET /scheduling/requests"] = {
+      requests: [{ id: "r1", ...SLOT, status: "approved", expiresAt: future }],
+    };
+    await signIn("scheduling");
+    for (const [status, reply, ...texts] of [
+      [409, { outcome: "conflict", conflictingParticipants: ["u2"] }, "Dev ไม่ว่าง", "เสนอเวลาใหม่"],
+      [409, { outcome: "conflict", conflictingParticipants: [] }, "ถูกลบ", "เสนอเวลาใหม่"],
+      [
+        409,
+        { outcome: "calendar_unavailable", unreadableParticipants: ["u1", "u2"] },
+        "คุณ, Dev",
+        "กดจองอีกครั้ง",
+      ],
+      [502, { error: "uncertain" }, "บัญชี Google เดิม", "กดจองอีกครั้ง"],
+      [403, { error: "Not connected" }, "Not connected"],
+    ] as const) {
+      api["POST /r1/book"] = () => Response.json(reply, { status });
+      await click(button("ตรวจเวลาซ้ำและจองนัด", main()));
+      const alert = document.querySelector("[role=alert]")?.textContent;
+      for (const text of texts) expect(alert).toContain(text);
+    }
+  });
+
+  it("does not count a request as waiting after the last day to answer", async () => {
+    const past = { requestId: "r1", ...SLOT, needsAction: true, deliveries: [] };
+    api["GET /inbox/scheduling"] = {
+      items: [{ ...past, expiresAt: "2026-01-01T00:00:00.000Z" }],
+    };
+    await signIn("overview");
+    expect(main().textContent).not.toContain("นัดหมายรอ");
   });
 
   it("does not ask for an answer after the last day to answer", async () => {
@@ -2154,6 +2260,60 @@ describe("API examples", () => {
     expect(document.querySelector("[role=alert]")?.textContent).toContain("(CORS)");
     expect(main().textContent).not.toContain("HTTP 404");
     expect(button("ทดลองเรียก API", main())?.disabled).toBe(false);
+  });
+
+  it("shows a request with a body, and the shape of each reply", async () => {
+    const plan = (id: string, method: string, path: string) => ({ ...PLAN, id, method, path });
+    api["GET /api-plans"] = {
+      plans: [
+        plan("a1", "POST", "/v1/orders"),
+        plan("a2", "POST", "/auth/session"),
+        plan("a3", "GET", "/v1/projects"),
+      ],
+    };
+    await signIn("api");
+    const code = () => main().querySelector("pre")?.textContent ?? "";
+    expect(code()).toContain(`-H "Content-Type: application/json" \\\n`);
+    expect(code()).toContain(`-d '{"projectId":"p1","environment":"staging"}'`);
+    await click(button("TypeScript fetch", main()));
+    expect(code()).toContain('"content-type": "application/json"');
+    expect(code()).toMatch(/body: JSON\.stringify\(\{\s+"projectId": "p1"/);
+    await click(button("โครง Response (สมมติ)", main()));
+    expect(JSON.parse(code())).toEqual({
+      ok: true,
+      endpoint: "POST /v1/orders",
+      environment: "staging",
+      version: 1,
+    });
+    await click(button("POST /auth/session", main()));
+    expect(JSON.parse(code())).toHaveProperty("token");
+    await click(button("GET /v1/projects", main()));
+    expect(JSON.parse(code()).projects).toHaveLength(1);
+    await click(button("TypeScript fetch", main()));
+    expect(code()).not.toContain("body:");
+  });
+
+  it("drops the result of a trial when the plan gets another method", async () => {
+    api["GET /v1/orders"] = { orders: [] };
+    await signIn("api");
+    await fill("#api-base-url", "https://shop.test");
+    await click(button("ทดลองเรียก API", main()));
+    expect(main().textContent).toContain("HTTP 200");
+    api["GET /api-plans"] = { plans: [{ ...PLAN, method: "POST", version: 2 }] };
+    await click(button("รีเฟรชข้อมูล"));
+    expect(main().textContent).not.toContain("HTTP 200");
+  });
+
+  it("drops the result of a trial when the plan gets another path", async () => {
+    api["GET /v1/orders"] = { orders: [] };
+    await signIn("api");
+    await fill("#api-base-url", "https://shop.test");
+    await click(button("ทดลองเรียก API", main()));
+    expect(main().textContent).toContain("HTTP 200");
+    api["GET /api-plans"] = { plans: [{ ...PLAN, path: "/v2/orders", version: 2 }] };
+    await click(button("รีเฟรชข้อมูล"));
+    expect(main().textContent).toContain("/v2/orders");
+    expect(main().textContent).not.toContain("HTTP 200");
   });
 
   it("shows the result of a trial only at the path that was called", async () => {

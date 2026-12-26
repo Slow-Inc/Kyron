@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { keepSession, readSession } from "../lib/session";
+import { buildProjectTabHref } from "../lib/project-switcher";
+import { keepSession, readOpenProject, readSession } from "../lib/session";
 import { buttonClass, LoadingState, Notice } from "./ui";
 
-const HOME = "/?tab=integrations";
+const home = () => buildProjectTabHref("integrations", readOpenProject());
 
 async function finish(
   apiBaseUrl: string,
@@ -56,7 +57,7 @@ export function GoogleAnswer({
     window.history.replaceState(null, "", window.location.pathname);
     void finish(apiBaseUrl, code, state).then((found) => {
       if (found) setProblem(found);
-      else window.location.replace(HOME);
+      else window.location.replace(home());
     });
   }, [apiBaseUrl, code, state]);
 
@@ -68,7 +69,7 @@ export function GoogleAnswer({
           tone="danger"
           title="เชื่อมปฏิทินไม่สำเร็จ"
           action={
-            <a href={HOME} className={buttonClass("secondary")}>
+            <a href={home()} className={buttonClass("secondary")}>
               กลับไปหน้าเชื่อมต่อแอป
             </a>
           }

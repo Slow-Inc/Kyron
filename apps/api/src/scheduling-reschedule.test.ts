@@ -13,16 +13,21 @@ const db = new PGlite();
 /** Google's side: the booking key of every event that it has. */
 const events = new Set<string>();
 let google: "works" | "loses replies" | "is slow" | "is down" = "works";
+let createCalls = 0;
 let isBusy = false;
+/** The people whose calendar Google does not show. */
+let unreadable: string[] = [];
+/** The organizer deleted the event in Google, so its ID cannot be used again. */
+let isDeleted = false;
 const app = buildApp(parseApiConfig({ KYRON_ENV: "test", KYRON_SESSION_SECRET: SECRET }), {
   db,
   sessionSecret: SECRET,
   calendarEncryptionSecret: SECRET,
   freeBusyProvider: {
-    getBusyIntervals: async ({ windowStart: start, windowEnd: end }) => ({
-      ok: true,
-      busy: isBusy ? [{ start, end }] : [],
-    }),
+    getBusyIntervals: async ({ userId, windowStart: start, windowEnd: end }) =>
+      unreadable.includes(userId)
+        ? { ok: false, reason: "timeout" }
+        : { ok: true, busy: isBusy ? [{ start, end }] : [] },
   },
   calendarBookingProvider: {
     findEventByBookingKey: async ({ bookingKey }) => {
@@ -32,9 +37,11 @@ const app = buildApp(parseApiConfig({ KYRON_ENV: "test", KYRON_SESSION_SECRET: S
         google = "works";
         return { found: false };
       }
+      if (isDeleted) return { found: false, isDeleted };
       return events.has(bookingKey) ? { found: true, eventId: "event-1" } : { found: false };
     },
     createEvent: async ({ bookingKey }) => {
+      createCalls += 1;
       events.add(bookingKey);
       if (google === "loses replies") throw new Error("Google's reply was lost");
       return { eventId: "event-1" };
@@ -50,8 +57,14 @@ const post = async (userId: string, path: string, payload: object = {}) => {
     headers: { authorization: `Bearer ${issueSessionToken(userId, SECRET)}` },
     payload,
   });
-  const body = res.json() as { request?: SchedulingRequestRecord; error?: string };
-  return { status: res.statusCode, request: body.request, error: body.error };
+  const body = res.json() as {
+    request?: SchedulingRequestRecord;
+    error?: string;
+    outcome?: string;
+    conflictingParticipants?: string[];
+    unreadableParticipants?: string[];
+  };
+  return { status: res.statusCode, ...body };
 };
 const SLOT = {
   slotStart: "2026-12-22T09:00:00.000Z",
@@ -169,19 +182,77 @@ describe("a new time for a request that needs one", () => {
   });
 });
 
+const connect = (userId: string, accountEmail = `${userId}@example.com`) =>
+  app.inject({
+    method: "POST",
+    url: "/api/v1/calendar/google/connect",
+    headers: { authorization: `Bearer ${issueSessionToken(userId, SECRET)}` },
+    payload: {
+      accountEmail,
+      accessToken: "token",
+      scopes: ["https://www.googleapis.com/auth/calendar.freebusy"],
+    },
+  });
+
+describe("a calendar that cannot be read", () => {
+  afterEach(() => {
+    now = new Date("2026-12-20T10:00:00.000Z");
+    unreadable = [];
+    isBusy = false;
+  });
+  const approve = async (participantId: string) => {
+    for (const userId of ["user-org", "user-dev"]) await connect(userId);
+    const id = (await create({ participantIds: [participantId] })).request?.id ?? "";
+    await post(participantId, `/${id}/respond`, { action: "accept", expectedVersion: 1 });
+    return id;
+  };
+
+  it("stops the booking, but keeps every answer for the next try", async () => {
+    const id = await approve("user-dev");
+    unreadable = ["user-dev"];
+    createCalls = 0;
+    expect(await post("user-org", `/${id}/book`)).toMatchObject({
+      status: 409,
+      outcome: "calendar_unavailable",
+      unreadableParticipants: ["user-dev"],
+      request: { status: "approved", version: 2 },
+    });
+    expect(createCalls).toBe(0);
+    unreadable = [];
+    expect(await post("user-org", `/${id}/book`)).toMatchObject({ status: 201 });
+  });
+
+  it("is also one that was never connected", async () => {
+    const id = await approve("user-lead");
+    expect(await post("user-org", `/${id}/book`)).toMatchObject({
+      status: 409,
+      outcome: "calendar_unavailable",
+      unreadableParticipants: ["user-lead"],
+    });
+  });
+
+  it("does not hide that somebody else is busy", async () => {
+    const id = await approve("user-dev");
+    unreadable = ["user-org"];
+    isBusy = true;
+    expect(await post("user-org", `/${id}/book`)).toMatchObject({
+      outcome: "conflict",
+      conflictingParticipants: ["user-dev"],
+      request: { status: "conflict" },
+    });
+  });
+
+  it("does not stop a new time when nobody has tried to book", async () => {
+    const id = await approve("user-dev");
+    await db.query("UPDATE scheduling_requests SET organizer_id = 'user-lead' WHERE id = $1", [id]);
+    now = new Date("2026-12-22T12:00:00.000Z");
+    const moved = await post("user-lead", `/${id}/reschedule`, { expectedVersion: 2, ...NEW_SLOT });
+    expect(moved).toMatchObject({ status: 200, request: { status: "pending" } });
+  });
+});
+
 describe("a booking whose reply was lost", () => {
   const LATE = new Date("2026-12-22T12:00:00.000Z");
-  const connect = (userId: string) =>
-    app.inject({
-      method: "POST",
-      url: "/api/v1/calendar/google/connect",
-      headers: { authorization: `Bearer ${issueSessionToken(userId, SECRET)}` },
-      payload: {
-        accountEmail: `${userId}@example.com`,
-        accessToken: "token",
-        scopes: ["https://www.googleapis.com/auth/calendar.freebusy"],
-      },
-    });
   /** Google has the event, but KYRON was not told. Then the last day to answer passes. */
   const loseReply = async () => {
     for (const userId of ["user-org", "user-dev"]) await connect(userId);
@@ -199,6 +270,7 @@ describe("a booking whose reply was lost", () => {
     now = new Date("2026-12-20T10:00:00.000Z");
     google = "works";
     isBusy = false;
+    isDeleted = false;
   });
 
   it("is found again by booking, even after the last day to answer", async () => {
@@ -229,6 +301,38 @@ describe("a booking whose reply was lost", () => {
     expect((await move()).status).toBe(502);
     await connect("user-org");
     expect(await move()).toMatchObject({ status: 409, error: expect.stringContaining("booked") });
+  });
+
+  it("does not become a second event in another Google account of the organizer", async () => {
+    const id = await loseReply();
+    now = new Date("2026-12-20T10:00:00.000Z");
+    createCalls = 0;
+    await connect("user-org", "private@example.com");
+    expect((await post("user-org", `/${id}/book`)).status).toBe(502);
+    now = LATE;
+    const body = { expectedVersion: 2, ...NEW_SLOT };
+    expect((await post("user-org", `/${id}/reschedule`, body)).status).toBe(502);
+    expect(createCalls).toBe(0);
+    await connect("user-org");
+    const booked = await post("user-org", `/${id}/book`);
+    expect(booked).toMatchObject({ status: 200, request: { status: "booked" } });
+  });
+
+  it("gets a new time after the event was deleted in Google, in any account", async () => {
+    const id = await loseReply();
+    now = new Date("2026-12-20T10:00:00.000Z");
+    isDeleted = true;
+    expect(await post("user-org", `/${id}/book`)).toMatchObject({
+      status: 409,
+      outcome: "conflict",
+      conflictingParticipants: [],
+    });
+    const body = { expectedVersion: 3, ...NEW_SLOT };
+    expect((await post("user-org", `/${id}/reschedule`, body)).status).toBe(200);
+    await post("user-dev", `/${id}/respond`, { action: "accept", expectedVersion: 4 });
+    isDeleted = false;
+    await connect("user-org", "private@example.com");
+    expect((await post("user-org", `/${id}/book`)).status).toBe(201);
   });
 
   it("is not a conflict with itself when Google shows it late", async () => {

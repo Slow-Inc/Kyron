@@ -26,6 +26,25 @@ export function readSession(): Session | null {
   }
 }
 
+const PROJECT_KEY = "kyron.project";
+
+/** Remembers the open project while the reader is on another site, such as Google. */
+export function keepOpenProject(projectId: string | null): void {
+  try {
+    sessionStorage.setItem(PROJECT_KEY, projectId ?? "");
+  } catch {
+    // The browser blocks storage. The reader then comes back to the first project.
+  }
+}
+
+export function readOpenProject(): string | null {
+  try {
+    return sessionStorage.getItem(PROJECT_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
 /** When the sign-in ends, in milliseconds, or null when the token does not say. */
 export function readExpiry(token: string): number | null {
   try {

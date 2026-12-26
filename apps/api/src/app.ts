@@ -1570,7 +1570,8 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
         calendarEncryptionSecret,
         "google_calendar",
         googleCalendar?.refresh,
-        clock,
+        // As if the token had ended, because only Google knows whether the permission is still there.
+        () => new Date(8.64e15),
       );
       return {
         canReadFreeBusy: true,
@@ -1771,7 +1772,7 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
           requestId,
           bookingOptions,
         );
-        if (result.outcome === "conflict") {
+        if (result.outcome === "conflict" || result.outcome === "calendar_unavailable") {
           return reply.code(409).send(result);
         }
         if (result.outcome === "booked") {

@@ -177,7 +177,8 @@ export function createGoogleCalendar({
         if (res.status === 404) return { found: false };
         if (!res.ok) throw new Error(`Google Calendar HTTP ${res.status}`);
         const event = (await res.json()) as { status?: string };
-        return event.status === "cancelled" ? { found: false } : { found: true, eventId: id };
+        if (event.status === "cancelled") return { found: false, isDeleted: true };
+        return { found: true, eventId: id };
       },
       async createEvent({ accessToken, bookingKey, title, slotStart, slotEnd, attendeeEmails }) {
         const res = await calendar(accessToken, "calendars/primary/events?sendUpdates=all", {

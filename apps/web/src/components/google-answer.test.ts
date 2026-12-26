@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { keepSession, readSession } from "../lib/session";
+import { keepOpenProject, keepSession, readSession } from "../lib/session";
 import { GoogleAnswer } from "./google-answer";
 
 let root: Root;
@@ -46,6 +46,12 @@ describe("coming back from Google", () => {
     expect(replace).toHaveBeenCalledExactlyOnceWith("/?tab=integrations");
     // The code must not stay in the address or the history.
     expect(window.location.search).toBe("");
+  });
+
+  it("returns to the project that was open", async () => {
+    keepOpenProject("p 2&tab=x");
+    await open("c", "s");
+    expect(replace).toHaveBeenCalledExactlyOnceWith("/?tab=integrations&project=p+2%26tab%3Dx");
   });
 
   it("sends nothing when the reader refused, or is not signed in here", async () => {

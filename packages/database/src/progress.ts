@@ -138,8 +138,8 @@ export async function getProjectProgressProjection(
       )
       .filter((value): value is string => value !== null)
       .sort();
-    const lastSyncedAt =
-      syncedDates.length > 0 ? (syncedDates[syncedDates.length - 1] ?? null) : null;
+    // The oldest one, because everything together is only as fresh as that.
+    const lastSyncedAt = syncedDates[0] ?? null;
 
     const tasks: ProgressTaskInput[] = tasksRes.rows.map((row) => ({
       id: row.id,

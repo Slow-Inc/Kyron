@@ -1890,7 +1890,7 @@ describe("real connections", () => {
     await signIn("integrations");
     await click(button("ตั้งค่า", row("Google Calendar")));
     for (const [status, text] of [
-      [502, "ติดต่อ Google ไม่สำเร็จ"],
+      [502, "ถ้ายังไม่สำเร็จ ให้กดเลิกเชื่อมปฏิทินแล้วเชื่อมใหม่"],
       [403, "กรุณาเชื่อมใหม่"],
     ] as const) {
       api["GET /calendar/google/read-check"] = () => new Response(null, { status });

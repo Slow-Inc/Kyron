@@ -297,7 +297,7 @@ describe("using a connected calendar", () => {
     expect([whileAsking, await status()]).toEqual(["connected", "revoked"]);
   });
 
-  it("closes no connection that Google was not asked about", async () => {
+  it("closes no connection that may still work when Google cannot be asked", async () => {
     const account = { accountEmail: "lead@example.com", scopes: [FREE, EVENTS] };
     const status = async () =>
       (await call("GET", "/calendar/google/status", "user-lead")).body.connection.status;
@@ -432,6 +432,13 @@ describe("using a connected calendar", () => {
       expect(done.text).not.toMatch(/refresh-(1|old)/);
       expect(withdrawn().map(({ body }) => body)).toEqual(["token=refresh-old"]);
     }
+
+    // A connection from before the Google setup has only this token.
+    const old = { accountEmail: "old@example.com", scopes: [FREE, EVENTS], accessToken: "only" };
+    await connectGoogleCalendar(db, "user-dev", old, SECRET);
+    calls = [];
+    expect((await connectAtGoogle()).status).toBe(201);
+    expect(withdrawn().map(({ body }) => body)).toEqual(["token=only"]);
 
     // Google withdraws every permission of the account, which would end the new one too.
     calls = [];

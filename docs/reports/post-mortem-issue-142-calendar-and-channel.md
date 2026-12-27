@@ -38,7 +38,7 @@ test เดิมตรวจการเลิกเชื่อม แต่�
 - `gives back the permission that a new connection replaces, but only of another account` ใน `apps/api/src/google-calendar.test.ts` ตรวจกรณีคนละบัญชี Google ตอบว่าไม่สำเร็จ บัญชีเดียวกัน และเชื่อมใหม่หลังเลิกเชื่อม
 - `gives back the permission of another account that was connected a moment before` ในไฟล์เดียวกันจำลองการเชื่อมสองบัญชีซ้อนกัน และ `connects over tokens that were stored with another secret` ตรวจว่า token เดิมที่อ่านไม่ได้ไม่ขวางการเชื่อมใหม่
 - `also asks Google about a connection that was saved without an end time` ในไฟล์เดียวกันตรวจว่า KYRON ถาม Google ก่อนปิดการเชื่อม
-- `closes no connection that Google was not asked about` ในไฟล์เดียวกันตรวจการเชื่อมที่ไม่มี refresh token
+- `closes no connection that may still work when Google cannot be asked` ในไฟล์เดียวกันตรวจการเชื่อมที่ไม่มี refresh token
 - test สองข้อใน `apps/api/src/discord-commands.test.ts` ตรวจข้อความเมื่อยังเหลือห้องและเมื่อไม่เหลือ
 - test ของการจองอีกสองข้อคุมพฤติกรรมที่ถูกอยู่แล้วแต่ไม่มี test ไม่ใช่การแก้ข้อบกพร่อง: `books nothing while the access cannot be renewed, and keeps the request` ใน `apps/api/src/google-calendar.test.ts` และกรณีเสนอเวลาใหม่เมื่อ Google ไม่มีนัดใน `apps/api/src/scheduling-reschedule.test.ts`
 - test ใช้คำตอบจำลองของ Google ยังไม่ได้ลองกับบัญชีจริง

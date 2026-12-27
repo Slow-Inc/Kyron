@@ -4,11 +4,13 @@
 
 ALTER TABLE outbox_events
   ADD COLUMN IF NOT EXISTS next_attempt_at timestamptz NOT NULL DEFAULT now(),
+  ADD COLUMN IF NOT EXISTS claim_id uuid,
   ADD COLUMN IF NOT EXISTS last_error text;
 
 -- The API sends a new card itself, so the worker leaves it alone for the first minute.
 ALTER TABLE scheduling_deliveries
   ADD COLUMN IF NOT EXISTS next_attempt_at timestamptz NOT NULL DEFAULT now() + interval '1 minute',
+  ADD COLUMN IF NOT EXISTS claim_id uuid,
   ADD COLUMN IF NOT EXISTS claimed_until timestamptz;
 
 ALTER TABLE github_repo_bindings
@@ -28,8 +30,8 @@ LANGUAGE sql VOLATILE AS $$
   SELECT interval '1 minute' * power(2, LEAST(GREATEST(p_attempt, 1), 7) - 1) * (1 + random() / 5)
 $$;
 
--- A worker answers with the attempt that it claimed, so one that was too slow cannot change a job
--- that another worker has taken over.
+-- Each claim has its own id, and a worker answers with it. So one that was too slow cannot change a
+-- job that somebody else has taken over, also when the attempts count from one again.
 DROP FUNCTION IF EXISTS kyron_record_outbox_attempt(text);
 DROP FUNCTION IF EXISTS kyron_mark_outbox_delivered(text);
 
@@ -43,7 +45,8 @@ RETURNS TABLE (
   project_id text,
   topic text,
   status text,
-  attempts integer
+  attempts integer,
+  claim_id uuid
 )
 LANGUAGE sql
 SECURITY DEFINER
@@ -77,16 +80,19 @@ AS $$
     FOR UPDATE SKIP LOCKED
   )
   UPDATE outbox_events o
-  SET status = 'processing', claimed_at = now(), attempts = o.attempts + 1
+  SET status = 'processing',
+      claimed_at = now(),
+      claim_id = gen_random_uuid(),
+      attempts = o.attempts + 1
   FROM due
   WHERE o.id = due.id
-  RETURNING o.id, o.event_id, o.project_id, o.topic, o.status, o.attempts;
+  RETURNING o.id, o.event_id, o.project_id, o.topic, o.status, o.attempts, o.claim_id;
 $$;
 
 -- Without an error the event is delivered. A final error is not tried again.
 CREATE OR REPLACE FUNCTION kyron_finish_outbox(
   p_id text,
-  p_attempt integer,
+  p_claim_id uuid,
   p_error text,
   p_is_final boolean
 )
@@ -105,7 +111,7 @@ AS $$
       delivered_at = CASE WHEN p_error IS NULL THEN now() END,
       next_attempt_at = now() + kyron_job_retry_delay(attempts),
       last_error = p_error
-  WHERE id = p_id AND status = 'processing' AND attempts = p_attempt
+  WHERE id = p_id AND status = 'processing' AND claim_id = p_claim_id
   RETURNING status;
 $$;
 
@@ -113,7 +119,7 @@ $$;
 -- Only the claim keeps other workers away. The wait begins when a try has failed, so the card of a
 -- worker that died is sent again while Discord still recognizes it.
 CREATE OR REPLACE FUNCTION kyron_claim_due_card(p_lease_seconds integer)
-RETURNS TABLE (id text, project_id text, recipient_user_id text, attempts integer)
+RETURNS TABLE (id text, recipient_user_id text, claim_id uuid)
 LANGUAGE sql
 SECURITY DEFINER
 SET search_path = public
@@ -135,15 +141,16 @@ AS $$
   )
   UPDATE scheduling_deliveries d
   SET attempts = d.attempts + 1,
+      claim_id = gen_random_uuid(),
       claimed_until = now() + make_interval(secs => p_lease_seconds)
   FROM due
   WHERE d.id = due.id
-  RETURNING d.id, d.project_id, d.recipient_user_id, d.attempts;
+  RETURNING d.id, d.recipient_user_id, d.claim_id;
 $$;
 
 CREATE OR REPLACE FUNCTION kyron_finish_card(
   p_id text,
-  p_attempt integer,
+  p_claim_id uuid,
   p_external_message_id text,
   p_error text
 )
@@ -159,7 +166,7 @@ AS $$
       claimed_until = NULL,
       next_attempt_at = now() + kyron_job_retry_delay(attempts),
       last_error = p_error
-  WHERE id = p_id AND status <> 'delivered' AND attempts = p_attempt
+  WHERE id = p_id AND status <> 'delivered' AND claim_id = p_claim_id
   RETURNING status;
 $$;
 
@@ -245,17 +252,17 @@ $$;
 REVOKE ALL ON FUNCTION kyron_max_job_attempts() FROM PUBLIC;
 REVOKE ALL ON FUNCTION kyron_job_retry_delay(integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION kyron_claim_pending_outbox(integer) FROM PUBLIC;
-REVOKE ALL ON FUNCTION kyron_finish_outbox(text, integer, text, boolean) FROM PUBLIC;
+REVOKE ALL ON FUNCTION kyron_finish_outbox(text, uuid, text, boolean) FROM PUBLIC;
 REVOKE ALL ON FUNCTION kyron_claim_due_card(integer) FROM PUBLIC;
-REVOKE ALL ON FUNCTION kyron_finish_card(text, integer, text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION kyron_finish_card(text, uuid, text, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION kyron_claim_due_repository(integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION kyron_background_job_status() FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION kyron_max_job_attempts() TO kyron_app;
 GRANT EXECUTE ON FUNCTION kyron_job_retry_delay(integer) TO kyron_app;
 GRANT EXECUTE ON FUNCTION kyron_claim_pending_outbox(integer) TO kyron_app;
-GRANT EXECUTE ON FUNCTION kyron_finish_outbox(text, integer, text, boolean) TO kyron_app;
+GRANT EXECUTE ON FUNCTION kyron_finish_outbox(text, uuid, text, boolean) TO kyron_app;
 GRANT EXECUTE ON FUNCTION kyron_claim_due_card(integer) TO kyron_app;
-GRANT EXECUTE ON FUNCTION kyron_finish_card(text, integer, text, text) TO kyron_app;
+GRANT EXECUTE ON FUNCTION kyron_finish_card(text, uuid, text, text) TO kyron_app;
 GRANT EXECUTE ON FUNCTION kyron_claim_due_repository(integer) TO kyron_app;
 GRANT EXECUTE ON FUNCTION kyron_background_job_status() TO kyron_app;

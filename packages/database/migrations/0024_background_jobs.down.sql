@@ -1,9 +1,9 @@
 -- Stop every worker first. Failed events become pending again, because the old code does not know them.
 DROP FUNCTION IF EXISTS kyron_background_job_status();
 DROP FUNCTION IF EXISTS kyron_claim_due_repository(integer);
-DROP FUNCTION IF EXISTS kyron_finish_card(text, integer, text, text);
+DROP FUNCTION IF EXISTS kyron_finish_card(text, uuid, text, text);
 DROP FUNCTION IF EXISTS kyron_claim_due_card(integer);
-DROP FUNCTION IF EXISTS kyron_finish_outbox(text, integer, text, boolean);
+DROP FUNCTION IF EXISTS kyron_finish_outbox(text, uuid, text, boolean);
 
 DROP FUNCTION IF EXISTS kyron_claim_pending_outbox(integer);
 CREATE FUNCTION kyron_claim_pending_outbox(p_lease_seconds integer DEFAULT 60)
@@ -97,7 +97,9 @@ UPDATE outbox_events SET status = 'pending' WHERE status = 'failed';
 ALTER TABLE github_repo_bindings DROP COLUMN IF EXISTS next_sync_at;
 ALTER TABLE scheduling_deliveries
   DROP COLUMN IF EXISTS claimed_until,
+  DROP COLUMN IF EXISTS claim_id,
   DROP COLUMN IF EXISTS next_attempt_at;
 ALTER TABLE outbox_events
   DROP COLUMN IF EXISTS last_error,
+  DROP COLUMN IF EXISTS claim_id,
   DROP COLUMN IF EXISTS next_attempt_at;

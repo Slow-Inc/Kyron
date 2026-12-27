@@ -152,7 +152,20 @@ describe("the outbox of the worker", () => {
     ]);
     expect((await call("lead@example.com", "POST", "/outbox/out-1/replay")).statusCode).toBe(200);
     expect((await call("lead@example.com", "POST", "/outbox/out-1/replay")).statusCode).toBe(404);
+    expect(await readEvent("out-1")).toMatchObject({ status: "pending", attempts: 0 });
     expect(await deliverPendingOutbox(db, async () => {})).toEqual({ delivered: 1, failed: 0 });
+  });
+
+  it("changes nothing with a late answer after a replay, when the attempts count from one again", async () => {
+    await addEvent("out-1", "task.updated");
+    const slow = await deliverPendingOutbox(db, async () => {
+      await db.exec("UPDATE outbox_events SET status = 'failed', attempts = 8, claimed_at = NULL");
+      await call("lead@example.com", "POST", "/outbox/out-1/replay");
+      // Another worker holds the event now.
+      await db.query("SELECT * FROM kyron_claim_pending_outbox(60)");
+    });
+    expect(slow).toEqual({ delivered: 0, failed: 0 });
+    expect(await readEvent("out-1")).toMatchObject({ status: "processing", attempts: 1 });
   });
 
   it("takes over from a worker that stopped, whose late answer then changes nothing", async () => {
@@ -329,6 +342,49 @@ describe("the cards of the worker", () => {
     expect(takeover).toEqual({ delivered: 0, failed: 1 });
     expect(slow).toEqual({ delivered: 0, failed: 0 });
     expect(await readCard()).toMatchObject({ status: "failed", attempts: 2 });
+  });
+
+  it("changes nothing with a late answer while the organizer starts again from one", async () => {
+    await propose();
+    await endWaits();
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let byHand: ReturnType<typeof deliverPendingSchedulingCards> | undefined;
+    const slow = await deliverDueSchedulingCard(db, {
+      async sendCard() {
+        await db.exec("UPDATE scheduling_deliveries SET attempts = 8, claimed_until = now()");
+        await new Promise<void>((isSending) => {
+          byHand = deliverPendingSchedulingCards(db, "user-lead", "proj-alpha", {
+            async sendCard() {
+              isSending();
+              await gate;
+              return { externalMessageId: "by-hand" };
+            },
+          });
+        });
+        return { externalMessageId: "late" };
+      },
+    });
+    expect(slow).toEqual({ delivered: 0, failed: 0 });
+    expect(await readCard()).toMatchObject({ status: "pending", attempts: 1 });
+    release();
+    expect(await byHand).toMatchObject({
+      delivered: 1,
+      deliveries: [{ externalMessageId: "by-hand" }],
+    });
+  });
+
+  it("are sent by the running worker, whose health counts them", async () => {
+    await propose();
+    await endWaits();
+    const worker = start({ cards: works });
+    await vi.waitFor(async () => expect((await readCard())?.status).toBe("delivered"));
+    expect((await worker.readHealth()).queues.map(({ queue }) => queue)).toEqual([
+      "outbox",
+      "cards",
+    ]);
   });
 
   it("stops after the last attempt until the organizer sends the card again", async () => {
@@ -529,18 +585,23 @@ describe("the health of the worker", () => {
 });
 
 describe("the worker as a process", () => {
-  it("says which queue fails, and recovers", async () => {
+  it.each([
+    [new Error("secret detail"), "Error"],
+    ["secret detail", "unknown"],
+  ])("says which queue fails, and recovers", async (thrown, logged) => {
     const query = db.query.bind(db);
     let isDown = true;
     vi.spyOn(db, "query").mockImplementation(async (sql, ...rest) => {
-      if (isDown && sql.includes("kyron_claim_pending_outbox")) throw new Error("secret detail");
+      if (isDown && sql.includes("kyron_claim_pending_outbox")) throw thrown;
       return query(sql, ...rest);
     });
     const worker = start();
     await vi.waitFor(async () =>
       expect(await worker.readHealth()).toMatchObject({ status: "failing", failing: ["outbox"] }),
     );
-    expect(vi.mocked(console.error).mock.calls.join()).not.toContain("secret detail");
+    const log = vi.mocked(console.error).mock.calls.join();
+    expect(log).toContain(`Worker outbox failed: ${logged}`);
+    expect(log).not.toContain("secret detail");
     isDown = false;
     await vi.waitFor(async () => expect((await worker.readHealth()).status).toBe("ok"));
   });

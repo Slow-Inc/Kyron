@@ -136,8 +136,8 @@ export async function deliverPendingOutbox(
   options: { leaseSeconds?: number } = {},
 ): Promise<{ delivered: number; failed: number }> {
   const claimed = await withUserContext(db, null, (tx) =>
-    tx.query<Omit<OutboxRow, "payload">>(
-      `SELECT id, event_id, project_id, topic, status, attempts
+    tx.query<Omit<OutboxRow, "payload"> & { claim_id: string }>(
+      `SELECT id, event_id, project_id, topic, status, attempts, claim_id
        FROM kyron_claim_pending_outbox($1)`,
       [options.leaseSeconds ?? 60],
     ),
@@ -163,7 +163,7 @@ export async function deliverPendingOutbox(
   const finished = await withUserContext(db, null, (tx) =>
     tx.query<{ status: string | null }>(`SELECT kyron_finish_outbox($1, $2, $3, $4) AS status`, [
       row.id,
-      row.attempts,
+      row.claim_id,
       error ? error.message : null,
       error instanceof FinalDeliveryError,
     ]),

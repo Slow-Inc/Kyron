@@ -841,6 +841,10 @@ describe("adding data", () => {
       await openFeature();
       await click(main().querySelector<HTMLElement>('[aria-label="แก้ไขงาน Task t2"]') ?? undefined);
       expect(options("#edit-t2-parentTaskId")).toContain("Other main task");
+      await click(
+        main().querySelector<HTMLElement>('[aria-label="แก้ไขงาน Other main task"]') ?? undefined,
+      );
+      expect(options("#edit-t9-parentTaskId")).toEqual(["ไม่มี เป็นงานหลัก", "Task t1"]);
       await click(main().querySelector<HTMLElement>('[aria-label="แก้ไขงาน Task t1"]') ?? undefined);
       expect(options("#edit-t1-parentTaskId")).toEqual(["ไม่มี เป็นงานหลัก"]);
       expect(main().textContent).toContain("งานนี้มีงานย่อย จึงเป็นงานหลักเท่านั้น");

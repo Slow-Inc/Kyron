@@ -444,6 +444,13 @@ describe("using a connected calendar", () => {
     calls = [];
     expect((await connectAtGoogle()).status).toBe(201);
     expect(withdrawn()).toEqual([]);
+    replies[BUSY] = { body: { calendars: { primary: { busy: [] } } } };
+    const readCheck = await call("GET", "/calendar/google/read-check", "user-dev");
+    expect(readCheck.status).toBe(200);
+    expect(readCheck.body).toMatchObject({
+      canReadFreeBusy: true,
+      accountEmail: "mina@example.com",
+    });
 
     await call("POST", "/calendar/google/revoke", "user-dev");
     calls = [];

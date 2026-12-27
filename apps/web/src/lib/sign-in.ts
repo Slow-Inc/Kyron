@@ -1,3 +1,4 @@
+import { SUPABASE_CALLBACK_PATH } from "@kyron/config/secure-url";
 import { SIGN_IN_PROVIDER_IDS, type SignInProviderId } from "@kyron/contracts";
 import { readSession, type Session, takeSignInAttempt, tryKeepSignInAttempt } from "./session";
 
@@ -28,8 +29,9 @@ export interface SignInOptions {
   canRegister: boolean;
 }
 
-/** Supabase sends the reader back to this page. The Windows app knows it as well. */
-const ANSWER_PATH = "/oauth/supabase/callback";
+/** Supabase sends the reader back to this page. Shared with the Windows app via @kyron/config/secure-url. */
+const ANSWER_PATH = SUPABASE_CALLBACK_PATH;
+const SIGN_IN_OPTIONS_TIMEOUT_MS = 5_000;
 
 const SAMPLE_ACCOUNT_FAILED = "ไม่พบบัญชีผู้ใช้ตัวอย่างนี้ (ลอง lead@example.com หรือ dev@example.com)";
 const API_UNREACHABLE = "เชื่อมต่อ KYRON API ไม่สำเร็จ กรุณาลองใหม่";
@@ -170,12 +172,16 @@ export const signInWithPassword = (
   password: string,
 ) => openSession(apiBaseUrl, supabase, "password", { email, password }, "อีเมลหรือรหัสผ่านไม่ถูกต้อง");
 
-/** Null when Supabase does not answer. People can then still try a password. */
-export async function loadSignInOptions(supabase: SupabaseSettings): Promise<SignInOptions | null> {
+/** Null when Supabase does not answer in time. People can then still try a password. */
+export async function loadSignInOptions(
+  supabase: SupabaseSettings,
+  timeoutMs = SIGN_IN_OPTIONS_TIMEOUT_MS,
+): Promise<SignInOptions | null> {
   try {
     const res = await fetch(new URL("/auth/v1/settings", supabase.url), {
       headers: { apikey: supabase.publishableKey },
       cache: "no-store",
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) return null;
     const settings = (await res.json()) as {
@@ -331,7 +337,23 @@ export async function finishRegistration(
     { refused: "ตั้งรหัสผ่านไม่สำเร็จ กรุณาลองใหม่", accessToken },
   );
   // The account has this password already, for example when KYRON did not answer the first time.
-  if (problem && errorCode !== "same_password") return problem;
+  // Supabase refuses the whole PUT on same_password, so save the display name on its own.
+  if (problem && errorCode === "same_password") {
+    if (name.trim()) {
+      const nameUpdate = await askSupabase(
+        supabase,
+        "PUT",
+        "/auth/v1/user",
+        { data: { full_name: name } },
+        { refused: "บันทึกชื่อไม่สำเร็จ กรุณาลองใหม่", accessToken },
+      );
+      if (nameUpdate.problem && nameUpdate.errorCode !== "same_password") {
+        return nameUpdate.problem;
+      }
+    }
+  } else if (problem) {
+    return problem;
+  }
   return openKyronSession(apiBaseUrl, accessToken);
 }
 

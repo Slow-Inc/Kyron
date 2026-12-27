@@ -151,7 +151,7 @@ The sign-in page asks Supabase which ways are turned on, so everything below is 
 
 1. **Confirm email** stays on. An account in KYRON belongs to whoever confirms its email. While this is off, the API refuses every Supabase sign-in and writes the reason in its log, also when sign-ups are off. Before you turn it on again, look under **Users** and delete everyone who registered in that time, and everyone who got another way to sign in (**Providers**) in that time, also people that you know. Supabase marked those emails as confirmed although nobody checked them. They register again afterwards, and keep their KYRON account.
 2. **Allow new users to sign up** decides who can register. Turn it on only after the steps below. When it is on, anybody who can open the web app can make an account, and that account sees no project until an Owner or Maintainer adds it on the Team page. When it is off, the page offers no registration, and a first sign-in with Google, Microsoft or GitHub is refused too. Add each person under **Users > Add user > Create new user** then, with a password and **Auto Confirm User**. An invitation does not work, because KYRON has no page for its link.
-3. Under **URL Configuration**, set the **Site URL** to the web address and add this **Redirect URL**, with your own address: `https://kyron.example.com/oauth/supabase/callback`. The Windows app needs no entry of its own: it takes the answer on `127.0.0.1`, which Supabase always allows (`IsRedirectURLValid` in Supabase Auth v2.200.0).
+3. Under **URL Configuration**, set the **Site URL** to the web address and add this **Redirect URL**, with your own address: `https://kyron.example.com/oauth/supabase/callback`. The Windows app needs no entry of its own: it takes the answer on `127.0.0.1`, which Supabase always allows (`IsRedirectURLValid` in Supabase Auth v2.200.0). Google, Microsoft and GitHub sign-in need an `https://` web address (outside `localhost` / `127.0.0.1`) for full PKCE protection: without HTTPS the browser does not expose `crypto.subtle` and cannot SHA-256 hash the PKCE secret.
 4. Supabase's own mail service is for trials: it sends only a few emails an hour, and only to members of the Supabase organization. Set up your own **SMTP** before other people register by email.
 5. Under **Emails > Templates**, change these templates before you turn sign-ups on. Supabase may ask for your own SMTP first.
    - **Confirm sign up** and **Magic link or OTP**: show the code `{{ .Token }}`, and take out the link `{{ .ConfirmationURL }}`. For example: `<p>Your KYRON code is {{ .Token }}. Do not give it to anybody. If you did not ask for it, ignore this email.</p>`
@@ -200,9 +200,9 @@ If it lists a KYRON object, look at the owner:
 - **The user in `DATABASE_URL`:** migration `0022` has not run on this database, or someone granted the rights again later. Run `bun run db:migrate`. If the object is still listed, revoke the rights by hand.
 - **Another user:** the migration skips objects of other users. Sign in as the owner and revoke the rights.
 
-### Background worker
+## 5. Background worker
 
-The worker is a second process beside the API. It works through the recorded changes (`outbox_events`), sends scheduling cards again when Discord did not take them, and refreshes the bound GitHub repositories. Without it nothing is lost: people can still send a card or sync a repository by hand, and the recorded changes wait.
+The worker is a second process beside the API. It works through the recorded changes (`outbox_events`), sends scheduling cards again when Discord did not take them, and refreshes the bound GitHub repositories. Without it nothing is lost: people can still send a card or sync a repository by hand, and the recorded changes wait. It works with any PostgreSQL setup (local or hosted).
 
 1. Run `bun run db:migrate` first. The worker needs migration `0024_background_jobs`.
 2. Give it the same `DATABASE_URL` as the API. For the cards also set `DISCORD_BOT_TOKEN`, and for GitHub `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY_PATH`, with the same values as the API. It needs no session secret. It cannot use the local demo database, which belongs to one process.
@@ -229,7 +229,7 @@ After the last attempt a person has to act:
 - **A recorded change:** an Owner or Maintainer lists them with `GET /api/v1/projects/<project>/outbox/failed` and replays one with `POST /api/v1/projects/<project>/outbox/<id>/replay`. The web app has no page for this yet.
 - **A repository:** nothing. It is tried again after each interval, as an Owner or Maintainer of its project. The GitHub page shows that its data is old. The worker leaves out a project that has no Owner or Maintainer.
 
-## 5. Desktop App (Windows)
+## 6. Desktop App (Windows)
 
 The app opens the same web app as the browser ([ADR 0003](adr/0003-desktop-app-opens-the-web-app.md)). Electron itself is downloaded the first time you run or package the app, not by `bun install`.
 
@@ -249,7 +249,7 @@ To offer it for download, raise `version` in `apps/desktop/package.json`, publis
 
 The installer is not signed, so Windows may warn before running it.
 
-## 6. Recovery for Common Issues
+## 7. Recovery for Common Issues
 
 | Symptom | Cause | Recovery |
 | --- | --- | --- |

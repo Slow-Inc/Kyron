@@ -1,8 +1,9 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { SUPABASE_CALLBACK_PATH } from "@kyron/config/secure-url";
 
 /** The page of the web app that takes the answer of Google, Microsoft or GitHub. */
-const ANSWER_PATH = "/oauth/supabase/callback";
+const ANSWER_PATH = SUPABASE_CALLBACK_PATH;
 const ANSWER_PARTS = ["code", "error", "error_code"];
 /** Longer than the five minutes that Supabase gives a person, so that its refusal still arrives. */
 const WAIT_MS = 10 * 60_000;
@@ -19,10 +20,17 @@ function stopWaiting(): void {
   waiting = null;
 }
 
-/** Whether the web app of this server is leaving for the sign-in page of a provider. */
+/**
+ * Whether the web app of this server is leaving for the sign-in page of a provider.
+ * The desktop app only knows the KYRON web server address and not SUPABASE_URL (which may be a
+ * custom auth domain configured on the web server), so it cannot compare the provider host here.
+ * Security does not depend on the host check: only the tab that started sign-in holds the PKCE
+ * verifier, and the callback is only accepted when `redirect_to` matches this server's callback.
+ */
 export function isProviderSignIn(url: string, server: string): boolean {
   if (!URL.canParse(url)) return false;
-  const { pathname, searchParams } = new URL(url);
+  const { protocol, pathname, searchParams } = new URL(url);
+  if (protocol !== "https:" && protocol !== "http:") return false;
   return (
     pathname.endsWith("/auth/v1/authorize") &&
     searchParams.get("redirect_to") === `${server}${ANSWER_PATH}`

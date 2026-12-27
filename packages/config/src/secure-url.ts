@@ -1,3 +1,6 @@
+/** The web app callback path that receives Google, Microsoft, and GitHub sign-in answers. */
+export const SUPABASE_CALLBACK_PATH = "/oauth/supabase/callback";
+
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /** Whether the URL points to this computer. */

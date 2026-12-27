@@ -7,6 +7,7 @@ import {
 } from "@kyron/contracts";
 import { AccessDeniedError, ValidationError } from "./access.ts";
 import { type SqlExecutor, withUserContext } from "./migrate.ts";
+import { lockAdvisory } from "./project-helpers.ts";
 
 const FREEBUSY_SCOPE = "https://www.googleapis.com/auth/calendar.freebusy";
 const ALLOWED_SCOPE_SET = new Set<string>(ALLOWED_GOOGLE_CALENDAR_SCOPES);
@@ -153,9 +154,7 @@ export async function connectGoogleCalendar(
     const id = `cal-${randomUUID()}`;
     // Two connections of one person take turns, also the first two, when there is no row to lock.
     // So each one sees the permission that it replaces.
-    await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
-      `kyron:calendar:${userId}`,
-    ]);
+    await lockAdvisory(tx, "calendar", userId);
     const previous = await tx.query<{ account_email: string; encrypted_tokens: string }>(
       `SELECT account_email, encrypted_tokens FROM calendar_connections
        WHERE user_id = $1 AND provider = 'google_calendar'

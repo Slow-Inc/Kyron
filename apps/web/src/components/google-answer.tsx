@@ -1,9 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
 import { buildProjectTabHref } from "../lib/project-switcher";
 import { keepSession, readOpenProject, readSession } from "../lib/session";
-import { buttonClass, LoadingState, Notice } from "./ui";
+import { OAuthAnswerPage } from "./oauth-answer";
 
 const home = () => buildProjectTabHref("integrations", readOpenProject());
 
@@ -11,7 +10,7 @@ async function finish(
   apiBaseUrl: string,
   code: string | null,
   state: string | null,
-): Promise<string | null> {
+): Promise<string | { redirectTo: string }> {
   if (!code || !state) return "คุณยังไม่ได้อนุญาตที่หน้าของ Google";
   const session = readSession();
   if (!session) {
@@ -24,7 +23,7 @@ async function finish(
       body: JSON.stringify({ code, state }),
       cache: "no-store",
     });
-    if (res.ok) return null;
+    if (res.ok) return { redirectTo: home() };
     if (res.status === 401) {
       keepSession(null);
       return "เซสชันหมดอายุ กรุณาเข้าสู่ระบบแล้วเริ่มเชื่อมปฏิทินใหม่";
@@ -47,38 +46,14 @@ export function GoogleAnswer({
   code: string | null;
   state: string | null;
 }) {
-  const [problem, setProblem] = useState<string | null>(null);
-  const startedRef = useRef(false);
-
-  useEffect(() => {
-    // The code works once, so a second run of this effect must not send it again.
-    if (startedRef.current) return;
-    startedRef.current = true;
-    window.history.replaceState(null, "", window.location.pathname);
-    void finish(apiBaseUrl, code, state).then((found) => {
-      if (found) setProblem(found);
-      else window.location.replace(home());
-    });
-  }, [apiBaseUrl, code, state]);
-
   return (
-    <main className="mx-auto max-w-xl space-y-6 px-4 py-10">
-      <h1 className="text-2xl font-semibold tracking-tight">เชื่อม Google Calendar</h1>
-      {problem ? (
-        <Notice
-          tone="danger"
-          title="เชื่อมปฏิทินไม่สำเร็จ"
-          action={
-            <a href={home()} className={buttonClass("secondary")}>
-              กลับไปหน้าเชื่อมต่อแอป
-            </a>
-          }
-        >
-          {problem}
-        </Notice>
-      ) : (
-        <LoadingState label="กำลังเชื่อมปฏิทินกับ KYRON" />
-      )}
-    </main>
+    <OAuthAnswerPage
+      heading="เชื่อม Google Calendar"
+      loadingLabel="กำลังเชื่อมปฏิทินกับ KYRON"
+      errorTitle="เชื่อมปฏิทินไม่สำเร็จ"
+      backHref={home()}
+      backLabel="กลับไปหน้าเชื่อมต่อแอป"
+      onAnswer={() => finish(apiBaseUrl, code, state)}
+    />
   );
 }

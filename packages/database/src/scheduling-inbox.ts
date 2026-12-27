@@ -194,11 +194,12 @@ async function finishCard(
   { id, claim_id }: { id: string; claim_id: string },
   externalMessageId: string | null,
   error: string | null,
+  isFinal = false,
 ): Promise<"delivered" | "failed" | "taken over"> {
   const finished = await withUserContext(db, null, (tx) =>
     tx.query<{ status: "delivered" | "failed" | null }>(
-      `SELECT kyron_finish_card($1, $2, $3, $4) AS status`,
-      [id, claim_id, externalMessageId, error],
+      `SELECT kyron_finish_card($1, $2, $3, $4, $5) AS status`,
+      [id, claim_id, externalMessageId, error, isFinal],
     ),
   );
   return finished.rows[0]?.status ?? "taken over";
@@ -233,7 +234,7 @@ export async function deliverDueSchedulingCard(
   const card = found.rows[0];
   const result = card
     ? await sendClaimedCard(db, transport, { ...card, claim_id: due.claim_id })
-    : await finishCard(db, due, null, "The recipient left the project");
+    : await finishCard(db, due, null, "The recipient left the project", true);
   return { delivered: result === "delivered" ? 1 : 0, failed: result === "failed" ? 1 : 0 };
 }
 
@@ -291,7 +292,8 @@ export async function deliverPendingSchedulingCards(
     const claimed = await withUserContext(db, actorUserId, (tx) =>
       tx.query<{ claim_id: string }>(
         `UPDATE scheduling_deliveries
-         SET attempts = CASE WHEN attempts >= kyron_max_job_attempts() THEN 1 ELSE attempts + 1 END,
+         SET attempts = CASE WHEN is_final OR attempts >= kyron_max_job_attempts() THEN 1 ELSE attempts + 1 END,
+             is_final = false,
              claim_id = gen_random_uuid(),
              claimed_until = now() + make_interval(secs => $3),
              next_attempt_at = now()

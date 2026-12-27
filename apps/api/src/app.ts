@@ -1,6 +1,5 @@
 import type { ApiConfig } from "@kyron/config";
 import {
-  AssignTeamMemberRequestSchema,
   BindGitHubRepoRequestSchema,
   ConfirmDecisionRequestSchema,
   ConnectGoogleCalendarRequestSchema,
@@ -29,6 +28,7 @@ import {
   RescheduleRequestSchema,
   RespondSchedulingCardRequestSchema,
   ReviewMeetingMinutesRequestSchema,
+  SaveTeamMemberRequestSchema,
   SupersedeDecisionRequestSchema,
   UpdateApiPlanRequestSchema,
   UpdateFeatureRequestSchema,
@@ -38,6 +38,7 @@ import {
 } from "@kyron/contracts";
 import {
   AccessDeniedError,
+  addTeamMember,
   assertActiveCalendarCredentials,
   assertApprovedGitHubRepoAccess,
   assignOrUpdateTeamMember,
@@ -1892,14 +1893,18 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId } = request.params as { projectId?: string };
     if (!projectId) return reply.code(400).send({ error: "Missing projectId" });
-    const parsed = AssignTeamMemberRequestSchema.safeParse(request.body);
+    const parsed = SaveTeamMemberRequestSchema.safeParse(request.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: "Invalid team member assignment payload" });
     }
     try {
-      const member = await assignOrUpdateTeamMember(db, actor.userId, projectId, parsed.data);
+      const member =
+        "email" in parsed.data
+          ? await addTeamMember(db, actor.userId, projectId, parsed.data)
+          : await assignOrUpdateTeamMember(db, actor.userId, projectId, parsed.data);
       return reply.code(201).send({ member });
     } catch (error) {
+      if (error instanceof ConflictError) return reply.code(409).send({ error: error.message });
       if (error instanceof ValidationError) return reply.code(400).send({ error: error.message });
       if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
       throw error;

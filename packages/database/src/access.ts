@@ -161,12 +161,13 @@ export async function openUserAccount(
 ): Promise<{ id: string; email: string; displayName: string }> {
   const user = await findOrCreateUser(db, email);
   if (!displayName || user.displayName !== placeholderName(user.email)) return user;
-  await db.query("UPDATE users SET display_name = $1 WHERE id = $2 AND display_name = $3", [
-    displayName,
-    user.id,
-    user.displayName,
-  ]);
-  return { ...user, displayName };
+  const { rows } = await db.query<{ display_name: string }>(
+    "UPDATE users SET display_name = $1 WHERE id = $2 AND display_name = $3 RETURNING display_name",
+    [displayName, user.id, user.displayName],
+  );
+  // Another sign-in may have given the name first. Then that one stays.
+  if (!rows[0]) return (await findUserByEmail(db, email)) ?? user;
+  return { ...user, displayName: rows[0].display_name };
 }
 
 /**

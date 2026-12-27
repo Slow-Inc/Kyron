@@ -293,6 +293,21 @@ describe("desktop app", () => {
       );
     });
 
+    it("stops waiting for an answer after ten minutes", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const window = await start();
+        const answerUrl = await leave(window);
+        vi.advanceTimersByTime(9 * 60_000);
+        expect((await fetch(answerUrl)).status).toBe(404);
+        vi.advanceTimersByTime(60_000);
+        await expect(fetch(`${answerUrl}?code=late`)).rejects.toThrow();
+        expect(window.page).toBe(SERVER);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("gives no answer to a server that is no longer open", async () => {
       const window = await start();
       const answerUrl = await leave(window);

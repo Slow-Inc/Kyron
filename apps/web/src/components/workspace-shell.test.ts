@@ -2278,6 +2278,42 @@ describe("signing in through Supabase", () => {
     expect(main().textContent).toContain("ทำต่อในเบราว์เซอร์");
   });
 
+  it("gives Supabase the secret itself where the browser cannot hash", async () => {
+    // As on a test server in a private network, which has no HTTPS.
+    vi.stubGlobal("crypto", {
+      getRandomValues: (bytes: Uint8Array) => bytes.fill(7),
+      randomUUID: () => "id",
+    });
+    api["GET /auth/v1/settings"] = ALL_ON;
+    await openShell("overview", null, SUPABASE);
+    await click(button("Google", main()));
+    await vi.waitFor(() => expect(assign).toHaveBeenCalledTimes(1));
+    const { searchParams } = new URL(String(assign.mock.calls[0]?.[0]));
+    const { verifier } = JSON.parse(sessionStorage.getItem("kyron.sign-in") ?? "{}");
+    expect(verifier).toMatch(/^[\w-]{43}$/);
+    expect(searchParams.get("code_challenge_method")).toBe("plain");
+    expect(searchParams.get("code_challenge")).toBe(verifier);
+  });
+
+  it("goes to no provider when the browser keeps nothing for this tab", async () => {
+    api["GET /auth/v1/settings"] = ALL_ON;
+    await openShell("overview", null, SUPABASE);
+    const storage = window.sessionStorage;
+    vi.stubGlobal("sessionStorage", {
+      getItem: () => null,
+      removeItem: () => {},
+      setItem: () => {
+        throw new DOMException("denied", "SecurityError");
+      },
+    });
+    await click(button("Google", main()));
+    await vi.waitFor(() =>
+      expect(main().querySelector("#login-error")?.textContent).toContain("เก็บข้อมูลชั่วคราว"),
+    );
+    vi.stubGlobal("sessionStorage", storage);
+    expect(assign).not.toHaveBeenCalled();
+  });
+
   /** Goes through a registration up to the form for the name and the password. */
   const proveEmail = async (email = "new@example.com") => {
     api["GET /auth/v1/settings"] = ALL_ON;
@@ -2369,6 +2405,7 @@ describe("signing in through Supabase", () => {
       ["email_address_invalid", "ตรวจตัวสะกด"],
       ["over_email_send_rate_limit", "ส่งอีเมลบ่อยเกินไป"],
       ["something_new", "ส่งรหัสไม่สำเร็จ"],
+      ["constructor", "ส่งรหัสไม่สำเร็จ"],
     ] as const) {
       api["POST /auth/v1/otp"] = () => problem(code, 422);
       await submit();
@@ -2398,6 +2435,17 @@ describe("signing in through Supabase", () => {
     await submit();
     expect(document.querySelector("nav")).not.toBeNull();
     expect(calls("POST /auth/v1/verify")).toBe(1);
+  });
+
+  it("goes back to the email for another code, and forgets the first proof", async () => {
+    await proveEmail();
+    expect(main().querySelector("#login-name")).not.toBeNull();
+    await click(button("ขอรหัสใหม่", main()));
+    expect(document.activeElement?.id).toBe("login-email");
+    expect(main().querySelector("#login-name")).toBeNull();
+    await submit();
+    expect(document.activeElement?.id).toBe("login-code");
+    expect(calls("POST /auth/v1/otp")).toBe(2);
   });
 
   it("says so when the other ways to sign in are unknown, and asks again", async () => {

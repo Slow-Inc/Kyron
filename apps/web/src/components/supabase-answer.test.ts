@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react";
+import { act, createElement, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { keepSession, readSession, tryKeepSignInAttempt } from "../lib/session";
@@ -13,9 +13,9 @@ const replace = vi.fn();
 const openAnswer = (address: string) => {
   window.history.replaceState(null, "", address);
   const supabase = { url: "https://auth.test", publishableKey: "public-key" };
-  return act(async () =>
-    root.render(createElement(ProviderAnswer, { apiBaseUrl: "http://api.test", supabase })),
-  );
+  const page = createElement(ProviderAnswer, { apiBaseUrl: "http://api.test", supabase });
+  // Strict mode runs every effect twice, and the code of the answer works only once.
+  return act(async () => root.render(createElement(StrictMode, null, page)));
 };
 const nextPage = async () => {
   await act(async () => root.unmount());
@@ -101,6 +101,7 @@ describe("coming back from a provider", () => {
     ["?error=invalid_request&error_code=bad_oauth_state", "หมดเวลา"],
     ["?error=server_error&error_code=email_exists", "มีบัญชีที่ใช้อีเมลนี้อยู่แล้ว"],
     ["?error=server_error&error_code=unexpected_failure", "เข้าสู่ระบบไม่สำเร็จ"],
+    ["?error=server_error&error_code=constructor", "เข้าสู่ระบบไม่สำเร็จ"],
   ])("explains %s", async (answer, text) => {
     start();
     await openAnswer(`/oauth/supabase/callback${answer}`);

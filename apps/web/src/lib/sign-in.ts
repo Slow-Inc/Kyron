@@ -54,6 +54,10 @@ const PROBLEMS: Record<string, string> = {
   bad_code_verifier: NOT_STARTED_HERE,
 };
 
+/** The code comes from outside, so it can also be the name of something that every object has. */
+const findProblem = (errorCode: string | null) =>
+  errorCode && Object.hasOwn(PROBLEMS, errorCode) ? PROBLEMS[errorCode] : undefined;
+
 const send = (method: "POST" | "PUT", url: URL, headers: Record<string, string>, body: unknown) =>
   fetch(url, {
     method,
@@ -94,7 +98,7 @@ async function askSupabase(
         : res.status >= 500
           ? "ระบบเข้าสู่ระบบขัดข้อง กรุณาลองใหม่"
           : refused;
-    return { errorCode, problem: PROBLEMS[errorCode] ?? byStatus };
+    return { errorCode, problem: findProblem(errorCode) ?? byStatus };
   } catch {
     return { problem: SUPABASE_UNREACHABLE };
   }
@@ -244,7 +248,7 @@ function readAnswer(address: URL): { code: string | null; problem: string | null
   return {
     code: null,
     problem:
-      PROBLEMS[errorCode ?? ""] ?? (isCancelled ? "คุณยกเลิก หรือไม่ได้อนุญาตที่หน้าของผู้ให้บริการ" : FAILED),
+      findProblem(errorCode) ?? (isCancelled ? "คุณยกเลิก หรือไม่ได้อนุญาตที่หน้าของผู้ให้บริการ" : FAILED),
   };
 }
 

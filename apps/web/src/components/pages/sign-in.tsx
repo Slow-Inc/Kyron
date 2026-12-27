@@ -1,3 +1,4 @@
+import { MAX_DISPLAY_NAME_LENGTH } from "@kyron/contracts";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import {
   checkEmailCode,
@@ -237,7 +238,7 @@ export function SignIn({
                     id="login-name"
                     autoComplete="name"
                     required
-                    maxLength={80}
+                    maxLength={MAX_DISPLAY_NAME_LENGTH}
                     value={name}
                     onChange={(event) => setName(event.target.value)}
                     className={fieldClass}

@@ -337,6 +337,54 @@ describe("apps/api auth token & provider signature verification", () => {
     expect(log).toHaveBeenCalledWith(expect.stringContaining("Remove users"));
   });
 
+  it("asks for the settings of Supabase at every sign-in", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let isConfirming = true;
+    const verifier = createSupabaseAuthVerifier({
+      supabaseUrl: "https://example.supabase.co",
+      publishableKey: "sb_publishable_test_key",
+      fetchImpl: async (url) =>
+        Response.json(
+          String(url).endsWith("/settings")
+            ? { mailer_autoconfirm: !isConfirming }
+            : {
+                id: "supa-u1",
+                email: "u1@example.com",
+                email_confirmed_at: "2026-12-20T00:00:00.000Z",
+                identities: EMAIL_IDENTITY,
+              },
+        ),
+    });
+    expect(await verifier.verifyAccessToken("hdr.valid.sig")).not.toBeNull();
+    isConfirming = false;
+    expect(await verifier.verifyAccessToken("hdr.valid.sig")).toBeNull();
+  });
+
+  it.each([
+    [{ name: " Somchai " }, "Somchai"],
+    [{ full_name: " ", name: "Somchai" }, "Somchai"],
+    [{ full_name: "\u{1f600}".repeat(81) }, "\u{1f600}".repeat(80)],
+    [undefined, ""],
+  ])("reads the name of a person from %o", async (user_metadata, displayName) => {
+    const verifier = createSupabaseAuthVerifier({
+      supabaseUrl: "https://example.supabase.co",
+      publishableKey: "sb_publishable_test_key",
+      fetchImpl: async (url) =>
+        Response.json(
+          String(url).endsWith("/settings")
+            ? { mailer_autoconfirm: false }
+            : {
+                id: "supa-u1",
+                email: "u1@example.com",
+                email_confirmed_at: "2026-12-20T00:00:00.000Z",
+                identities: EMAIL_IDENTITY,
+                user_metadata,
+              },
+        ),
+    });
+    expect(await verifier.verifyAccessToken("hdr.valid.sig")).toMatchObject({ displayName });
+  });
+
   it("trusts an email from Microsoft only when Microsoft says who owns it", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     log.mockClear();

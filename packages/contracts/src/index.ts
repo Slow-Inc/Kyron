@@ -206,6 +206,9 @@ export const UpdateTaskRequestSchema = z.object({
 /** How the API's 409 starts when a save is based on an old version of an item. */
 export const STALE_ITEM = "Stale";
 
+/** The longest name that a person can give when they register. */
+export const MAX_DISPLAY_NAME_LENGTH = 80;
+
 /** The version that the reader saw before deleting an item. */
 export const DeleteItemQuerySchema = z
   .object({ version: z.coerce.number().int().positive() })

@@ -1,7 +1,6 @@
 import { PGlite } from "@electric-sql/pglite";
 import { expect, it } from "vitest";
-import { findOrCreateUser } from "./access.ts";
-
+import { findOrCreateUser, openUserAccount } from "./access.ts";
 import { applyMigrations, type SqlExecutor } from "./migrate.ts";
 
 it("saves an email without the spaces around it", async () => {
@@ -63,6 +62,31 @@ it("saves the email of a new account in lower case, whoever asks", async () => {
     const made = await findOrCreateUser(db, "Later@Example.com");
     expect(made).toMatchObject({ email: "later@example.com", displayName: "later" });
     expect(await findOrCreateUser(db, "LATER@example.com")).toEqual(made);
+  } finally {
+    await db.close();
+  }
+});
+
+it("answers with the name that was saved when two first sign-ins come at once", async () => {
+  const db = new PGlite();
+  try {
+    await applyMigrations(db);
+    let hasOtherSignIn = false;
+    const opened = await openUserAccount(
+      {
+        query: async (sql: string, params?: unknown[]) => {
+          if (sql.startsWith("UPDATE users")) {
+            hasOtherSignIn = true;
+            await db.exec("UPDATE users SET display_name = 'First'");
+          }
+          return db.query(sql, params);
+        },
+      } as unknown as SqlExecutor,
+      "pim@example.com",
+      "Second",
+    );
+    expect(hasOtherSignIn).toBe(true);
+    expect(opened.displayName).toBe("First");
   } finally {
     await db.close();
   }

@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { type ProviderId, ProviderIdSchema } from "@kyron/contracts";
+import { MAX_DISPLAY_NAME_LENGTH, type ProviderId, ProviderIdSchema } from "@kyron/contracts";
 import { findUserByEmail, resolveUserByIdentity, type SqlExecutor } from "@kyron/database";
 import type { FastifyRequest } from "fastify";
 
@@ -20,14 +20,12 @@ export interface SupabaseAuthVerifierOptions {
   fetchImpl?: typeof fetch;
 }
 
-const MAX_NAME_LENGTH = 80;
-
 function readDisplayName(metadata: unknown): string {
   const { full_name, name } = (metadata ?? {}) as { full_name?: unknown; name?: unknown };
   const chosen = [full_name, name].find((value) => typeof value === "string" && value.trim());
   // Control and direction characters could make a name look like another text.
   const text = String(chosen ?? "").replace(/[\p{Cc}\p{Cf}\s]+/gu, " ");
-  return [...text.trim()].slice(0, MAX_NAME_LENGTH).join("").trim();
+  return [...text.trim()].slice(0, MAX_DISPLAY_NAME_LENGTH).join("").trim();
 }
 
 const SIGN_IN_SERVICES = ["email", "google", "azure", "github"];
@@ -66,7 +64,6 @@ export function createSupabaseAuthVerifier(
 ): SupabaseAuthVerifier {
   const baseUrl = options.supabaseUrl.replace(/\/+$/, "");
   const fetchFn = options.fetchImpl ?? fetch;
-  let emailsCheckedUntil = 0;
 
   /**
    * An account belongs to whoever confirms its email. When Supabase skips that step, a confirmed
@@ -74,7 +71,6 @@ export function createSupabaseAuthVerifier(
    * because Supabase then still joins the account of another service to one with the same email.
    */
   const confirmsEmails = async (): Promise<boolean> => {
-    if (Date.now() < emailsCheckedUntil) return true;
     const res = await fetchFn(`${baseUrl}/auth/v1/settings`, {
       headers: { apikey: options.publishableKey },
       signal: AbortSignal.timeout(5_000),
@@ -87,7 +83,6 @@ export function createSupabaseAuthVerifier(
       );
       return false;
     }
-    emailsCheckedUntil = Date.now() + 60_000;
     return true;
   };
 

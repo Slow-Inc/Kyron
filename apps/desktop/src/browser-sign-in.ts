@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 /** The page of the web app that takes the answer of Google, Microsoft or GitHub. */
 const ANSWER_PATH = "/oauth/supabase/callback";
 const ANSWER_PARTS = ["code", "error", "error_code"];
+/** Longer than the five minutes that Supabase gives a person, so that its refusal still arrives. */
 const WAIT_MS = 10 * 60_000;
 
 const DONE_PAGE = `<!doctype html><html lang="th"><meta charset="utf-8"><title>KYRON</title>

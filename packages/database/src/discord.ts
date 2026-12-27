@@ -121,29 +121,34 @@ export async function connectDiscordChannel(
 }
 
 /** Keeps the project's Discord label true once its last channel is gone. */
-async function closeDiscordWithoutChannels(tx: SqlExecutor, projectId: string): Promise<void> {
-  await tx.query(
+async function closeDiscordWithoutChannels(tx: SqlExecutor, projectId: string): Promise<boolean> {
+  const closed = await tx.query(
     `UPDATE integrations SET status = 'disconnected', updated_at = now()
      WHERE project_id = $1 AND provider = 'discord'
-       AND NOT EXISTS (SELECT 1 FROM discord_channel_bindings WHERE project_id = $1)`,
+       AND NOT EXISTS (SELECT 1 FROM discord_channel_bindings WHERE project_id = $1)
+     RETURNING id`,
     [projectId],
   );
+  return closed.rows.length > 0;
 }
 
-/** Returns false when the channel is not connected to a project that this person leads. */
+/**
+ * Returns null when the channel is not connected to a project that this person leads. Without any
+ * channel left, the project also gets no scheduling cards.
+ */
 export async function disconnectDiscordChannel(
   db: SqlExecutor,
   userId: string,
   channelId: string,
-): Promise<boolean> {
+): Promise<{ wasLastChannel: boolean } | null> {
   return withUserContext(db, userId, async (tx) => {
     const result = await tx.query<{ project_id: string }>(
       `DELETE FROM discord_channel_bindings WHERE channel_id = $1 RETURNING project_id`,
       [channelId],
     );
     const removed = result.rows[0];
-    if (removed) await closeDiscordWithoutChannels(tx, removed.project_id);
-    return removed !== undefined;
+    if (!removed) return null;
+    return { wasLastChannel: await closeDiscordWithoutChannels(tx, removed.project_id) };
   });
 }
 

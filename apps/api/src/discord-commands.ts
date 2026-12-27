@@ -109,9 +109,17 @@ export async function runDiscordCommand(
   if (!user) return LINK_FIRST;
 
   if (command.name === "disconnect") {
-    return (await disconnectDiscordChannel(db, user.id, channel.channelId))
-      ? notice("success", "ยกเลิกการผูกห้องแล้ว", "KYRON จะไม่ตอบคำถามเรื่องโครงการในห้องนี้")
-      : notice("warning", "ไม่มีการผูกให้ยกเลิก", "ห้องนี้ไม่ได้ผูกกับโครงการที่คุณเป็น Owner หรือ Maintainer");
+    const disconnected = await disconnectDiscordChannel(db, user.id, channel.channelId);
+    if (!disconnected) {
+      return notice("warning", "ไม่มีการผูกให้ยกเลิก", "ห้องนี้ไม่ได้ผูกกับโครงการที่คุณเป็น Owner หรือ Maintainer");
+    }
+    return notice(
+      "success",
+      "ยกเลิกการผูกห้องแล้ว",
+      disconnected.wasLastChannel
+        ? "KYRON จะไม่ตอบคำถามเรื่องโครงการในห้องนี้ โครงการไม่เหลือห้องที่ผูกไว้ การ์ดนัดหมายใน Discord จึงหยุดทำงานด้วย"
+        : "KYRON จะไม่ตอบคำถามเรื่องโครงการในห้องนี้",
+    );
   }
 
   try {

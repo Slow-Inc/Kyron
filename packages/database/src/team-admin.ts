@@ -1,16 +1,18 @@
 import { randomUUID } from "node:crypto";
 import {
+  type AddTeamMemberRequest,
   type AssignTeamMemberRequest,
   type IntegrationHealthItem,
   IntegrationHealthItemSchema,
   type IntegrationHealthStatus,
+  type ProjectRole,
   type ProviderId,
   type TeamAdminOverview,
   TeamAdminOverviewSchema,
   type TeamMemberSummary,
   TeamMemberSummarySchema,
 } from "@kyron/contracts";
-import { AccessDeniedError, ValidationError } from "./access.ts";
+import { AccessDeniedError, ConflictError, findOrCreateUser, ValidationError } from "./access.ts";
 import { type SqlExecutor, withUserContext } from "./migrate.ts";
 import { lockProject } from "./project-helpers.ts";
 
@@ -177,6 +179,75 @@ export async function listTeamAndIntegrationHealth(
   });
 }
 
+function requireOwnerForOwnerRole(actorRole: ProjectRole, role: ProjectRole): void {
+  if (role === "owner" && actorRole !== "owner") {
+    throw new AccessDeniedError("Only project owners can assign the owner role");
+  }
+}
+
+function mapTeamDbError(error: unknown, action: "assign" | "revoke"): never {
+  const isOurs =
+    error instanceof AccessDeniedError ||
+    error instanceof ConflictError ||
+    error instanceof ValidationError;
+  if (!isOurs && error instanceof Error && /row-level security/i.test(error.message)) {
+    throw new AccessDeniedError(`Only project owners or maintainers can ${action} team members`);
+  }
+  throw error;
+}
+
+/** Gives a person this role in the project, also after their access was removed. */
+async function saveMembership(
+  tx: SqlExecutor,
+  workspaceId: string,
+  projectId: string,
+  user: { id: string; email: string; displayName: string },
+  role: ProjectRole,
+): Promise<TeamMemberSummary> {
+  const saved = await tx.query<{ role: string; revoked_at: Date | string | null }>(
+    `INSERT INTO project_memberships (id, workspace_id, project_id, user_id, role, revoked_at)
+     VALUES ($1, $2, $3, $4, $5, NULL)
+     ON CONFLICT (project_id, user_id) DO UPDATE
+       SET role = EXCLUDED.role,
+           revoked_at = NULL
+     RETURNING role, revoked_at`,
+    [`mem-${randomUUID()}`, workspaceId, projectId, user.id, role],
+  );
+  const row = saved.rows[0];
+  if (!row) throw new AccessDeniedError("Unable to assign project member");
+  return mapMember({
+    user_id: user.id,
+    email: user.email,
+    display_name: user.displayName,
+    ...row,
+  });
+}
+
+/** Adds a person by email. Their account is made here when they have none yet. */
+export async function addTeamMember(
+  db: SqlExecutor,
+  actorUserId: string,
+  projectId: string,
+  input: AddTeamMemberRequest,
+): Promise<TeamMemberSummary> {
+  try {
+    return await withUserContext(db, actorUserId, async (tx) => {
+      const { workspaceId, role: actorRole } = await lockTeamAsManager(tx, projectId, actorUserId);
+      requireOwnerForOwnerRole(actorRole, input.role);
+      const user = await findOrCreateUser(tx, input.email);
+      const active = await tx.query(
+        `SELECT 1 FROM project_memberships
+         WHERE project_id = $1 AND user_id = $2 AND revoked_at IS NULL`,
+        [projectId, user.id],
+      );
+      if (active.rows.length > 0) throw new ConflictError("This person is in the project already");
+      return saveMembership(tx, workspaceId, projectId, user, input.role);
+    });
+  } catch (error: unknown) {
+    mapTeamDbError(error, "assign");
+  }
+}
+
 export async function assignOrUpdateTeamMember(
   db: SqlExecutor,
   actorUserId: string,
@@ -186,10 +257,7 @@ export async function assignOrUpdateTeamMember(
   try {
     return await withUserContext(db, actorUserId, async (tx) => {
       const { workspaceId, role: actorRole } = await lockTeamAsManager(tx, projectId, actorUserId);
-
-      if (input.role === "owner" && actorRole !== "owner") {
-        throw new AccessDeniedError("Only project owners can assign the owner role");
-      }
+      requireOwnerForOwnerRole(actorRole, input.role);
 
       const existingTarget = await tx.query<{ role: string }>(
         `SELECT role FROM project_memberships
@@ -220,34 +288,15 @@ export async function assignOrUpdateTeamMember(
         throw new ValidationError(`User not found: ${input.userId}`);
       }
 
-      const id = `mem-${randomUUID()}`;
-      const upserted = await tx.query<{ role: string; revoked_at: Date | string | null }>(
-        `INSERT INTO project_memberships (id, workspace_id, project_id, user_id, role, revoked_at)
-         VALUES ($1, $2, $3, $4, $5, NULL)
-         ON CONFLICT (project_id, user_id) DO UPDATE
-           SET role = EXCLUDED.role,
-               revoked_at = NULL
-         RETURNING role, revoked_at`,
-        [id, workspaceId, projectId, input.userId, input.role],
-      );
-      const row = upserted.rows[0];
-      if (!row) throw new AccessDeniedError("Unable to assign project member");
-
-      return mapMember({
-        user_id: targetUser.id,
+      const user = {
+        id: targetUser.id,
         email: targetUser.email,
-        display_name: targetUser.display_name,
-        role: row.role,
-        revoked_at: row.revoked_at,
-      });
+        displayName: targetUser.display_name,
+      };
+      return saveMembership(tx, workspaceId, projectId, user, input.role);
     });
   } catch (error: unknown) {
-    if (error instanceof AccessDeniedError || error instanceof ValidationError) throw error;
-    const message = error instanceof Error ? error.message : "";
-    if (/row-level security/i.test(message)) {
-      throw new AccessDeniedError("Only project owners or maintainers can assign team members");
-    }
-    throw error;
+    mapTeamDbError(error, "assign");
   }
 }
 
@@ -293,11 +342,6 @@ export async function revokeTeamMember(
       return revoked.rows.length > 0;
     });
   } catch (error: unknown) {
-    if (error instanceof AccessDeniedError || error instanceof ValidationError) throw error;
-    const message = error instanceof Error ? error.message : "";
-    if (/row-level security/i.test(message)) {
-      throw new AccessDeniedError("Only project owners or maintainers can revoke team members");
-    }
-    throw error;
+    mapTeamDbError(error, "revoke");
   }
 }

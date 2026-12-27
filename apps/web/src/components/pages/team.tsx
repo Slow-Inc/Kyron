@@ -1,4 +1,5 @@
-import type { ProjectRole } from "@kyron/contracts";
+import { type ProjectRole, ProjectRoleSchema } from "@kyron/contracts";
+import { AddForm } from "../add-form";
 import { HEALTH_STATUS, REVOKED } from "../statuses";
 import {
   Button,
@@ -12,10 +13,16 @@ import {
 } from "../ui";
 import type { ProjectPageProps } from "../use-workspace";
 
+const PROJECT_ROLES = ProjectRoleSchema.options;
+
 export function TeamPage({ workspace, project, views }: ProjectPageProps) {
   const { sessionUserId, isManager, providerLabel, saveChange } = workspace;
   const { runAction, confirmProps, busy } = workspace;
   const { teamAdmin } = views;
+  // Only an owner can make another owner.
+  const roleChoices = PROJECT_ROLES.filter(
+    (role) => role !== "owner" || project.role === "owner",
+  ).map((role) => ({ value: role, label: role }));
 
   const updateRole = (userId: string, role: ProjectRole) =>
     saveChange(
@@ -42,6 +49,28 @@ export function TeamPage({ workspace, project, views }: ProjectPageProps) {
     <>
       <section className="space-y-3">
         <SectionTitle>สมาชิกโครงการ ({teamAdmin.members.length})</SectionTitle>
+        {isManager && (
+          <AddForm
+            workspace={workspace}
+            name="member"
+            label="เพิ่มสมาชิก"
+            hint="ระบบไม่ส่งอีเมลเชิญ กรุณาแจ้งให้เข้าสู่ระบบด้วยอีเมลนี้ เพิ่มไว้ก่อนได้ แต่คนที่ยังไม่มีบัญชีเข้าสู่ระบบต้องให้ผู้ดูแลระบบสร้างให้"
+            start={{ role: "member" }}
+            fields={({ text, choose }) => (
+              <>
+                {text("email", "อีเมล", { isEmail: true, required: true })}
+                {choose("role", "บทบาท", roleChoices, { required: true })}
+              </>
+            )}
+            toRequest={({ email = "", role }) => ({ path: "team/members", body: { email, role } })}
+            saved="เพิ่มสมาชิกแล้ว"
+            reasons={{
+              400: "อีเมลนี้ไม่ถูกต้อง กรุณาตรวจแล้วลองใหม่",
+              403: "บัญชีนี้ไม่มีสิทธิ์เพิ่มสมาชิกด้วยบทบาทนี้",
+              409: "อีเมลนี้อยู่ในโครงการแล้ว เปลี่ยนบทบาทได้ในรายชื่อ เฉพาะคนที่คุณมีสิทธิ์เปลี่ยน",
+            }}
+          />
+        )}
         <PanelList>
           {teamAdmin.members.map((member) => (
             <li
@@ -73,10 +102,11 @@ export function TeamPage({ workspace, project, views }: ProjectPageProps) {
                         }}
                         className={fieldClass}
                       >
-                        {project.role === "owner" && <option value="owner">owner</option>}
-                        <option value="maintainer">maintainer</option>
-                        <option value="member">member</option>
-                        <option value="viewer">viewer</option>
+                        {roleChoices.map(({ value, label }) => (
+                          <option key={value} value={value}>
+                            {label}
+                          </option>
+                        ))}
                       </select>
                     </div>
                     {member.status === "active" && (

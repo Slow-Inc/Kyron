@@ -1028,6 +1028,93 @@ describe("adding data", () => {
     });
   });
 
+  it("adds a person by email, and shows them in the list", async () => {
+    const team = api["GET /team/admin"] as { members: object[] };
+    api["POST /team/members"] = () => {
+      const added = { userId: "u9", displayName: "pim", role: "viewer", status: "active" };
+      api["GET /team/admin"] = {
+        ...team,
+        members: [...team.members, { ...added, email: "pim@example.com" }],
+      };
+      return Response.json({ member: {} }, { status: 201 });
+    };
+    await signIn("team");
+    await click(button("เพิ่มสมาชิก", main()));
+    expect(form()?.textContent).toContain("ไม่ส่งอีเมลเชิญ");
+    expect(form()?.textContent).toContain("ต้องให้ผู้ดูแลระบบสร้างให้");
+    expect(main().querySelector<HTMLInputElement>("#member-email")?.inputMode).toBe("email");
+    expect(main().querySelector<HTMLSelectElement>("#member-role")?.value).toBe("member");
+    await fill("#member-email", "pim@example.com");
+    await fill("#member-role", "viewer");
+    await submit();
+    expect(sent("/projects/p1/team/members")).toEqual({ email: "pim@example.com", role: "viewer" });
+    expect(document.body.textContent).toContain("เพิ่มสมาชิกแล้ว");
+    expect(main().textContent).toContain("pim@example.com");
+    expect(form()).toBeNull();
+  });
+
+  it("says why a person was not added, and keeps the email", async () => {
+    await signIn("team");
+    await click(button("เพิ่มสมาชิก", main()));
+    // With the type email the browser stops the form with its own message, which may be in another
+    // language.
+    expect(main().querySelector<HTMLInputElement>("#member-email")?.type).toBe("text");
+    await fill("#member-email", "dev@");
+    expect(main().querySelector("form")?.checkValidity()).toBe(true);
+    api["POST /team/members"] = () => Response.json({ error: "x" }, { status: 400 });
+    await submit();
+    expect(sent("/projects/p1/team/members")).toEqual({ email: "dev@", role: "member" });
+    expect(document.querySelector("[role=alert]")?.textContent).toContain("อีเมลนี้ไม่ถูกต้อง");
+    await fill("#member-email", "dev@example.com");
+    for (const [status, reason] of [
+      [400, "อีเมลนี้ไม่ถูกต้อง"],
+      [403, "ไม่มีสิทธิ์เพิ่มสมาชิก"],
+      [409, "เฉพาะคนที่คุณมีสิทธิ์เปลี่ยน"],
+    ] as const) {
+      api["POST /team/members"] = () => Response.json({ error: "x" }, { status });
+      await submit();
+      expect(document.querySelector("[role=alert]")?.textContent).toContain(reason);
+      expect(main().querySelector<HTMLInputElement>("#member-email")?.value).toBe(
+        "dev@example.com",
+      );
+    }
+  });
+
+  it("lets a member or a viewer add nobody", async () => {
+    api["GET /team/admin"] = () => Response.json({ error: "Forbidden" }, { status: 403 });
+    for (const role of ["member", "viewer"]) {
+      api["GET /projects/p1"] = { project: { ...PROJECT, role } };
+      await signIn("team");
+      expect(main().textContent, role).toContain("บัญชีนี้ไม่มีสิทธิ์จัดการทีม");
+      expect(main().querySelector("[data-add-button], form"), role).toBeNull();
+      await resetShell();
+    }
+  });
+
+  it("offers no form to a member, even when the API sends the list of the team", async () => {
+    const project = { ...PROJECT, role: "member" };
+    api["GET /projects"] = { projects: [project] };
+    api["GET /projects/p1"] = { project };
+    await signIn("team");
+    expect(main().textContent).toContain("สมาชิกโครงการ (");
+    expect(main().querySelector("[data-add-button], form")).toBeNull();
+  });
+
+  it("offers the owner role to owners only", async () => {
+    for (const role of ["owner", "maintainer"]) {
+      const project = { ...PROJECT, role };
+      api["GET /projects"] = { projects: [project] };
+      api["GET /projects/p1"] = { project };
+      await signIn("team");
+      await click(button("เพิ่มสมาชิก", main()));
+      const everyone = ["maintainer", "member", "viewer"];
+      const expected = role === "owner" ? ["owner", ...everyone] : everyone;
+      expect(options("#member-role")).toEqual(expected);
+      expect(options("select[aria-label='เปลี่ยนบทบาทของ Dev']")).toEqual(expected);
+      await resetShell();
+    }
+  });
+
   it("adds a task under a main task of the chosen feature only", async () => {
     api["GET /progress"] = {
       ...(api["GET /progress"] as object),

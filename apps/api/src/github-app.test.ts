@@ -1,7 +1,10 @@
 import { createVerify, generateKeyPairSync } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { GitHubRepoBinding } from "@kyron/contracts";
 import { describe, expect, it } from "vitest";
-import { createGitHubApp } from "./github-app.ts";
+import { connectGitHub, createGitHubApp } from "./github-app.ts";
 
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const REPO = { id: 7, full_name: "team/app", private: true };
@@ -282,5 +285,23 @@ describe("reading a repository", () => {
     const error = await app.syncSource.fetchPage(BINDING, "pr", 1).catch((e: Error) => e);
     expect(error).toMatchObject({ name: "GitHubAccessRemoved" });
     expect(String(error)).not.toMatch(/Bearer|short-lived/);
+  });
+});
+
+describe("the settings of the GitHub App", () => {
+  it("accept an RSA key only, and say which setting is wrong", () => {
+    const folder = mkdtempSync(join(tmpdir(), "kyron-key-"));
+    const connect = (key: typeof privateKey) => {
+      const path = join(folder, "key.pem");
+      writeFileSync(path, key.export({ type: "pkcs8", format: "pem" }));
+      return connectGitHub({ GITHUB_APP_ID: "9", GITHUB_APP_PRIVATE_KEY_PATH: path }, "Worker");
+    };
+    try {
+      expect(connect(privateKey)).toBeDefined();
+      const other = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey;
+      expect(() => connect(other)).toThrow(/GITHUB_APP_PRIVATE_KEY_PATH/);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 });

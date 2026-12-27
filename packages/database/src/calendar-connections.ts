@@ -100,6 +100,15 @@ function mapSummary(row: CalendarConnectionRow): CalendarConnectionSummary {
   });
 }
 
+/** Null when the tokens were stored with another secret. */
+function tryDecryptCalendarTokens(stored: string, secret: string): StoredCalendarTokens | null {
+  try {
+    return decryptCalendarTokens(stored, secret);
+  } catch {
+    return null;
+  }
+}
+
 export function validateMinimalGoogleCalendarScopes(scopes: readonly string[]): string[] {
   const normalized = Array.from(new Set(scopes.map((s) => s.trim()).filter(Boolean)));
   if (normalized.length === 0) {
@@ -118,12 +127,18 @@ export function validateMinimalGoogleCalendarScopes(scopes: readonly string[]): 
   return normalized;
 }
 
+/**
+ * `replaced` is the permission of another account that this connection took the place of, for the
+ * caller to give back. For the same account it is null: Google withdraws all permissions of an
+ * account together, so giving the old one back would end the new one.
+ */
 export async function connectGoogleCalendar(
   db: SqlExecutor,
   userId: string,
   input: ConnectGoogleCalendarRequest,
   encryptionSecret: string,
-): Promise<CalendarConnectionSummary> {
+): Promise<{ connection: CalendarConnectionSummary; replaced: StoredCalendarTokens | null }> {
+  const accountEmail = input.accountEmail.trim().toLowerCase();
   const scopes = validateMinimalGoogleCalendarScopes(input.scopes);
   const encryptedTokens = encryptCalendarTokens(
     {
@@ -136,6 +151,17 @@ export async function connectGoogleCalendar(
 
   return withUserContext(db, userId, async (tx) => {
     const id = `cal-${randomUUID()}`;
+    // Two connections of one person take turns, also the first two, when there is no row to lock.
+    // So each one sees the permission that it replaces.
+    await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
+      `kyron:calendar:${userId}`,
+    ]);
+    const previous = await tx.query<{ account_email: string; encrypted_tokens: string }>(
+      `SELECT account_email, encrypted_tokens FROM calendar_connections
+       WHERE user_id = $1 AND provider = 'google_calendar'
+       FOR UPDATE`,
+      [userId],
+    );
     const result = await tx.query<CalendarConnectionRow>(
       `INSERT INTO calendar_connections
          (id, user_id, provider, account_email, scopes, encrypted_tokens, status, connected_at, revoked_at)
@@ -148,11 +174,18 @@ export async function connectGoogleCalendar(
            connected_at = now(),
            revoked_at = NULL
        RETURNING id, user_id, provider, account_email, scopes, encrypted_tokens, status, connected_at, revoked_at`,
-      [id, userId, input.accountEmail.trim().toLowerCase(), scopes, encryptedTokens],
+      [id, userId, accountEmail, scopes, encryptedTokens],
     );
     const row = result.rows[0];
     if (!row) throw new AccessDeniedError("Unable to store Google Calendar connection");
-    return mapSummary(row);
+    const old = previous.rows[0];
+    const isReplaced = old && old.account_email !== accountEmail;
+    return {
+      connection: mapSummary(row),
+      replaced: isReplaced
+        ? tryDecryptCalendarTokens(old.encrypted_tokens, encryptionSecret)
+        : null,
+    };
   });
 }
 
@@ -180,6 +213,8 @@ export async function assertActiveCalendarCredentials(
   provider: "google_calendar" | "outlook_calendar" = "google_calendar",
   refresh?: CalendarTokenRefresher,
   now: () => Date = () => new Date(),
+  /** Asks the calendar service also while the token still works, to learn about the permission. */
+  mustAsk = false,
 ): Promise<{ connection: CalendarConnectionSummary; tokens: StoredCalendarTokens }> {
   const active = await withUserContext(db, userId, async (tx) => {
     const result = await tx.query<CalendarConnectionRow>(
@@ -197,8 +232,16 @@ export async function assertActiveCalendarCredentials(
   });
   const { connection, tokens, stored } = active;
   const { expiresAt } = tokens;
-  if (!refresh || !expiresAt || Date.parse(expiresAt) - REFRESH_MARGIN_MS > now().getTime()) {
+  // Without an end time nobody knows whether the token still works.
+  const isFresh =
+    expiresAt !== undefined && Date.parse(expiresAt) - REFRESH_MARGIN_MS > now().getTime();
+  if (!refresh || (isFresh && !mustAsk)) {
     return { connection, tokens };
+  }
+  const hasEnded = expiresAt !== undefined && Date.parse(expiresAt) <= now().getTime();
+  if (!tokens.refreshToken && !hasEnded) {
+    // Google cannot be asked, so nobody knows. Connecting again repairs it.
+    throw new CalendarUnavailableError("Calendar access cannot be renewed");
   }
 
   const renewed = await refresh(tokens).catch((cause: unknown) => {

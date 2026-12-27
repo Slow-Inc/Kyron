@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { PROVIDER_CATALOG } from "@kyron/contracts";
+import { PROVIDER_CATALOG, type Task } from "@kyron/contracts";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -835,9 +835,15 @@ describe("adding data", () => {
         ...(api["GET /progress"] as object),
         features: [FEATURE, { ...FEATURE, featureId: "f2", title: "Billing" }],
       };
+      const { tasks } = api["GET /tasks"] as { tasks: Task[] };
+      const other = { ...(tasks[0] as Task), id: "t9", title: "Other main task" };
+      api["GET /tasks"] = { tasks: [...tasks, other] };
       await openFeature();
-      await click(button("แก้ไขงาน", main()));
+      await click(main().querySelector<HTMLElement>('[aria-label="แก้ไขงาน Task t2"]') ?? undefined);
+      expect(options("#edit-t2-parentTaskId")).toContain("Other main task");
+      await click(main().querySelector<HTMLElement>('[aria-label="แก้ไขงาน Task t1"]') ?? undefined);
       expect(options("#edit-t1-parentTaskId")).toEqual(["ไม่มี เป็นงานหลัก"]);
+      expect(main().textContent).toContain("งานนี้มีงานย่อย จึงเป็นงานหลักเท่านั้น");
       await fill("#edit-t1-featureId", "f2");
       await submit();
       expect(patched("/tasks/t1")).toEqual({ version: 1, featureId: "f2" });
@@ -879,6 +885,17 @@ describe("adding data", () => {
       expect(document.body.textContent).toContain('ลบฟีเจอร์ "Sign-in" แล้ว');
       expect(main().textContent).not.toContain("Old text");
       expect(document.activeElement).toBe(main());
+    });
+
+    it("deletes an API plan, and says that its evidence goes with it", async () => {
+      api["DELETE /api-plans/a1"] = { deleted: true };
+      await signIn("api");
+      await click(button("ลบแผน API", main()));
+      expect(question().textContent).toContain("GET /v1/me");
+      expect(question().textContent).toContain("หลักฐานความพร้อมของแผนนี้จะถูกลบไปด้วย");
+      expect(calls("DELETE /api-plans/a1")).toBe(0);
+      await confirm("ลบแผน API");
+      expect(calls("DELETE /api-plans/a1")).toBe(1);
     });
 
     it("names the subtasks that go with a task, and what a refusal means", async () => {

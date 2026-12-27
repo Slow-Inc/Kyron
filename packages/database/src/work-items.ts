@@ -366,29 +366,35 @@ export async function updateTask(
       );
       const row = updated.rows[0];
       if (!row) throw new ConflictError("Stale task version");
+      const changed = [{ ...row, previousOwnerId: current.owner_id }];
       if (row.feature_id !== current.feature_id) {
         // Subtasks stay in the feature of their main task.
-        await tx.query(
+        const subtasks = await tx.query<TaskRow>(
           `UPDATE tasks SET feature_id = $1, version = version + 1, updated_at = now()
-           WHERE parent_task_id = $2 AND project_id = $3`,
+           WHERE parent_task_id = $2 AND project_id = $3
+           RETURNING id, project_id, feature_id, parent_task_id, title, owner_id, status, weight, version`,
           [row.feature_id, taskId, projectId],
         );
+        changed.push(...subtasks.rows.map((item) => ({ ...item, previousOwnerId: item.owner_id })));
       }
-      await recordAuditAndOutbox(tx, {
-        eventId: `task:${row.id}:v${row.version}:updated`,
-        workspaceId,
-        projectId,
-        actorUserId: userId,
-        entityType: "task",
-        entityId: row.id,
-        action: "updated",
-        payload: {
-          previousOwnerId: current.owner_id,
-          ownerId: row.owner_id,
-          status: row.status,
-          version: row.version,
-        },
-      });
+      for (const item of changed) {
+        await recordAuditAndOutbox(tx, {
+          eventId: `task:${item.id}:v${item.version}:updated`,
+          workspaceId,
+          projectId,
+          actorUserId: userId,
+          entityType: "task",
+          entityId: item.id,
+          action: "updated",
+          payload: {
+            previousOwnerId: item.previousOwnerId,
+            ownerId: item.owner_id,
+            status: item.status,
+            version: item.version,
+            ...(item.id !== taskId && { movedWith: taskId }),
+          },
+        });
+      }
       return mapTask(row);
     });
   } catch (error) {

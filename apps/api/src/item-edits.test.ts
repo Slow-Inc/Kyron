@@ -21,10 +21,10 @@ describe("correcting and deleting work items (#141)", () => {
     const { tasks } = (await call("GET", "tasks")).json() as { tasks: Task[] };
     return tasks.find((item) => item.id === id);
   };
-  const deletions = async () => {
+  const recorded = async (action: string) => {
     const { events } = (await call("GET", "audit")).json() as { events: AuditEvent[] };
     return events
-      .filter((event) => event.action === "deleted")
+      .filter((event) => event.action === action)
       .map(({ entityType, entityId, actorUserId, payload }) => [
         entityType,
         entityId,
@@ -77,6 +77,15 @@ describe("correcting and deleting work items (#141)", () => {
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({ task: { featureId: "f2", parentTaskId: null, version: 2 } });
     expect(await task("t2")).toMatchObject({ featureId: "f2", parentTaskId: "t1", version: 2 });
+    expect(await recorded("updated")).toEqual([
+      ["task", "t1", "u1", { previousOwnerId: "u2", ownerId: "u2", status: "todo", version: 2 }],
+      [
+        "task",
+        "t2",
+        "u1",
+        { previousOwnerId: null, ownerId: null, status: "todo", version: 2, movedWith: "t1" },
+      ],
+    ]);
   });
 
   it("makes a subtask a main task, and puts a task under another one", async () => {
@@ -144,7 +153,7 @@ describe("correcting and deleting work items (#141)", () => {
       expect((await call("DELETE", path)).statusCode).toBe(404);
     }
     expect(await task("t2")).toBeUndefined();
-    expect(await deletions()).toEqual([
+    expect(await recorded("deleted")).toEqual([
       ["api_plan", "a1", "u1", { title: "GET /v1/me" }],
       ["feature", "f1", "u1", { title: "Sign-in" }],
       ["task", "t1", "u1", { title: "Main" }],
@@ -158,7 +167,7 @@ describe("correcting and deleting work items (#141)", () => {
     expect(tasks.map(({ id }) => id)).toEqual(["t3"]);
     const { plans } = (await call("GET", "api-plans")).json() as { plans: ApiEndpointPlan[] };
     expect(plans).toMatchObject([{ id: "a1", featureId: null }]);
-    expect(await deletions()).toEqual([
+    expect(await recorded("deleted")).toEqual([
       ["feature", "f1", "u1", { title: "Sign-in" }],
       ["task", "t1", "u1", { title: "Main", deletedWith: "f1" }],
       ["task", "t2", "u1", { title: "Part", deletedWith: "f1" }],

@@ -1,8 +1,8 @@
 import type { TaskStatus } from "@kyron/contracts";
 import { useRef, useState } from "react";
 import { isProjectEditor } from "../../lib/decision-approval";
-import { TaskActions } from "../feature-detail";
 import { UNCERTAINTY_LABELS, WORK_STATUS } from "../statuses";
+import { TaskActions } from "../task-actions";
 import { Button, EmptyState, Panel, SectionTitle, StatusBadge, Tag } from "../ui";
 import { type ProjectPageProps, readError } from "../use-workspace";
 import { TaskForm } from "../work-forms";

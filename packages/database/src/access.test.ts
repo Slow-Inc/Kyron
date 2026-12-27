@@ -85,15 +85,39 @@ it("refuses a second account differing only in capital letters and migrates exis
       INSERT INTO users (id, email, display_name, created_at) VALUES
         ('user-newer', 'dup@example.com', 'Newer', '2026-02-01'),
         ('user-oldest', 'Dup@Example.com', 'Oldest', '2026-01-01');
-      INSERT INTO project_memberships (id, workspace_id, project_id, user_id, role) VALUES
-        ('m-new', 'ws-1', 'p-1', 'user-newer', 'member');
+      INSERT INTO project_memberships (id, workspace_id, project_id, user_id, role, revoked_at) VALUES
+        ('m-old', 'ws-1', 'p-1', 'user-oldest', 'viewer', now()),
+        ('m-new', 'ws-1', 'p-1', 'user-newer', 'owner', NULL);
+      INSERT INTO calendar_connections (id, user_id, provider, account_email, scopes, encrypted_tokens, status, revoked_at) VALUES
+        ('cal-old', 'user-oldest', 'google_calendar', 'old@example.com', ARRAY['freebusy'], '', 'revoked', now()),
+        ('cal-new', 'user-newer', 'google_calendar', 'new@example.com', ARRAY['freebusy'], 'enc-tok', 'connected', NULL);
+      INSERT INTO documents (id, workspace_id, project_id, title, created_by) VALUES
+        ('doc-1', 'ws-1', 'p-1', 'Spec', 'user-newer');
+      INSERT INTO document_revisions (id, document_id, workspace_id, project_id, revision_number, filename, mime_type, size_bytes, sha256, content, uploaded_by, source_locator) VALUES
+        ('rev-1', 'doc-1', 'ws-1', 'p-1', 1, 'spec.md', 'text/markdown', 4, 'abc', 'body', 'user-newer', 'doc:doc-1#rev-1');
+      INSERT INTO decisions (id, workspace_id, project_id, decision_key, revision_number, title, decision, rationale, status, reviewer_id, created_by, effective_at) VALUES
+        ('dec-1', 'ws-1', 'p-1', 'k1', 1, 'T', 'D', 'R', 'confirmed', 'user-newer', 'user-newer', now());
     `);
     await db.exec(upSql);
     expect(await findOrCreateUser(db, "dup@example.com")).toMatchObject({ id: "user-oldest" });
-    const members = await db.query<{ user_id: string }>(
-      `SELECT user_id FROM project_memberships WHERE project_id = 'p-1'`,
+    const members = await db.query<{ user_id: string; role: string; revoked_at: unknown }>(
+      `SELECT user_id, role, revoked_at FROM project_memberships WHERE project_id = 'p-1'`,
     );
-    expect(members.rows).toEqual([{ user_id: "user-oldest" }]);
+    expect(members.rows).toEqual([{ user_id: "user-oldest", role: "owner", revoked_at: null }]);
+    const cal = await db.query<{ user_id: string; status: string; account_email: string }>(
+      `SELECT user_id, status, account_email FROM calendar_connections`,
+    );
+    expect(cal.rows).toEqual([
+      { user_id: "user-oldest", status: "connected", account_email: "new@example.com" },
+    ]);
+    const rev = await db.query<{ uploaded_by: string }>(
+      `SELECT uploaded_by FROM document_revisions WHERE id = 'rev-1'`,
+    );
+    expect(rev.rows).toEqual([{ uploaded_by: "user-oldest" }]);
+    const dec = await db.query<{ reviewer_id: string; created_by: string }>(
+      `SELECT reviewer_id, created_by FROM decisions WHERE id = 'dec-1'`,
+    );
+    expect(dec.rows).toEqual([{ reviewer_id: "user-oldest", created_by: "user-oldest" }]);
   } finally {
     await db.close();
   }

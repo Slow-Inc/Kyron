@@ -204,7 +204,7 @@ If it lists a KYRON object, look at the owner:
 
 The worker is a second process beside the API. It works through the recorded changes (`outbox_events`), sends scheduling cards again when Discord did not take them, and refreshes the bound GitHub repositories. Without it nothing is lost: people can still send a card or sync a repository by hand, and the recorded changes wait. It works with any PostgreSQL setup (local or hosted).
 
-1. Run `bun run db:migrate` first. The worker needs migration `0024_background_jobs`.
+1. Run `bun run db:migrate` first. The worker needs migrations `0024_background_jobs` and `0025_final_scheduling_cards`.
 2. Give it the same `DATABASE_URL` as the API. For the cards also set `DISCORD_BOT_TOKEN`, and for GitHub `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY_PATH`, with the same values as the API. It needs no session secret. It cannot use the local demo database, which belongs to one process.
 3. Start it from the root of the repository. Bun also reads `apps/api/.env`:
 

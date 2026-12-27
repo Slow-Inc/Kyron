@@ -2,6 +2,9 @@
 -- If accounts whose email differs only in letter case already exist, merge newer duplicates
 -- into the oldest account (matching findUserByEmail's rule) before adding the unique index.
 
+ALTER TABLE document_revisions DISABLE TRIGGER document_revisions_immutability_trg;
+ALTER TABLE decisions DISABLE TRIGGER decisions_immutability_trg;
+
 DO $$
 DECLARE
   dup_group RECORD;
@@ -27,15 +30,30 @@ BEGIN
         AND id <> keeper_id
       ORDER BY created_at ASC, id ASC
     LOOP
-      -- Project memberships: if keeper already has a row for the same project, keep active over revoked.
+      -- Project memberships: preserve active access and highest role when both rows exist.
       UPDATE project_memberships keeper_pm
-      SET revoked_at = NULL
+      SET role = CASE
+            WHEN keeper_pm.revoked_at IS NOT NULL AND dup_pm.revoked_at IS NULL THEN dup_pm.role
+            WHEN keeper_pm.revoked_at IS NULL AND dup_pm.revoked_at IS NULL THEN
+              CASE LEAST(
+                CASE keeper_pm.role WHEN 'owner' THEN 1 WHEN 'maintainer' THEN 2 WHEN 'member' THEN 3 ELSE 4 END,
+                CASE dup_pm.role WHEN 'owner' THEN 1 WHEN 'maintainer' THEN 2 WHEN 'member' THEN 3 ELSE 4 END
+              )
+                WHEN 1 THEN 'owner'
+                WHEN 2 THEN 'maintainer'
+                WHEN 3 THEN 'member'
+                ELSE 'viewer'
+              END
+            ELSE keeper_pm.role
+          END,
+          revoked_at = CASE
+            WHEN keeper_pm.revoked_at IS NULL OR dup_pm.revoked_at IS NULL THEN NULL
+            ELSE keeper_pm.revoked_at
+          END
       FROM project_memberships dup_pm
       WHERE keeper_pm.user_id = keeper_id
         AND dup_pm.user_id = dup_user.id
-        AND keeper_pm.project_id = dup_pm.project_id
-        AND keeper_pm.revoked_at IS NOT NULL
-        AND dup_pm.revoked_at IS NULL;
+        AND keeper_pm.project_id = dup_pm.project_id;
 
       DELETE FROM project_memberships dup_pm
       USING project_memberships keeper_pm
@@ -45,7 +63,21 @@ BEGIN
 
       UPDATE project_memberships SET user_id = keeper_id WHERE user_id = dup_user.id;
 
-      -- Calendar connections: unique on (user_id, provider).
+      -- Calendar connections: unique on (user_id, provider); preserve an active connection over a revoked one.
+      UPDATE calendar_connections keeper_cc
+      SET account_email = dup_cc.account_email,
+          scopes = dup_cc.scopes,
+          encrypted_tokens = dup_cc.encrypted_tokens,
+          status = dup_cc.status,
+          connected_at = dup_cc.connected_at,
+          revoked_at = dup_cc.revoked_at
+      FROM calendar_connections dup_cc
+      WHERE keeper_cc.user_id = keeper_id
+        AND dup_cc.user_id = dup_user.id
+        AND keeper_cc.provider = dup_cc.provider
+        AND keeper_cc.status <> 'connected'
+        AND dup_cc.status = 'connected';
+
       DELETE FROM calendar_connections dup_cc
       USING calendar_connections keeper_cc
       WHERE dup_cc.user_id = dup_user.id
@@ -107,5 +139,8 @@ BEGIN
     END LOOP;
   END LOOP;
 END $$;
+
+ALTER TABLE document_revisions ENABLE TRIGGER document_revisions_immutability_trg;
+ALTER TABLE decisions ENABLE TRIGGER decisions_immutability_trg;
 
 CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_uidx ON users (lower(email));

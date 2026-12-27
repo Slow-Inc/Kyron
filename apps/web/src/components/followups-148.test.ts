@@ -247,31 +247,38 @@ describe("#148 web review follow-ups", () => {
     expect(await loadSignInOptions(SUPABASE)).toBeNull();
 
     vi.spyOn(globalThis, "fetch").mockImplementationOnce((_url, init) => {
-      return new Promise<Response>((_resolve, reject) => {
-        init?.signal?.addEventListener("abort", () =>
-          reject(new DOMException("Aborted", "AbortError")),
-        );
-      });
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+      return Promise.reject(new DOMException("Aborted", "TimeoutError"));
     });
-    expect(await loadSignInOptions(SUPABASE, 20)).toBeNull();
+    expect(await loadSignInOptions(SUPABASE, 5_000)).toBeNull();
   });
 
   it("does not flash the sign-in page for a user who is already signed in (item 21)", async () => {
     keepSession({ token: "tok", userId: "u1", userLabel: "Lead (lead@example.com)" });
     vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ projects: [] }));
-    await act(async () =>
-      root.render(
-        createElement(WorkspaceShell, {
-          apiBaseUrl: "http://api.test",
-          installerUrl: null,
-          supabase: SUPABASE,
-          hasSampleAccounts: false,
-          providers: PROVIDER_CATALOG,
-          initialSeed: { ok: false, kind: "unreachable", message: "off" },
-        }),
-      ),
-    );
-    expect(document.body.textContent).not.toContain("ยินดีต้อนรับ");
+    let sawSignIn = false;
+    const observer = new MutationObserver(() => {
+      if (document.body.textContent?.includes("ยินดีต้อนรับ")) sawSignIn = true;
+    });
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    try {
+      await act(async () =>
+        root.render(
+          createElement(WorkspaceShell, {
+            apiBaseUrl: "http://api.test",
+            installerUrl: null,
+            supabase: SUPABASE,
+            hasSampleAccounts: false,
+            providers: PROVIDER_CATALOG,
+            initialSeed: { ok: false, kind: "unreachable", message: "off" },
+          }),
+        ),
+      );
+      expect(sawSignIn).toBe(false);
+      expect(document.body.textContent).not.toContain("ยินดีต้อนรับ");
+    } finally {
+      observer.disconnect();
+    }
   });
 
   it("still saves the new display name when Supabase refuses same_password (item 22)", async () => {

@@ -315,15 +315,20 @@ describe("desktop app", () => {
       }
     });
 
-    it("ignores unreadable URLs and paths other than /auth/v1/authorize", async () => {
+    it("ignores unreadable URLs, non-http schemes, and paths other than /auth/v1/authorize", async () => {
       const window = await start();
       expect(window.go("not a valid url")).toBe(true);
+      expect(
+        window.go(
+          `ms-settings://x/auth/v1/authorize?redirect_to=${encodeURIComponent(`${SERVER}/oauth/supabase/callback`)}`,
+        ),
+      ).toBe(true);
       expect(
         window.go(
           `https://auth.example.com/other/path?redirect_to=${encodeURIComponent(`${SERVER}/oauth/supabase/callback`)}`,
         ),
       ).toBe(true);
-      // Neither should have been rewritten to a local 127.0.0.1 callback receiver.
+      // None should have been rewritten to a local 127.0.0.1 callback receiver.
       expect(
         openedUrls().every(
           (u) => !u.searchParams.get("redirect_to")?.startsWith("http://127.0.0.1:"),

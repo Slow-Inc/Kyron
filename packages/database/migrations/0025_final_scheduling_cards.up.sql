@@ -50,7 +50,7 @@ SET search_path = public
 AS $$
   UPDATE scheduling_deliveries
   SET status = CASE WHEN p_error IS NULL THEN 'delivered' ELSE 'failed' END,
-      is_final = (p_error IS NOT NULL AND COALESCE(p_is_final, false)),
+      is_final = (p_error IS NOT NULL AND p_is_final IS TRUE),
       external_message_id = p_external_message_id,
       delivered_at = CASE WHEN p_error IS NULL THEN now() END,
       claimed_until = NULL,

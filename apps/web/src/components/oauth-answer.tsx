@@ -26,7 +26,10 @@ export function OAuthAnswerPage({
   const [problem, setProblem] = useState<string | null>(null);
   const startedRef = useRef(false);
   const onAnswerRef = useRef(onAnswer);
-  onAnswerRef.current = onAnswer;
+
+  useEffect(() => {
+    onAnswerRef.current = onAnswer;
+  }, [onAnswer]);
 
   useEffect(() => {
     // An OAuth answer works once, so a second run of this effect must not send it again.

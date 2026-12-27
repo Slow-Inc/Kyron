@@ -29,8 +29,6 @@ export interface SignInOptions {
   canRegister: boolean;
 }
 
-/** Supabase sends the reader back to this page. Shared with the Windows app via @kyron/config/secure-url. */
-const ANSWER_PATH = SUPABASE_CALLBACK_PATH;
 const SIGN_IN_OPTIONS_TIMEOUT_MS = 5_000;
 
 const SAMPLE_ACCOUNT_FAILED = "ไม่พบบัญชีผู้ใช้ตัวอย่างนี้ (ลอง lead@example.com หรือ dev@example.com)";
@@ -241,7 +239,7 @@ export async function startProviderSignIn(
   const url = new URL("/auth/v1/authorize", supabase.url);
   url.search = new URLSearchParams({
     provider: provider.id,
-    redirect_to: new URL(ANSWER_PATH, window.location.origin).href,
+    redirect_to: new URL(SUPABASE_CALLBACK_PATH, window.location.origin).href,
     ...challenge,
     // Microsoft leaves the email out unless it is asked for.
     ...(provider.id === "azure" && { scopes: "email" }),
@@ -347,9 +345,7 @@ export async function finishRegistration(
         { data: { full_name: name } },
         { refused: "บันทึกชื่อไม่สำเร็จ กรุณาลองใหม่", accessToken },
       );
-      if (nameUpdate.problem && nameUpdate.errorCode !== "same_password") {
-        return nameUpdate.problem;
-      }
+      if (nameUpdate.problem) return nameUpdate.problem;
     }
   } else if (problem) {
     return problem;

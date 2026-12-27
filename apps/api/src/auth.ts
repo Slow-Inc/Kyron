@@ -30,6 +30,32 @@ function readDisplayName(metadata: unknown): string {
   return [...text.trim()].slice(0, MAX_NAME_LENGTH).join("").trim();
 }
 
+const SIGN_IN_SERVICES = ["email", "google", "azure", "github"];
+
+/**
+ * Says why the confirmed email of a Supabase user does not prove who the person is, or null.
+ * Whoever joined an account in a doubtful way can also have given it a password, so one doubtful
+ * identity counts whichever way the person signs in.
+ */
+function findEmailDoubt(identities: unknown): string | null {
+  if (!Array.isArray(identities) || identities.length === 0) {
+    return "Supabase did not say how this user signs in.";
+  }
+  // Supabase takes the email of some other services as confirmed without asking them.
+  if (!identities.every((identity) => SIGN_IN_SERVICES.includes(identity?.provider))) {
+    return "The user also signs in with a service that KYRON does not offer.";
+  }
+  // Supabase takes an email from Microsoft as confirmed unless Microsoft says otherwise, which it
+  // only does with this claim. In some organizations an administrator can write any email there.
+  const isUnproven = identities.some(({ provider, identity_data }) => {
+    const isOwned = identity_data?.custom_claims?.xms_edov;
+    return provider === "azure" && isOwned !== true && isOwned !== "1" && isOwned !== "true";
+  });
+  return isUnproven
+    ? "Microsoft did not say that the email belongs to the person. The app registration in Microsoft Entra needs the claim xms_edov."
+    : null;
+}
+
 /**
  * Verifies a Supabase Auth access token (ES256/RS256/HS256) against `/auth/v1/user`.
  * Rejects anonymous users, unverified/missing emails, and revoked/expired sessions (fail-closed).
@@ -43,8 +69,9 @@ export function createSupabaseAuthVerifier(
   let emailsCheckedUntil = 0;
 
   /**
-   * An account belongs to whoever confirms its email. When Supabase takes registrations without
-   * that step, a confirmed email proves nothing, so no Supabase sign-in counts.
+   * An account belongs to whoever confirms its email. When Supabase skips that step, a confirmed
+   * email proves nothing, so no Supabase sign-in counts. Turning sign-ups off does not help,
+   * because Supabase then still joins the account of another service to one with the same email.
    */
   const confirmsEmails = async (): Promise<boolean> => {
     if (Date.now() < emailsCheckedUntil) return true;
@@ -53,13 +80,10 @@ export function createSupabaseAuthVerifier(
       signal: AbortSignal.timeout(5_000),
     });
     if (!res.ok) return false;
-    const settings = (await res.json()) as {
-      mailer_autoconfirm?: unknown;
-      disable_signup?: unknown;
-    };
-    if (settings.mailer_autoconfirm !== false && settings.disable_signup !== true) {
+    const settings = (await res.json()) as { mailer_autoconfirm?: unknown };
+    if (settings.mailer_autoconfirm !== false) {
       console.error(
-        "Supabase sign-in is refused, because people can register without confirming their email. Remove users that you do not know in Supabase Authentication first, then turn on Confirm email or turn sign-ups off.",
+        "Supabase sign-in is refused, because Confirm email is off. Remove users that signed up or got another way to sign in meanwhile, then turn it on. The runbook explains it under Sign-in and registration.",
       );
       return false;
     }
@@ -88,11 +112,19 @@ export function createSupabaseAuthVerifier(
           email_confirmed_at?: unknown;
           is_anonymous?: unknown;
           user_metadata?: unknown;
+          identities?: unknown;
         };
         if (data.is_anonymous === true) return null;
         if (typeof data.id !== "string" || !data.id.trim()) return null;
         if (typeof data.email !== "string" || !data.email.trim()) return null;
         if (typeof data.email_confirmed_at !== "string" || !data.email_confirmed_at.trim()) {
+          return null;
+        }
+        const doubt = findEmailDoubt(data.identities);
+        if (doubt) {
+          console.error(
+            `The sign-in of Supabase user ${data.id} is refused. ${doubt} The runbook explains it under Sign-in and registration.`,
+          );
           return null;
         }
         return {

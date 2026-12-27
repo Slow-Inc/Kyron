@@ -149,11 +149,15 @@ Set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` for the API and for the web ap
 
 The sign-in page asks Supabase which ways are turned on, so everything below is a setting in the Supabase dashboard under **Authentication**. KYRON needs no restart.
 
-1. **Confirm email** stays on. An account in KYRON belongs to whoever confirms its email. If this is off while sign-ups are on, the API refuses every Supabase sign-in and writes the reason in its log. Before you turn it on, or turn sign-ups off, delete every user under **Users** who registered in that time, and let them register again: Supabase marks their email as confirmed although nobody checked it.
-2. **Allow new users to sign up** decides who can register. When it is on, anybody who can open the web app can make an account, and that account sees no project until an Owner or Maintainer adds it on the Team page. When it is off, the page offers no registration, and a first sign-in with Google, Microsoft or GitHub is refused too. Add each person under **Users** then.
-3. Under **URL Configuration**, set the **Site URL** to the web address and add these **Redirect URLs**, with your own address: `https://kyron.example.com/oauth/supabase/callback` and `https://kyron.example.com/oauth/confirmed`. The Windows app needs no entry of its own: it takes the answer on `127.0.0.1`, which Supabase always allows.
+1. **Confirm email** stays on. An account in KYRON belongs to whoever confirms its email. While this is off, the API refuses every Supabase sign-in and writes the reason in its log, also when sign-ups are off. Before you turn it on again, look under **Users** and delete everyone who registered in that time, and everyone who got another way to sign in (**Providers**) in that time, also people that you know. Supabase marked those emails as confirmed although nobody checked them. They register again afterwards, and keep their KYRON account.
+2. **Allow new users to sign up** decides who can register. Turn it on only after the steps below. When it is on, anybody who can open the web app can make an account, and that account sees no project until an Owner or Maintainer adds it on the Team page. When it is off, the page offers no registration, and a first sign-in with Google, Microsoft or GitHub is refused too. Add each person under **Users > Add user > Create new user** then, with a password and **Auto Confirm User**. An invitation does not work, because KYRON has no page for its link.
+3. Under **URL Configuration**, set the **Site URL** to the web address and add this **Redirect URL**, with your own address: `https://kyron.example.com/oauth/supabase/callback`. The Windows app needs no entry of its own: it takes the answer on `127.0.0.1`, which Supabase always allows.
 4. Supabase's own mail service is for trials: it sends only a few emails an hour, and only to members of the Supabase organization. Set up your own **SMTP** before other people register by email.
-5. Turn on the providers that you want. Each one needs an OAuth app with this callback address, where `<project-ref>` is the first part of `SUPABASE_URL`: `https://<project-ref>.supabase.co/auth/v1/callback`
+5. Under **Emails > Templates**, change these templates before you turn sign-ups on. Supabase may ask for your own SMTP first.
+   - **Confirm sign up** and **Magic link or OTP**: show the code `{{ .Token }}`, and take out the link `{{ .ConfirmationURL }}`. For example: `<p>Your KYRON code is {{ .Token }}. Do not give it to anybody. If you did not ask for it, ignore this email.</p>`
+   - **Reset password** and **Change email address**: take out the link, and put no code there. KYRON does not use these emails.
+   - In the settings of the **Email** provider, let the code be 8 digits and end after 600 seconds.
+6. Turn on the providers that you want. Each one needs an OAuth app with this callback address, where `<project-ref>` is the first part of `SUPABASE_URL`: `https://<project-ref>.supabase.co/auth/v1/callback`
 
 | Provider | Where to make the OAuth app | What to set |
 | --- | --- | --- |
@@ -161,9 +165,15 @@ The sign-in page asks Supabase which ways are turned on, so everything below is 
 | Microsoft | Microsoft Entra admin center > App registrations | The callback address as a **Web** redirect URI. Under **Token configuration** add the optional claim `email`, and add `xms_edov` to the ID token in the **Manifest** |
 | GitHub | GitHub > Settings > Developer settings > OAuth Apps. This is not the GitHub App that syncs repositories | The callback address as **Authorization callback URL** |
 
-Do not leave `xms_edov` out. It tells Supabase whether Microsoft has checked that the email belongs to the person. Without it Supabase takes every email from Microsoft as confirmed, and in some Microsoft organizations an administrator can write any email there. To let in only your own organization, enter its address as the **Azure Tenant URL** in Supabase.
+KYRON refuses every account that uses Microsoft without `xms_edov`, and writes the reason and the ID of the Supabase user in the API log. The claim says whether Microsoft has checked that the email belongs to the person. Without it Supabase takes every email from Microsoft as confirmed, and in some Microsoft organizations an administrator can write any email there. After you add the claim, people sign in with Microsoft once more. If the person did not add Microsoft to the account, delete the whole user in Supabase, also when you know the person: a password on that user may belong to somebody else. To let in only your own organization, enter its address as the **Azure Tenant URL** in Supabase.
 
-Tell people not to open a confirmation email that they did not ask for. The password of a new account is the one that was typed when the email was first registered, so whoever typed it could use the account after that link is opened. If it has happened, delete that user under **Users** in Supabase and register again.
+Leave **Allow manual linking** off, because it lets a person remove the identity that KYRON checks. Leave other providers and SAML off as well: KYRON refuses users who have one.
+
+To register, a person enters an email, then the code from that mailbox, and only then a name and a password. While sign-ups are on, the same steps set a new password for an account that exists. The links have to leave the templates because opening one confirms a request that somebody else may have made with that email. The code is only of use to the person who made the request. KYRON cannot see the templates, so check them yourself: register once, and look at the email. If somebody opened such a link by mistake, delete that user under **Users** in Supabase and register again.
+
+This needs Supabase Auth 2.198.0 or later. Older versions keep a password that was set before the email was confirmed. The hosted service is up to date. For your own server, look at `version` in the answer of `<SUPABASE_URL>/auth/v1/health`, with the publishable key in the header `apikey`.
+
+After you delete a user in Supabase, a KYRON session that is already open ends within an hour.
 
 After a change, check it once in a browser and once in the Windows app: sign in, cancel on the page of the provider, and sign in with another account.
 
@@ -214,7 +224,9 @@ The installer is not signed, so Windows may warn before running it.
 | `node_modules directory missing` | Dependencies not installed | Run `bun install` at repo root |
 | `EADDRINUSE` on port `3000` or `4000` | Port already occupied | Set `API_PORT=4020`, `WEB_ORIGIN=http://127.0.0.1:3020`, `API_BASE_URL=http://127.0.0.1:4020` and start Next.js with `-p 3020` |
 | Live LLM calls unavailable | `.env.opencode.local` absent | Create gitignored `.env.opencode.local` with `OPENCODE_GO_API_KEY=...` or use seeded local mode |
-| Nobody can sign in through Supabase, and KYRON does not accept the sign-in | The API log shows `Supabase sign-in is refused` | First delete the users who registered while **Confirm email** was off (section 4, "Sign-in and registration"). Then turn it on in Supabase Authentication, or turn sign-ups off |
-| Google, Microsoft or GitHub sends people to another page than KYRON | The web address is missing in Supabase | Add the redirect URLs of section 4 |
+| Nobody can sign in through Supabase, and KYRON does not accept the sign-in | The API log shows `Supabase sign-in is refused` | **Confirm email** is off. Follow step 1 of "Sign-in and registration" in section 4: first delete users, then turn it on |
+| Google, Microsoft or GitHub sends people to another page than KYRON | The web address is missing in Supabase | Add the redirect URL of section 4 |
+| The email of a registration has a link and no code | The templates in Supabase are unchanged | Change the templates of section 4 |
+| KYRON does not accept the sign-in of one person | The API log shows `The sign-in of Supabase user ... is refused` | `Microsoft did not say`: add `xms_edov` as in section 4, then sign in with Microsoft again. If the person did not add Microsoft, or the log names another service, delete the user in Supabase and let the person register again |
 | Discord commands do not appear or answer | The API log shows `Discord ... failed` or `Discord bot stopped` | `login failed: ... [TokenInvalid]` or close code 4004: set the current `DISCORD_BOT_TOKEN`. Any other login error: check that the API can reach Discord. Then restart the API. If only a private channel is refused, let the bot view it |
 | KYRON cannot reach the AI provider | The API log shows `OpenCode ... failed (...)` | `unreachable`: start `bun run dev:ai`. `HTTP 401`: use the same `OPENCODE_SERVICE_AUTH` for both processes. `APIError`: check the provider key. `timed out`: check the plan's quota first, because OpenCode keeps retrying when the provider limits requests |

@@ -1,4 +1,4 @@
-import { type Session, takeSignInAttempt, tryKeepSignInAttempt } from "./session";
+import { readSession, type Session, takeSignInAttempt, tryKeepSignInAttempt } from "./session";
 
 export interface SupabaseSettings {
   url: string;
@@ -19,29 +19,34 @@ export interface SignInOptions {
   canRegister: boolean;
 }
 
-/** Supabase sends the reader back to these pages. The Windows app knows the first one as well. */
+/** Supabase sends the reader back to this page. The Windows app knows it as well. */
 const ANSWER_PATH = "/oauth/supabase/callback";
-const CONFIRMED_PATH = "/oauth/confirmed";
 
 const SAMPLE_ACCOUNT_FAILED = "ไม่พบบัญชีผู้ใช้ตัวอย่างนี้ (ลอง lead@example.com หรือ dev@example.com)";
 const API_UNREACHABLE = "เชื่อมต่อ KYRON API ไม่สำเร็จ กรุณาลองใหม่";
 const SUPABASE_UNREACHABLE = "เชื่อมต่อระบบเข้าสู่ระบบไม่สำเร็จ กรุณาลองใหม่";
 const NOT_STARTED_HERE = "การเข้าสู่ระบบนี้ไม่ได้เริ่มจากแท็บนี้ หรือถูกใช้ไปแล้ว กรุณากลับไปเริ่มใหม่ที่หน้าเข้าสู่ระบบ";
 const TOO_LATE = "การเข้าสู่ระบบนี้หมดเวลาแล้ว กรุณาเริ่มใหม่";
+const PROOF_ENDED = "หมดเวลาตั้งรหัสผ่านแล้ว กรุณาขอรหัสใหม่";
 const FAILED = "เข้าสู่ระบบไม่สำเร็จ กรุณาลองใหม่";
 
 /** By Supabase's own names of its errors. */
 const PROBLEMS: Record<string, string> = {
   invalid_credentials: "อีเมลหรือรหัสผ่านไม่ถูกต้อง",
-  email_not_confirmed: "ยังไม่ได้ยืนยันอีเมลนี้ เปิดลิงก์ในอีเมลก่อน ถ้าไม่ได้รับให้สมัครอีกครั้งด้วยอีเมลเดิม",
+  email_not_confirmed: "ยังไม่ได้ยืนยันอีเมลนี้ กรุณาสมัครอีกครั้งด้วยอีเมลเดิม เพื่อรับรหัสยืนยัน",
+  email_exists: "มีบัญชีที่ใช้อีเมลนี้อยู่แล้ว กรุณาเข้าสู่ระบบด้วยวิธีที่เคยใช้",
   signup_disabled: "ระบบนี้ปิดรับสมัคร กรุณาติดต่อผู้ดูแลโครงการ",
+  otp_expired: "รหัสไม่ถูกต้องหรือหมดอายุแล้ว กรุณาใช้รหัสจากอีเมลล่าสุด หรือขอรหัสใหม่",
+  session_expired: PROOF_ENDED,
+  session_not_found: PROOF_ENDED,
+  bad_jwt: PROOF_ENDED,
   weak_password: "รหัสผ่านนี้เดาง่ายหรือสั้นเกินไป กรุณาตั้งใหม่ให้ยาวขึ้น",
   email_address_invalid: "ใช้อีเมลนี้สมัครไม่ได้ กรุณาตรวจตัวสะกดหรือใช้อีเมลอื่น",
   email_address_not_authorized: "ระบบส่งอีเมลไปที่อยู่นี้ไม่ได้ กรุณาติดต่อผู้ดูแล",
   over_email_send_rate_limit: "ระบบส่งอีเมลบ่อยเกินไป กรุณารอสักครู่แล้วลองใหม่",
   over_request_rate_limit: "ลองบ่อยเกินไป กรุณารอสักครู่แล้วลองใหม่",
   provider_email_needs_verification:
-    "บัญชีที่เลือกยังไม่ได้ยืนยันอีเมล เปิดลิงก์ที่ส่งไปทางอีเมลก่อน แล้วเข้าสู่ระบบอีกครั้ง",
+    "บัญชีที่เลือกยังไม่ได้ยืนยันอีเมลกับผู้ให้บริการนั้น กรุณายืนยันที่นั่นก่อน หรือสมัครด้วยอีเมล",
   flow_state_not_found: TOO_LATE,
   flow_state_expired: TOO_LATE,
   flow_state_already_used: TOO_LATE,
@@ -49,20 +54,50 @@ const PROBLEMS: Record<string, string> = {
   bad_code_verifier: NOT_STARTED_HERE,
 };
 
-const post = (url: URL, headers: Record<string, string>, body: unknown) =>
+const send = (method: "POST" | "PUT", url: URL, headers: Record<string, string>, body: unknown) =>
   fetch(url, {
-    method: "POST",
+    method,
     headers: { "content-type": "application/json", ...headers },
     body: JSON.stringify(body),
     cache: "no-store",
   });
 
-async function readProblem(res: Response, otherwise: string): Promise<string> {
-  const body = (await res.json().catch(() => null)) as { error_code?: unknown } | null;
-  const known = PROBLEMS[String(body?.error_code)];
-  if (known) return known;
-  if (res.status === 429) return "ลองเข้าสู่ระบบบ่อยเกินไป กรุณารอสักครู่แล้วลองใหม่";
-  return res.status >= 500 ? "ระบบเข้าสู่ระบบขัดข้อง กรุณาลองใหม่" : otherwise;
+interface SupabaseAnswer {
+  accessToken?: string;
+  /** Set when Supabase refused or did not answer. */
+  problem?: string;
+  errorCode?: string;
+}
+
+async function askSupabase(
+  supabase: SupabaseSettings,
+  method: "POST" | "PUT",
+  path: string,
+  body: unknown,
+  { refused, accessToken }: { refused: string; accessToken?: string },
+): Promise<SupabaseAnswer> {
+  try {
+    const headers = {
+      apikey: supabase.publishableKey,
+      ...(accessToken && { authorization: `Bearer ${accessToken}` }),
+    };
+    const res = await send(method, new URL(path, supabase.url), headers, body);
+    const reply = (await res.json().catch(() => null)) as {
+      access_token?: string;
+      error_code?: unknown;
+    } | null;
+    if (res.ok) return { accessToken: reply?.access_token };
+    const errorCode = String(reply?.error_code);
+    const byStatus =
+      res.status === 429
+        ? "ลองเข้าสู่ระบบบ่อยเกินไป กรุณารอสักครู่แล้วลองใหม่"
+        : res.status >= 500
+          ? "ระบบเข้าสู่ระบบขัดข้อง กรุณาลองใหม่"
+          : refused;
+    return { errorCode, problem: PROBLEMS[errorCode] ?? byStatus };
+  } catch {
+    return { problem: SUPABASE_UNREACHABLE };
+  }
 }
 
 async function readSessionReply(res: Response): Promise<Session> {
@@ -76,8 +111,25 @@ async function readSessionReply(res: Response): Promise<Session> {
 /** Signs in to a sample account by its email. The API allows it in development only. */
 export async function signInToSample(apiBaseUrl: string, email: string): Promise<Session | string> {
   try {
-    const res = await post(new URL("/api/v1/auth/session", apiBaseUrl), {}, { email });
+    const res = await send("POST", new URL("/api/v1/auth/session", apiBaseUrl), {}, { email });
     return res.ok ? await readSessionReply(res) : SAMPLE_ACCOUNT_FAILED;
+  } catch {
+    return API_UNREACHABLE;
+  }
+}
+
+/** Trades a Supabase token for a KYRON session. */
+async function openKyronSession(
+  apiBaseUrl: string,
+  accessToken: string | undefined,
+): Promise<Session | string> {
+  try {
+    const url = new URL("/api/v1/auth/supabase/session", apiBaseUrl);
+    const res = await send("POST", url, { authorization: `Bearer ${accessToken}` }, {});
+    if (res.ok) return await readSessionReply(res);
+    return res.status === 401
+      ? "KYRON ไม่รับการเข้าสู่ระบบนี้ อีเมลอาจยังไม่ได้ยืนยัน กรุณาลองใหม่หรือติดต่อผู้ดูแล"
+      : FAILED;
   } catch {
     return API_UNREACHABLE;
   }
@@ -91,25 +143,9 @@ async function openSession(
   proof: Record<string, string>,
   refused: string,
 ): Promise<Session | string> {
-  let accessToken: string | undefined;
-  try {
-    const url = new URL(`/auth/v1/token?grant_type=${grantType}`, supabase.url);
-    const res = await post(url, { apikey: supabase.publishableKey }, proof);
-    if (!res.ok) return await readProblem(res, refused);
-    accessToken = ((await res.json()) as { access_token?: string }).access_token;
-  } catch {
-    return SUPABASE_UNREACHABLE;
-  }
-  try {
-    const url = new URL("/api/v1/auth/supabase/session", apiBaseUrl);
-    const res = await post(url, { authorization: `Bearer ${accessToken}` }, {});
-    if (res.ok) return await readSessionReply(res);
-    return res.status === 401
-      ? "KYRON ไม่รับการเข้าสู่ระบบนี้ อีเมลอาจยังไม่ได้ยืนยัน กรุณาลองใหม่หรือติดต่อผู้ดูแล"
-      : FAILED;
-  } catch {
-    return API_UNREACHABLE;
-  }
+  const path = `/auth/v1/token?grant_type=${grantType}`;
+  const { problem, accessToken } = await askSupabase(supabase, "POST", path, proof, { refused });
+  return problem ?? openKyronSession(apiBaseUrl, accessToken);
 }
 
 /** Supabase checks the password. KYRON only receives the proof, and never the password. */
@@ -213,13 +249,17 @@ function readAnswer(address: URL): { code: string | null; problem: string | null
   };
 }
 
-/** Finishes what startProviderSignIn began in this tab. */
+/**
+ * Finishes what startProviderSignIn began in this tab. The session is null when an answer comes
+ * after the person has signed in another way, because the page must then stay as it is.
+ */
 export async function finishProviderSignIn(
   apiBaseUrl: string,
   supabase: SupabaseSettings,
   address: URL,
-): Promise<{ session: Session; returnTo: string } | string> {
+): Promise<{ session: Session | null; returnTo: string } | string> {
   const attempt = takeSignInAttempt();
+  if (!attempt && readSession()) return { session: null, returnTo: "/" };
   const { code, problem } = readAnswer(address);
   if (problem) return problem;
   if (!code || !attempt) return NOT_STARTED_HERE;
@@ -234,35 +274,52 @@ export async function finishProviderSignIn(
 }
 
 /**
- * Asks Supabase to make an account. Returns the problem, or null when an email is on its way.
- * Supabase does not say whether the email had an account already.
+ * Sends a code to an email, for a new account or for one that exists. Returns the problem, or null.
+ * Supabase does not say whether the email had an account. It gets nothing but the email, because
+ * anybody can type that: a password has to wait until the person has read the code.
  */
-export async function register(
+export async function sendEmailCode(
   supabase: SupabaseSettings,
-  { name, email, password }: { name: string; email: string; password: string },
+  email: string,
 ): Promise<string | null> {
-  try {
-    const url = new URL("/auth/v1/signup", supabase.url);
-    url.searchParams.set("redirect_to", new URL(CONFIRMED_PATH, window.location.origin).href);
-    // With a challenge the link in the email brings a code and no token. Nobody uses that code:
-    // the person signs in with the password.
-    const { challenge } = await createProof();
-    const res = await post(
-      url,
-      { apikey: supabase.publishableKey },
-      { email, password, data: { full_name: name }, ...challenge },
-    );
-    return res.ok ? null : await readProblem(res, "สมัครไม่สำเร็จ กรุณาตรวจข้อมูลแล้วลองใหม่");
-  } catch {
-    return SUPABASE_UNREACHABLE;
-  }
+  const body = { email, create_user: true };
+  const refused = "ส่งรหัสไม่สำเร็จ กรุณาตรวจอีเมลแล้วลองใหม่";
+  return (await askSupabase(supabase, "POST", "/auth/v1/otp", body, { refused })).problem ?? null;
 }
 
-/** Whether the link in the email worked. Null when the address has no answer, as after a reload. */
-export function isEmailConfirmed(address: URL): boolean | null {
-  const { code, problem } = readAnswer(address);
-  if (problem) return false;
-  return code ? true : null;
+/** A Supabase token of the person who read the code. It stays in the memory of the page. */
+export interface EmailProof {
+  accessToken: string;
+}
+
+export async function checkEmailCode(
+  supabase: SupabaseSettings,
+  email: string,
+  code: string,
+): Promise<EmailProof | string> {
+  const body = { type: "email", email, token: code.replace(/\s/g, "") };
+  const refused = "ตรวจรหัสไม่สำเร็จ กรุณาลองใหม่";
+  const answer = await askSupabase(supabase, "POST", "/auth/v1/verify", body, { refused });
+  return answer.accessToken ? { accessToken: answer.accessToken } : (answer.problem ?? refused);
+}
+
+/** Sets the name and the password of the account whose email was proven, and signs in to it. */
+export async function finishRegistration(
+  apiBaseUrl: string,
+  supabase: SupabaseSettings,
+  { accessToken }: EmailProof,
+  { name, password }: { name: string; password: string },
+): Promise<Session | string> {
+  const { problem, errorCode } = await askSupabase(
+    supabase,
+    "PUT",
+    "/auth/v1/user",
+    { password, data: { full_name: name } },
+    { refused: "ตั้งรหัสผ่านไม่สำเร็จ กรุณาลองใหม่", accessToken },
+  );
+  // The account has this password already, for example when KYRON did not answer the first time.
+  if (problem && errorCode !== "same_password") return problem;
+  return openKyronSession(apiBaseUrl, accessToken);
 }
 
 /**

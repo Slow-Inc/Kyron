@@ -19,6 +19,27 @@ function fakeRequest(headers: Record<string, string | undefined>): FastifyReques
   return { headers } as unknown as FastifyRequest;
 }
 
+const EMAIL_IDENTITY = [{ provider: "email" }];
+
+const verifyWithIdentities = async (identities: unknown) => {
+  const verifier = createSupabaseAuthVerifier({
+    supabaseUrl: "https://example.supabase.co",
+    publishableKey: "sb_publishable_test_key",
+    fetchImpl: async (url) =>
+      Response.json(
+        String(url).endsWith("/settings")
+          ? { mailer_autoconfirm: false, disable_signup: false }
+          : {
+              id: "supa-u1",
+              email: "u1@example.com",
+              email_confirmed_at: "2026-12-20T00:00:00.000Z",
+              identities,
+            },
+      ),
+  });
+  return (await verifier.verifyAccessToken("hdr.valid.sig")) !== null;
+};
+
 describe("apps/api auth token & provider signature verification", () => {
   it("does not sign anyone in by email alone where people have passwords", async () => {
     const db = new PGlite();
@@ -151,6 +172,7 @@ describe("apps/api auth token & provider signature verification", () => {
               id: "supa-u1",
               email: "U1@Example.com",
               email_confirmed_at: "2026-12-20T00:00:00.000Z",
+              identities: EMAIL_IDENTITY,
               is_anonymous: false,
             }),
             { status: 200 },
@@ -162,6 +184,7 @@ describe("apps/api auth token & provider signature verification", () => {
               id: "supa-u1-unconfirmed",
               email: "u1@example.com",
               email_confirmed_at: null,
+              identities: EMAIL_IDENTITY,
               is_anonymous: false,
             }),
             { status: 200 },
@@ -173,6 +196,7 @@ describe("apps/api auth token & provider signature verification", () => {
               id: "supa-anon",
               email: "anon@example.com",
               email_confirmed_at: "2026-12-20T00:00:00.000Z",
+              identities: EMAIL_IDENTITY,
               is_anonymous: true,
             }),
             { status: 200 },
@@ -184,6 +208,7 @@ describe("apps/api auth token & provider signature verification", () => {
               id: "supa-u2",
               email: "stranger@example.com",
               email_confirmed_at: "2026-12-20T00:00:00.000Z",
+              identities: EMAIL_IDENTITY,
               user_metadata: { full_name: " Somchai\n\u202e D ", name: "x" },
               is_anonymous: false,
             }),
@@ -306,18 +331,61 @@ describe("apps/api auth token & provider signature verification", () => {
                 id: "supa-u1",
                 email: "u1@example.com",
                 email_confirmed_at: "2026-12-20T00:00:00.000Z",
+                identities: EMAIL_IDENTITY,
               }),
       });
       return (await verifier.verifyAccessToken("hdr.valid.sig")) !== null;
     };
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     expect(await verify({ mailer_autoconfirm: false, disable_signup: false })).toBe(true);
-    expect(await verify({ mailer_autoconfirm: true, disable_signup: true })).toBe(true);
+    // Another service can still join its account to one that exists, also without sign-ups.
+    expect(await verify({ mailer_autoconfirm: true, disable_signup: true })).toBe(false);
     expect(await verify({ mailer_autoconfirm: true, disable_signup: false })).toBe(false);
     expect(await verify({})).toBe(false);
     expect(await verify({}, 500)).toBe(false);
-    expect(log).toHaveBeenCalledTimes(2);
+    expect(log).toHaveBeenCalledTimes(3);
     // People who registered meanwhile look like people who confirmed their email.
     expect(log).toHaveBeenCalledWith(expect.stringContaining("Remove users"));
+  });
+
+  it("trusts an email from Microsoft only when Microsoft says who owns it", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    log.mockClear();
+    const verify = verifyWithIdentities;
+    const google = { provider: "google", identity_data: { email_verified: true } };
+    const microsoft = (xms_edov?: unknown) => ({
+      provider: "azure",
+      identity_data: { email_verified: true, custom_claims: { xms_edov } },
+    });
+    expect(await verify([google])).toBe(true);
+    for (const owned of [true, "1", "true"]) expect(await verify([microsoft(owned)])).toBe(true);
+    expect(log).not.toHaveBeenCalled();
+    for (const unknown of [undefined, false, "0", 1]) {
+      expect(await verify([microsoft(unknown)])).toBe(false);
+    }
+    expect(await verify([{ provider: "azure" }])).toBe(false);
+    // Somebody may have joined the account of another person this way.
+    expect(await verify([google, microsoft()])).toBe(false);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("xms_edov"));
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("supa-u1"));
+    expect(JSON.stringify(log.mock.calls)).not.toContain("u1@example.com");
+  });
+
+  it("trusts no email from a service that KYRON does not offer", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const verify = verifyWithIdentities;
+    for (const provider of ["email", "google", "github"]) {
+      expect(await verify([{ provider }])).toBe(true);
+    }
+    log.mockClear();
+    for (const provider of ["slack", "sso:1b2c", "phone", undefined]) {
+      expect(await verify([{ provider }])).toBe(false);
+      expect(await verify([{ provider: "email" }, { provider }])).toBe(false);
+    }
+    for (const missing of [undefined, null, [], {}, [null]]) {
+      expect(await verify(missing)).toBe(false);
+    }
+    expect(log).toHaveBeenCalledTimes(13);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("supa-u1"));
   });
 });

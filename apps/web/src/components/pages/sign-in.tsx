@@ -1,8 +1,11 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import {
+  checkEmailCode,
+  type EmailProof,
   loadSignInOptions,
   type SignInOptions,
   type SignInProvider,
+  sendEmailCode,
   takeSignInProblem,
 } from "../../lib/sign-in";
 import {
@@ -23,6 +26,15 @@ const PROVIDER_ICONS: Record<SignInProvider["id"], Icon> = {
 const ONLY_PASSWORD: SignInOptions = { providers: [], hasPassword: true, canRegister: false };
 const MIN_PASSWORD_LENGTH = 8;
 
+/** Registering has three steps, and no password before the person has proven the email. */
+type Step = "signIn" | "email" | "code" | "password";
+const STEPS: Record<Step, { title: string; submit: string; busy: string }> = {
+  signIn: { title: "เข้าสู่ระบบ", submit: "เข้าสู่ระบบ", busy: "กำลังเข้าสู่ระบบ" },
+  email: { title: "สมัครบัญชี", submit: "ส่งรหัสไปที่อีเมล", busy: "กำลังส่งรหัส" },
+  code: { title: "ใส่รหัสจากอีเมล", submit: "ยืนยันรหัส", busy: "กำลังตรวจรหัส" },
+  password: { title: "ตั้งชื่อและรหัสผ่าน", submit: "สมัครและเข้าสู่ระบบ", busy: "กำลังสมัคร" },
+};
+
 /** Signing in, and registering where Supabase allows it. */
 export function SignIn({
   workspace,
@@ -31,26 +43,43 @@ export function SignIn({
 }: PageProps & { hasSampleAccounts: boolean; installerUrl: string | null }) {
   const { supabase, drafts, setDraft, signIn, signInWith, signUp, isExpired } = workspace;
   const [options, setOptions] = useState(ONLY_PASSWORD);
-  const [isRegistering, setIsRegistering] = useState(false);
+  const [hasOptions, setHasOptions] = useState(true);
+  const [step, setStep] = useState<Step>("signIn");
+  const [code, setCode] = useState("");
+  const [proof, setProof] = useState<EmailProof | null>(null);
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ title: string; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const emailRef = useRef<HTMLInputElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const shownStepRef = useRef(step);
 
+  const showOptions = (loaded: SignInOptions | null) => {
+    setHasOptions(loaded !== null);
+    if (loaded) setOptions(loaded);
+  };
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: showOptions only sets state.
   useEffect(() => {
     if (!supabase) return;
     let isCurrent = true;
     const problem = takeSignInProblem();
     if (problem) setError(problem);
     void loadSignInOptions(supabase).then((loaded) => {
-      if (isCurrent && loaded) setOptions(loaded);
+      if (isCurrent) showOptions(loaded);
     });
     return () => {
       isCurrent = false;
     };
   }, [supabase]);
+
+  // The next step replaces the fields, so the keyboard has to follow. Not when the page opens.
+  useEffect(() => {
+    if (shownStepRef.current === step) return;
+    shownStepRef.current = step;
+    formRef.current?.querySelector<HTMLInputElement>("input:not([hidden])")?.focus();
+  }, [step]);
 
   if (!supabase && !hasSampleAccounts) {
     return (
@@ -60,29 +89,62 @@ export function SignIn({
     );
   }
 
-  const showForm = (registering: boolean) => {
-    setIsRegistering(registering);
+  const email = drafts.email.trim();
+  const isRegistering = step !== "signIn";
+
+  const showStep = (next: Step) => {
+    setStep(next);
     setError(null);
     setNotice(null);
+    setCode("");
     setPassword("");
-    emailRef.current?.focus();
+    if (next !== "password") setProof(null);
   };
 
-  const handleSubmit = async (event: FormEvent) => {
-    event.preventDefault();
+  /** Does what the button of this step says. Returns the problem, or null. */
+  const takeStep = async (): Promise<string | null> => {
+    if (step === "signIn") return signIn(password);
+    if (!supabase) return null;
+    if (step === "email") {
+      const problem = await sendEmailCode(supabase, email);
+      if (!problem) showStep("code");
+      return problem;
+    }
+    if (step === "code") {
+      const result = await checkEmailCode(supabase, email, code);
+      if (typeof result === "string") return result;
+      showStep("password");
+      setProof(result);
+      return null;
+    }
+    return proof && signUp(proof, name, password);
+  };
+
+  const run = async (action: () => Promise<string | null>) => {
     if (busy) return;
     setBusy(true);
     setError(null);
     setNotice(null);
-    const problem = await (isRegistering ? signUp(name, password) : signIn(password));
+    const problem = await action();
     setBusy(false);
     setError(problem);
-    if (!isRegistering || problem) return;
-    showForm(false);
-    setNotice({
-      title: "ตรวจอีเมลเพื่อยืนยันบัญชี",
-      text: `ถ้า ${drafts.email.trim()} ยังไม่มีบัญชี ลิงก์ยืนยันกำลังไปถึง เปิดลิงก์แล้วกลับมาเข้าสู่ระบบที่นี่ ถ้าไม่เห็นให้ดูในจดหมายขยะ`,
+  };
+
+  const handleSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    void run(takeStep);
+  };
+
+  const handleSendAgain = async () => {
+    await run(async () => {
+      const problem = supabase && (await sendEmailCode(supabase, email));
+      if (problem) return problem;
+      setCode("");
+      setNotice({ title: "ส่งรหัสใหม่แล้ว", text: "รหัสเดิมใช้ไม่ได้แล้ว" });
+      return null;
     });
+    // The button was off for a moment, which can take the keyboard away from it.
+    formRef.current?.querySelector<HTMLInputElement>("#login-code")?.focus();
   };
 
   const handleProvider = async (provider: SignInProvider) => {
@@ -94,12 +156,12 @@ export function SignIn({
     if (!problem) {
       setNotice({
         title: `กำลังเปิดหน้าของ ${provider.label}`,
-        text: "ถ้าใช้แอป Windows ให้ทำต่อในเบราว์เซอร์ที่เปิดขึ้น เสร็จแล้วแอปจะเข้าสู่ระบบให้เอง ถ้าไม่มีหน้าใดเปิดให้กดอีกครั้ง",
+        text: "ถ้าใช้แอป Windows ให้ทำต่อในเบราว์เซอร์ที่เปิดขึ้นภายใน 5 นาที เสร็จแล้วแอปจะเข้าสู่ระบบให้เอง ถ้าไม่มีหน้าใดเปิดให้กดอีกครั้ง",
       });
     }
   };
 
-  const submitLabel = isRegistering ? "สมัครบัญชี" : "เข้าสู่ระบบ";
+  const labels = STEPS[step];
   const hasForm = options.hasPassword || !supabase;
   const errorText = error && (
     <p id="login-error" role="alert" className="text-sm text-danger-text">
@@ -112,9 +174,9 @@ export function SignIn({
     <Panel className={`grid gap-6 p-4 sm:p-6 ${installerUrl ? "md:grid-cols-2" : "max-w-xl"}`}>
       <section aria-labelledby="login-title" className="min-w-0 space-y-4">
         <h2 id="login-title" className="text-lg font-semibold">
-          {supabase ? submitLabel : "เข้าสู่ระบบตัวอย่าง"}
+          {supabase ? labels.title : "เข้าสู่ระบบตัวอย่าง"}
         </h2>
-        {isExpired && !error && !notice && (
+        {isExpired && !error && !notice && !isRegistering && (
           <Notice tone="danger" title="เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่">
             ข้อความในฟอร์มที่กรอกค้างไว้จะกลับมาเมื่อเข้าสู่ระบบด้วยบัญชีเดิม
           </Notice>
@@ -125,40 +187,70 @@ export function SignIn({
           </Notice>
         )}
         {hasForm && (
-          <form onSubmit={handleSubmit} className="space-y-4">
-            {isRegistering && (
-              <Field id="login-name" label="ชื่อที่ใช้แสดง">
+          <form ref={formRef} onSubmit={handleSubmit} className="space-y-4">
+            {(step === "signIn" || step === "email") && (
+              <Field id="login-email" label="อีเมล">
                 <input
-                  id="login-name"
-                  autoComplete="name"
+                  id="login-email"
+                  type="email"
+                  autoComplete="email"
                   required
-                  maxLength={80}
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
+                  value={drafts.email}
+                  onChange={(event) => setDraft({ email: event.target.value })}
+                  aria-invalid={error ? true : undefined}
+                  aria-describedby={
+                    describedBy ?? (!supabase || step === "email" ? "login-hint" : undefined)
+                  }
                   className={fieldClass}
                 />
+                {!supabase && !error && (
+                  <p id="login-hint" className="text-sm text-muted">
+                    บัญชีตัวอย่างคือ lead@example.com และ dev@example.com
+                  </p>
+                )}
+                {step === "email" && (
+                  <p id="login-hint" className="text-sm text-muted">
+                    ระบบจะส่งรหัสไปที่อีเมลนี้ ถ้ามีบัญชีอยู่แล้ว ใช้วิธีนี้ตั้งรหัสผ่านใหม่ได้
+                  </p>
+                )}
               </Field>
             )}
-            <Field id="login-email" label="อีเมล">
-              <input
-                id="login-email"
-                ref={emailRef}
-                type="email"
-                autoComplete="email"
-                required
-                value={drafts.email}
-                onChange={(event) => setDraft({ email: event.target.value })}
-                aria-invalid={error ? true : undefined}
-                aria-describedby={describedBy ?? (supabase ? undefined : "login-hint")}
-                className={fieldClass}
-              />
-              {!supabase && !error && (
-                <p id="login-hint" className="text-sm text-muted">
-                  บัญชีตัวอย่างคือ lead@example.com และ dev@example.com
+            {step === "code" && (
+              <Field id="login-code" label="รหัส">
+                <input
+                  id="login-code"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  required
+                  value={code}
+                  onChange={(event) => setCode(event.target.value)}
+                  aria-invalid={error ? true : undefined}
+                  aria-describedby={describedBy ?? "code-hint"}
+                  className={fieldClass}
+                />
+                <p id="code-hint" className="text-sm text-muted [overflow-wrap:anywhere]">
+                  ส่งรหัสไปที่ {email} แล้ว ถ้าไม่เห็นให้ดูในจดหมายขยะ ห้ามบอกรหัสนี้กับใคร
                 </p>
-              )}
-            </Field>
-            {supabase && (
+              </Field>
+            )}
+            {step === "password" && (
+              <>
+                {/* Password managers save the password under this email. */}
+                <input type="email" autoComplete="username" value={email} readOnly hidden />
+                <Field id="login-name" label="ชื่อที่ใช้แสดง">
+                  <input
+                    id="login-name"
+                    autoComplete="name"
+                    required
+                    maxLength={80}
+                    value={name}
+                    onChange={(event) => setName(event.target.value)}
+                    className={fieldClass}
+                  />
+                </Field>
+              </>
+            )}
+            {supabase && (step === "signIn" || step === "password") && (
               <Field id="login-password" label="รหัสผ่าน">
                 <input
                   id="login-password"
@@ -180,13 +272,40 @@ export function SignIn({
               </Field>
             )}
             {errorText}
-            <Button type="submit" variant="primary" busy={busy} className="w-full sm:w-auto">
-              {busy ? `กำลัง${submitLabel}` : submitLabel}
-            </Button>
+            <div className="flex flex-wrap gap-3">
+              <Button type="submit" variant="primary" busy={busy} className="w-full sm:w-auto">
+                {busy ? labels.busy : labels.submit}
+              </Button>
+              {step === "code" && (
+                <Button disabled={busy} onClick={() => void handleSendAgain()}>
+                  ส่งรหัสใหม่
+                </Button>
+              )}
+              {(step === "code" || step === "password") && (
+                <Button variant="quiet" disabled={busy} onClick={() => showStep("email")}>
+                  {step === "code" ? "เปลี่ยนอีเมล" : "ขอรหัสใหม่"}
+                </Button>
+              )}
+            </div>
           </form>
         )}
         {!hasForm && errorText}
-        {options.providers.length > 0 && (
+        {!hasOptions && (
+          <Notice
+            tone="warning"
+            title="ตรวจวิธีเข้าสู่ระบบอื่นไม่สำเร็จ"
+            action={
+              <Button
+                onClick={() => supabase && void loadSignInOptions(supabase).then(showOptions)}
+              >
+                ลองใหม่
+              </Button>
+            }
+          >
+            ตอนนี้เข้าได้ด้วยอีเมลและรหัสผ่านเท่านั้น
+          </Notice>
+        )}
+        {options.providers.length > 0 && (step === "signIn" || step === "email") && (
           <div className="space-y-3 border-t border-line pt-4">
             <p className="text-sm text-muted">
               {options.hasPassword ? "หรือใช้บัญชีจากบริการอื่น" : "ใช้บัญชีจากบริการอื่น"}
@@ -212,7 +331,11 @@ export function SignIn({
         {options.canRegister && (
           <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted">
             {isRegistering ? "มีบัญชีแล้ว?" : "ยังไม่มีบัญชี?"}
-            <Button variant="quiet" disabled={busy} onClick={() => showForm(!isRegistering)}>
+            <Button
+              variant="quiet"
+              disabled={busy}
+              onClick={() => showStep(isRegistering ? "signIn" : "email")}
+            >
               {isRegistering ? "เข้าสู่ระบบ" : "สมัครบัญชี"}
             </Button>
           </p>

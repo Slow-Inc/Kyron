@@ -2,8 +2,8 @@
 import { act, createElement, type FunctionComponentElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readSession, tryKeepSignInAttempt } from "../lib/session";
-import { EmailAnswer, ProviderAnswer } from "./supabase-answer";
+import { keepSession, readSession, tryKeepSignInAttempt } from "../lib/session";
+import { ProviderAnswer } from "./supabase-answer";
 
 let root: Root;
 let supabaseReply: () => Response;
@@ -22,8 +22,6 @@ const openAnswer = (address: string) =>
       supabase: { url: "https://auth.test", publishableKey: "public-key" },
     }) as FunctionComponentElement<unknown>,
   );
-const openEmail = (address: string) =>
-  open(address, createElement(EmailAnswer) as FunctionComponentElement<unknown>);
 const nextPage = async () => {
   await act(async () => root.unmount());
   document.body.replaceChildren();
@@ -106,6 +104,7 @@ describe("coming back from a provider", () => {
     ["?error=access_denied&error_code=signup_disabled", "ปิดรับสมัคร"],
     ["#error=access_denied&error_code=provider_email_needs_verification", "ยังไม่ได้ยืนยันอีเมล"],
     ["?error=invalid_request&error_code=bad_oauth_state", "หมดเวลา"],
+    ["?error=server_error&error_code=email_exists", "มีบัญชีที่ใช้อีเมลนี้อยู่แล้ว"],
     ["?error=server_error&error_code=unexpected_failure", "เข้าสู่ระบบไม่สำเร็จ"],
   ])("explains %s", async (answer, text) => {
     start();
@@ -115,30 +114,20 @@ describe("coming back from a provider", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("leaves a person alone who has signed in another way meanwhile", async () => {
+    const session = { token: "mine", userId: "u2", userLabel: "Me" };
+    keepSession(session);
+    await openAnswer("/oauth/supabase/callback?code=late");
+    expect(fetch).not.toHaveBeenCalled();
+    expect(readSession()).toEqual(session);
+    expect(replace).toHaveBeenCalledExactlyOnceWith("/");
+  });
+
   it("explains an email that KYRON refuses", async () => {
     start();
     kyronReply = () => new Response(null, { status: 401 });
     await openAnswer("/oauth/supabase/callback?code=c1");
     expect(document.body.textContent).toContain("อีเมลอาจยังไม่ได้ยืนยัน");
-    expect(readSession()).toBeNull();
-  });
-});
-
-describe("the link in the email of a registration", () => {
-  it("says whether it worked, and signs nobody in", async () => {
-    await openEmail("/oauth/confirmed?code=c1");
-    expect(document.body.textContent).toContain("ยืนยันอีเมลแล้ว");
-    expect(window.location.search).toBe("");
-    await nextPage();
-    await openEmail("/oauth/confirmed#error=access_denied&error_code=otp_expired");
-    expect(document.body.textContent).toContain("หมดอายุหรือถูกใช้ไปแล้ว");
-    await nextPage();
-    // The page was loaded again, so the answer is no longer in the address.
-    await openEmail("/oauth/confirmed");
-    expect(document.body.textContent).not.toContain("ยืนยันอีเมลแล้ว");
-    expect(document.body.textContent).not.toContain("หมดอายุ");
-    expect(document.querySelector("a")?.getAttribute("href")).toBe("/");
-    expect(fetch).not.toHaveBeenCalled();
     expect(readSession()).toBeNull();
   });
 });

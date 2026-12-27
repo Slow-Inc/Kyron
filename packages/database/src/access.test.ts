@@ -4,6 +4,18 @@ import { findOrCreateUser } from "./access.ts";
 
 import { applyMigrations, type SqlExecutor } from "./migrate.ts";
 
+it("saves an email without the spaces around it", async () => {
+  const db = new PGlite();
+  try {
+    await applyMigrations(db);
+    const made = await findOrCreateUser(db, " Pim@Example.com ");
+    expect(made.email).toBe("pim@example.com");
+    expect(await findOrCreateUser(db, "pim@example.com")).toEqual(made);
+  } finally {
+    await db.close();
+  }
+});
+
 it("uses the account that another request makes at the same moment", async () => {
   const db = new PGlite();
   try {

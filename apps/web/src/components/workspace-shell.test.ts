@@ -678,6 +678,7 @@ describe("adding data", () => {
     await signIn("team");
     await click(button("เพิ่มสมาชิก", main()));
     expect(form()?.textContent).toContain("ไม่ส่งอีเมลเชิญ");
+    expect(main().querySelector<HTMLInputElement>("#member-email")?.type).toBe("email");
     expect(main().querySelector<HTMLSelectElement>("#member-role")?.value).toBe("member");
     await fill("#member-email", "pim@example.com");
     await fill("#member-role", "viewer");

@@ -1,4 +1,5 @@
-import { AccessDeniedError, ValidationError } from "./access.ts";
+import type { DeleteItemQuery } from "@kyron/contracts";
+import { AccessDeniedError, ConflictError, ValidationError } from "./access.ts";
 import type { SqlExecutor } from "./migrate.ts";
 
 /** Everything together is only as fresh as the part that was synced longest ago. */
@@ -71,6 +72,13 @@ export async function lockProject(
   await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
     `kyron:${scope}:${projectId}`,
   ]);
+}
+
+/** Refuses a deletion that would take more than the reader was told, which undoes it. */
+export function assertSeen(seen: DeleteItemQuery, version: number, tasks = 0): void {
+  if ((seen.version ?? version) !== version || (seen.tasks ?? tasks) !== tasks) {
+    throw new ConflictError("Stale item to delete");
+  }
 }
 
 /** Approvals are recorded only in the name of the person making the request. */

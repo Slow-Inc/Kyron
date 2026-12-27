@@ -188,11 +188,14 @@ describe("correcting and deleting work items (#141)", () => {
       ["tasks/t1", "version=1&tasks=0"],
       ["tasks/t1", "version=2&tasks=1"],
       ["api-plans/a1", "version=2"],
+      ["api-plans/a1", "version=1&tasks=1"],
     ]) {
       const res = await call("DELETE", `${path}?${seen}`);
       expect(res.statusCode, `${path}?${seen}`).toBe(409);
     }
-    expect((await call("DELETE", "tasks/t1?tasks=none")).statusCode).toBe(400);
+    for (const seen of ["tasks=none", "tasks=", "tasks=-1", "version="]) {
+      expect((await call("DELETE", `tasks/t2?${seen}`)).statusCode, seen).toBe(400);
+    }
     expect(await task("t1")).toMatchObject({ version: 1 });
     expect(await task("t2")).toMatchObject({ version: 1 });
     expect(await recorded("deleted")).toEqual([]);

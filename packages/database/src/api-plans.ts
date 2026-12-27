@@ -11,6 +11,7 @@ import { recordAuditAndOutbox } from "./audit-outbox.ts";
 import { type SqlExecutor, withUserContext } from "./migrate.ts";
 import {
   assertActiveProjectOwner,
+  assertSeen,
   requireProjectEditor,
   requireProjectWorkspace,
 } from "./project-helpers.ts";
@@ -257,9 +258,7 @@ export async function deleteApiPlan(
       );
       const row = result.rows[0];
       if (!row) return false;
-      if ((seen.version ?? row.version) !== row.version) {
-        throw new ConflictError("Stale API plan to delete");
-      }
+      assertSeen(seen, row.version);
       await recordAuditAndOutbox(tx, {
         eventId: `api_plan:${planId}:deleted`,
         workspaceId,

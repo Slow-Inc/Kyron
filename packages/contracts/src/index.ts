@@ -203,6 +203,13 @@ export const UpdateTaskRequestSchema = z.object({
   weight: z.number().int().min(1).max(100).optional(),
 });
 
+/** What the reader saw before deleting an item: its version, and how many tasks go with it. */
+export const DeleteItemQuerySchema = z.object({
+  version: z.coerce.number().int().positive().optional(),
+  // An empty text would count as 0 tasks with z.coerce.
+  tasks: z.string().regex(/^\d+$/).transform(Number).optional(),
+});
+
 export const ApiEnvironmentSchema = z.enum(["development", "staging", "production"]);
 export const HttpMethodSchema = z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]);
 
@@ -969,12 +976,6 @@ export type CreateFeatureRequest = z.infer<typeof CreateFeatureRequestSchema>;
 export type UpdateFeatureRequest = z.infer<typeof UpdateFeatureRequestSchema>;
 export type CreateTaskRequest = z.infer<typeof CreateTaskRequestSchema>;
 export type UpdateTaskRequest = z.infer<typeof UpdateTaskRequestSchema>;
-
-/** What the reader saw before deleting an item: its version, and how many tasks go with it. */
-export const DeleteItemQuerySchema = z.object({
-  version: z.coerce.number().int().positive().optional(),
-  tasks: z.coerce.number().int().min(0).optional(),
-});
 export type DeleteItemQuery = z.infer<typeof DeleteItemQuerySchema>;
 export type ApiEnvironment = z.infer<typeof ApiEnvironmentSchema>;
 export type HttpMethod = z.infer<typeof HttpMethodSchema>;

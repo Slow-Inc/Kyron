@@ -196,6 +196,7 @@ export function AddForm({
         return;
       }
       const before = toRequest(start);
+      // If the form refused the saved values, all of them have to be sent to put the item right.
       const changes = changedParts(typeof before === "string" ? {} : before.body, body);
       if (!changes) {
         setDraft(undefined);

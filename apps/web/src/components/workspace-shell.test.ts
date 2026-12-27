@@ -711,9 +711,12 @@ describe("adding data", () => {
     });
 
     it("shows a feature with every task in it, and closes it again", async () => {
+      api["GET /tasks"] = { tasks: [task("t1"), task("t2", { ownerId: "u2" })] };
       await openFeature();
       expect(main().textContent).toContain("Old text");
       expect(main().textContent).toContain("งานในฟีเจอร์นี้ (2)");
+      expect(main().textContent).toContain("Task t1");
+      expect(main().textContent).toContain("Task t2");
       await click(button("Sign-in", main()));
       expect(main().textContent).not.toContain("Old text");
     });
@@ -961,13 +964,26 @@ describe("adding data", () => {
       expect(deleted("/api-plans/a1")).toEqual({ version: "2" });
     });
 
-    it("names the subtasks that go with a task, and what a refusal means", async () => {
+    const openMyWork = async () => {
       const mine = { taskId: "t1", title: "Task t1", status: "todo", weight: 1 };
       api["GET /my-work"] = {
         ...(api["GET /my-work"] as object),
         tasks: [{ ...mine, countedInTotal: true }],
       };
       await signIn("my-work");
+    };
+
+    it("corrects a task on the page of its owner", async () => {
+      await openMyWork();
+      await click(main().querySelector<HTMLElement>('[aria-label="แก้ไขงาน Task t1"]') ?? undefined);
+      await fill("#edit-t1-title", "Other");
+      await submit();
+      expect(patched("/projects/p1/tasks/t1")).toEqual({ version: 1, title: "Other" });
+      expect(form()).toBeNull();
+    });
+
+    it("names the subtasks that go with a task, and what a refusal means", async () => {
+      await openMyWork();
       for (const [status, text] of [
         [404, "ถูกลบไปก่อนแล้ว"],
         [403, "ไม่มีสิทธิ์ลบ"],

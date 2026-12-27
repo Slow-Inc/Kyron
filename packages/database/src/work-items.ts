@@ -15,6 +15,7 @@ import { recordAuditAndOutbox } from "./audit-outbox.ts";
 import { type SqlExecutor, withUserContext } from "./migrate.ts";
 import {
   assertActiveProjectOwner,
+  assertSeen,
   lockProject,
   requireProjectEditor,
   requireProjectWorkspace,
@@ -84,13 +85,6 @@ function mapDbError(error: unknown): never {
     throw new ValidationError(message);
   }
   throw error;
-}
-
-/** Refuses a deletion that would take more than the reader was told, which undoes it. */
-function assertSeen(seen: DeleteItemQuery, version: number, tasks: number): void {
-  if ((seen.version ?? version) !== version || (seen.tasks ?? tasks) !== tasks) {
-    throw new ConflictError("Stale item to delete");
-  }
 }
 
 export async function listProjectFeatures(

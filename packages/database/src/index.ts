@@ -20,10 +20,15 @@ export {
   updateApiPlan,
 } from "./api-plans.ts";
 export {
+  type ClaimedOutboxEvent,
   deliverPendingOutbox,
+  type FailedOutboxEvent,
+  FinalDeliveryError,
+  listFailedOutboxEvents,
   listProjectAuditEvents,
   type RecordAuditParams,
   recordAuditAndOutbox,
+  replayFailedOutboxEvent,
 } from "./audit-outbox.ts";
 export {
   type BusyTimeBlock,
@@ -32,6 +37,7 @@ export {
   findMutualAvailability,
   intersectMutualSlots,
 } from "./availability.ts";
+export { type QueueStatus, readQueueStatus, syncDueRepository } from "./background-jobs.ts";
 export {
   assertActiveCalendarCredentials,
   type CalendarTokenRefresher,
@@ -164,6 +170,7 @@ export {
 } from "./scheduling.ts";
 export {
   type CardDeliveryTransport,
+  deliverDueSchedulingCard,
   deliverPendingSchedulingCards,
   enqueueSchedulingDeliveries,
   listUserSchedulingInbox,

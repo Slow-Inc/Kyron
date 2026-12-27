@@ -55,6 +55,14 @@ export function createPostgresPoolExecutor(
     ...(ssl ? { ssl } : {}),
     ...overrides,
   });
+  // The server closes connections when it restarts. Without these listeners that would end the
+  // process. The pool replaces the connection, and a query that was running fails on its own.
+  pool.on("connect", (client) => {
+    client.on("error", (error) => {
+      console.error(`A database connection ended: ${error.name}`);
+    });
+  });
+  pool.on("error", () => {});
 
   return {
     async query<T = Record<string, unknown>>(sql: string, params?: unknown[]) {

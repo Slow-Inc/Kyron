@@ -1,9 +1,9 @@
 <!-- lang:en -->
 # Issue tracker: GitHub
 
-Issues, PRDs and specs for this repo live as GitHub issues on **`Slow-Inc/Team-Knowledge`**. Use the `gh` CLI for every tracker operation.
+Issues, PRDs and specs for this repo live as GitHub issues on **`Slow-Inc/Kyron`**. Use the `gh` CLI for every tracker operation.
 
-- **Repo:** `Slow-Inc/Team-Knowledge` — public, issues enabled, `gh` installed and authenticated.
+- **Repo:** `Slow-Inc/Kyron` — public, issues enabled, `gh` installed and authenticated.
 - **Default branch:** `main` — the source of truth for code, PR and issue state.
 - **Triage vocabulary:** the five canonical roles plus the T4 delta (Type / Severity / Component), defined in `docs/agents/triage-labels.md`.
 
@@ -18,7 +18,7 @@ Issues, PRDs and specs for this repo live as GitHub issues on **`Slow-Inc/Team-K
 | Label | `gh issue edit <number> --add-label "<label>"` / `--remove-label "<label>"` |
 | Close | `gh issue close <number> --comment "<reason + evidence>"` |
 
-`gh` infers the repo from `git remote -v` inside the clone; pass `--repo Slow-Inc/Team-Knowledge` when running outside it.
+`gh` infers the repo from `git remote -v` inside the clone; pass `--repo Slow-Inc/Kyron` when running outside it.
 
 ## Language: bilingual bodies (English + Thai)
 
@@ -40,7 +40,7 @@ Every issue body, PRD body and PR description is **bilingual**:
 
 Parenthood is a native GitHub **sub-issue** edge, not a `## Parent` heading — a heading cannot be queried, and GitHub cannot report what a plan produced from it.
 
-- A **plan** gets a tracking issue; the reviewable artifact stays its markdown file in `docs/plans/`, and the issue body links the file. Two artifacts, one link each way.
+- A **plan** gets a tracking issue; the reviewable artifact stays its markdown file in `docs/planning/`, and the issue body links the file. Two artifacts, one link each way.
 - A **PRD** (one per epic) is a sub-issue of its plan's tracking issue.
 - An **issue** (one per deliverable) is a sub-issue of its PRD.
 
@@ -48,8 +48,8 @@ Create the edge with the child's numeric **database id** (not its `#number`, not
 
 ```bash
 # parent issue: 42, child issue: 57
-child_id=$(gh api repos/Slow-Inc/Team-Knowledge/issues/57 --jq .id)
-gh api --method POST repos/Slow-Inc/Team-Knowledge/issues/42/sub_issues -F sub_issue_id="$child_id"
+child_id=$(gh api repos/Slow-Inc/Kyron/issues/57 --jq .id)
+gh api --method POST repos/Slow-Inc/Kyron/issues/42/sub_issues -F sub_issue_id="$child_id"
 ```
 
 Three properties of the tree that mislead if unknown:
@@ -60,7 +60,7 @@ Three properties of the tree that mislead if unknown:
 
 ## When a skill says "publish to the issue tracker"
 
-Create a GitHub issue on `Slow-Inc/Team-Knowledge` — not a markdown file under `.scratch/`.
+Create a GitHub issue on `Slow-Inc/Kyron` — not a markdown file under `.scratch/`.
 
 ## When a skill says "fetch the relevant ticket"
 
@@ -79,9 +79,9 @@ Run `gh issue view <number> --comments`, then read its labels and body. The body
 
 # Issue tracker: GitHub (ภาษาไทย)
 
-Issue, PRD และ spec ของ repo นี้อยู่ใน GitHub issues บน **`Slow-Inc/Team-Knowledge`** ใช้ `gh` CLI กับทุก operation ของ tracker
+Issue, PRD และ spec ของ repo นี้อยู่ใน GitHub issues บน **`Slow-Inc/Kyron`** ใช้ `gh` CLI กับทุก operation ของ tracker
 
-- **Repo:** `Slow-Inc/Team-Knowledge` — public, เปิด issues, ติดตั้ง `gh` และ authenticate ไว้แล้ว
+- **Repo:** `Slow-Inc/Kyron` — public, เปิด issues, ติดตั้ง `gh` และ authenticate ไว้แล้ว
 - **Default branch:** `main` — source of truth ของสถานะ code, PR และ issue
 - **Triage vocabulary:** ห้า role มาตรฐาน บวก T4 delta (Type / Severity / Component) นิยามอยู่ใน `docs/agents/triage-labels.md`
 
@@ -96,7 +96,7 @@ Issue, PRD และ spec ของ repo นี้อยู่ใน GitHub issu
 | Label | `gh issue edit <number> --add-label "<label>"` / `--remove-label "<label>"` |
 | Close | `gh issue close <number> --comment "<reason + evidence>"` |
 
-ใน clone `gh` เดา repo จาก `git remote -v` เอง ถ้ารันนอก clone ให้ใส่ `--repo Slow-Inc/Team-Knowledge`
+ใน clone `gh` เดา repo จาก `git remote -v` เอง ถ้ารันนอก clone ให้ใส่ `--repo Slow-Inc/Kyron`
 
 ## Language: body สองภาษา (English + Thai)
 
@@ -118,7 +118,7 @@ Issue, PRD และ spec ของ repo นี้อยู่ใน GitHub issu
 
 ความเป็นพ่อแม่กันคือ **sub-issue** ของ GitHub ไม่ใช่ heading `## Parent` — heading ถูก query ไม่ได้ และ GitHub รายงานไม่ได้ว่า plan หนึ่งสร้างอะไรออกมา
 
-- **plan** มี tracking issue ของตัวเอง ส่วน artifact ที่ใช้อ่านจริงยังเป็นไฟล์ markdown ใน `docs/plans/` และ body ของ issue ลิงก์ไปที่ไฟล์นั้น สอง artifact ลิงก์หากันคนละทาง
+- **plan** มี tracking issue ของตัวเอง ส่วน artifact ที่ใช้อ่านจริงยังเป็นไฟล์ markdown ใน `docs/planning/` และ body ของ issue ลิงก์ไปที่ไฟล์นั้น สอง artifact ลิงก์หากันคนละทาง
 - **PRD** (หนึ่งต่อหนึ่ง epic) เป็น sub-issue ของ tracking issue ของ plan
 - **issue** (หนึ่งต่อหนึ่ง deliverable) เป็น sub-issue ของ PRD
 
@@ -126,8 +126,8 @@ Issue, PRD และ spec ของ repo นี้อยู่ใน GitHub issu
 
 ```bash
 # parent issue: 42, child issue: 57
-child_id=$(gh api repos/Slow-Inc/Team-Knowledge/issues/57 --jq .id)
-gh api --method POST repos/Slow-Inc/Team-Knowledge/issues/42/sub_issues -F sub_issue_id="$child_id"
+child_id=$(gh api repos/Slow-Inc/Kyron/issues/57 --jq .id)
+gh api --method POST repos/Slow-Inc/Kyron/issues/42/sub_issues -F sub_issue_id="$child_id"
 ```
 
 สามคุณสมบัติของ tree ที่ถ้าไม่รู้จะเข้าใจผิด:
@@ -138,7 +138,7 @@ gh api --method POST repos/Slow-Inc/Team-Knowledge/issues/42/sub_issues -F sub_i
 
 ## เมื่อ skill บอกว่า "publish to the issue tracker"
 
-ให้สร้าง GitHub issue บน `Slow-Inc/Team-Knowledge` — ไม่ใช่ไฟล์ markdown ใต้ `.scratch/`
+ให้สร้าง GitHub issue บน `Slow-Inc/Kyron` — ไม่ใช่ไฟล์ markdown ใต้ `.scratch/`
 
 ## เมื่อ skill บอกว่า "fetch the relevant ticket"
 

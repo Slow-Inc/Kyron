@@ -58,15 +58,29 @@ invoke แล้ว **re-route ทุก phase boundary**: เขียนโค
 .claude/                  # hooks layer (marker + hooks + settings)
 .githooks/                # guards layer (pre-push + 3 guards)
 .github/                  # CI (t4-verify) + dependabot + OpenCode bundle
+apps/                     # api, web, desktop
+packages/                 # config, contracts, database, mcp-tools, opencode-client
+spikes/                   # Phase 0 spikes และชุดทดสอบ
+scripts/                  # utility scripts ของ repo
+tests/                    # CI guard unit tests (tests/ci)
 docs/
 ├── OPEN-WORK-LEDGER.md   # งานที่ยังเปิดอยู่
 ├── PoC.md                # ขอบเขตต้นฉบับ
 ├── MASTER_PLAN_V1.0.md   # แผน implement
+├── RUNBOOK_SETUP.md      # คู่มือตั้งค่าระบบและรันงาน
+├── VERSIONS.md           # หลักฐานและการตัดสินใจ Phase 0
+├── RELEASE_EVIDENCE.md   # หลักฐานการทดสอบก่อนส่งมอบ
+├── planning/             # แผนงาน GitHub และ PRD (G0–G8)
+├── design/               # ข้อกำหนดหน้าจอและ QA checklist
+├── reports/              # รายงานและ post-mortem
 ├── agents/               # issue tracker / triage labels / workflow / domain glossary
 └── adr/                  # บันทึกการตัดสินใจ
 Obsidian-Team-Knowledge/  # memory vault (Home.md + notes)
+PRODUCT.md                # ขอบเขตและเป้าหมายของผลิตภัณฑ์
+DESIGN.md                 # แนวทางออกแบบระบบ
 CLAUDE.md                 # ไฟล์นี้
 DONE.md                   # ship log
+package.json              # workspace root และสคริปต์หลัก
 ```
 
 ## คำสั่งที่ใช้จริง
@@ -116,7 +130,7 @@ CI `.github/workflows/t4-verify.yml` รันครบทั้ง `docs`, `gua
 
 ### Issue tracker
 
-GitHub Issues บน `Slow-Inc/Team-Knowledge` ผ่าน `gh` — ดู `docs/agents/issue-tracker.md`
+GitHub Issues บน `Slow-Inc/Kyron` ผ่าน `gh` — ดู `docs/agents/issue-tracker.md`
 
 ### Triage labels
 

@@ -1,6 +1,6 @@
 # KYRON · แผนงานบน GitHub
 
-Tracking issue / แผนหลัก [#9](https://github.com/Slow-Inc/Team-Knowledge/issues/9)
+Tracking issue / แผนหลัก [#9](https://github.com/Slow-Inc/Kyron/issues/9)
 [Master Plan §16](../MASTER_PLAN_V1.0.md) · [หลักฐาน Phase 0](../VERSIONS.md) · [ข้อกำหนดหน้าจอ](../design/README.md)
 
 One plan → nine PRDs → 50 issues. IDs are local references. Each row maps to the matching Master Plan task.
@@ -27,8 +27,8 @@ A suffix splits one task into separate deliverables. GitHub tracks the hierarchy
   AFK ใช้ข้อมูลจำลองหรือระบบอัตโนมัติที่อนุมัติแล้ว HITL ต้องมีคนตรวจ ให้สิทธิ์ หรือให้ความยินยอม
 - P0-01 and P0-02 have local evidence. P0-03 has live Discord evidence. Avoid duplicate implementation tickets.
   P0-01 และ P0-02 มีผลในเครื่อง P0-03 มีผลจริงใน Discord จึงไม่นำมาสร้างเป็นงานใหม่
-- P0-04 still needs live verification. P0-05a can run independently. P0-06b requires an explicit scope decision.
-  P0-04 ยังรอทดสอบจริง เริ่ม P0-05a ได้แยกกัน ส่วน P0-06b ต้องตัดสินขอบเขตก่อนเดินหน้าต่อ
+- P0-04 still needs live verification. P0-05a can run independently. P0-06b (G0 scope) was approved on 2026-12-14 ([VERSIONS.md](../VERSIONS.md#p0-06b-การตัดสินขอบเขต-g0)).
+  P0-04 ยังรอทดสอบจริง เริ่ม P0-05a ได้แยกกัน ส่วน P0-06b (ขอบเขต G0) อนุมัติแล้วเมื่อ 2026-12-14 ([VERSIONS.md](../VERSIONS.md#p0-06b-การตัดสินขอบเขต-g0))
 - Dependencies are technical prerequisites. Preserve the release gates in Master Plan §16 even when implementation can overlap.
   การพัฒนาอาจทำคู่กันได้ แต่ต้องตรวจเกณฑ์แต่ละระยะตามแผนหลัก G4 คือ Core MVP ส่วน G8 คือจุดตัดสินการส่งมอบเต็มรูปแบบ
 - Design decisions after 24.18 and pages 05–20 remain proposals pending review.

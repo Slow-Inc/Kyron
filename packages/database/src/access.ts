@@ -127,7 +127,8 @@ export async function findUserByEmail(
 /**
  * Finds the account of an email, or makes one with the email in lower case. Only for an email that
  * its owner has confirmed, or that a manager has typed: whoever confirms the email later gets this
- * account.
+ * account. The database itself keeps apart emails that differ only in capital letters, so every new
+ * account has to be made here.
  */
 export async function findOrCreateUser(
   tx: SqlExecutor,

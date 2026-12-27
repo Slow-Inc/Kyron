@@ -179,6 +179,12 @@ export async function listTeamAndIntegrationHealth(
   });
 }
 
+function requireOwnerForOwnerRole(actorRole: ProjectRole, role: ProjectRole): void {
+  if (role === "owner" && actorRole !== "owner") {
+    throw new AccessDeniedError("Only project owners can assign the owner role");
+  }
+}
+
 /** Gives a person this role in the project, also after their access was removed. */
 async function saveMembership(
   tx: SqlExecutor,
@@ -215,9 +221,7 @@ export async function addTeamMember(
 ): Promise<TeamMemberSummary> {
   return withUserContext(db, actorUserId, async (tx) => {
     const { workspaceId, role: actorRole } = await lockTeamAsManager(tx, projectId, actorUserId);
-    if (input.role === "owner" && actorRole !== "owner") {
-      throw new AccessDeniedError("Only project owners can assign the owner role");
-    }
+    requireOwnerForOwnerRole(actorRole, input.role);
     const user = await findOrCreateUser(tx, input.email);
     const active = await tx.query(
       `SELECT 1 FROM project_memberships
@@ -238,10 +242,7 @@ export async function assignOrUpdateTeamMember(
   try {
     return await withUserContext(db, actorUserId, async (tx) => {
       const { workspaceId, role: actorRole } = await lockTeamAsManager(tx, projectId, actorUserId);
-
-      if (input.role === "owner" && actorRole !== "owner") {
-        throw new AccessDeniedError("Only project owners can assign the owner role");
-      }
+      requireOwnerForOwnerRole(actorRole, input.role);
 
       const existingTarget = await tx.query<{ role: string }>(
         `SELECT role FROM project_memberships

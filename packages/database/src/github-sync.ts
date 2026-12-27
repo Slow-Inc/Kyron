@@ -89,9 +89,16 @@ function mapCursor(row: CursorRow): GitHubSyncCursor {
   });
 }
 
+function overallStatus(cursors: readonly GitHubSyncCursor[]): GitHubSyncStatus {
+  const worst = (["stale", "syncing", "idle"] as const).find((status) =>
+    cursors.some((cursor) => cursor.status === status),
+  );
+  return worst ?? (cursors.length === 0 ? "idle" : "fresh");
+}
+
 export interface SyncRepositoryResult {
   repositoryId: string;
-  status: "fresh" | "stale";
+  status: GitHubSyncStatus;
   syncedItems: number;
   cursors: GitHubSyncCursor[];
 }
@@ -150,10 +157,11 @@ export async function syncGitHubRepository(
   });
 
   let syncedItems = 0;
-  let hasStale = false;
 
   const syncKind = async (kind: GitHubActivityKind) => {
-    const startPage = await withUserContext(db, userId, async (tx) => {
+    // Another sync of this repository may start meanwhile. Then its state counts, and this one only
+    // saves items.
+    const { startPage, claimId } = await withUserContext(db, userId, async (tx) => {
       const existing = await tx.query<{ next_page: number; status: string }>(
         `SELECT next_page, status
          FROM github_sync_cursors
@@ -163,17 +171,19 @@ export async function syncGitHubRepository(
       const row = existing.rows[0];
       const pageToResume = row && row.status !== "fresh" ? row.next_page : 1;
 
-      await tx.query(
-        `INSERT INTO github_sync_cursors (project_id, workspace_id, repository_id, kind, next_page, status, last_error, updated_at)
-         VALUES ($1, $2, $3, $4, $5, 'syncing', NULL, now())
+      const claimed = await tx.query<{ claim_id: string }>(
+        `INSERT INTO github_sync_cursors (project_id, workspace_id, repository_id, kind, next_page, status, last_error, updated_at, claim_id)
+         VALUES ($1, $2, $3, $4, $5, 'syncing', NULL, now(), gen_random_uuid())
          ON CONFLICT (project_id, repository_id, kind) DO UPDATE
            SET next_page = EXCLUDED.next_page,
                status = 'syncing',
                last_error = NULL,
-               updated_at = now()`,
+               updated_at = now(),
+               claim_id = EXCLUDED.claim_id
+         RETURNING claim_id`,
         [projectId, workspaceId, repositoryId, kind, pageToResume],
       );
-      return pageToResume;
+      return { startPage: pageToResume, claimId: claimed.rows[0]?.claim_id };
     }).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : "";
       if (/row-level security/i.test(message)) {
@@ -214,17 +224,17 @@ export async function syncGitHubRepository(
                    last_synced_at = now(),
                    last_error = NULL,
                    updated_at = now()
-               WHERE project_id = $1 AND repository_id = $2 AND kind = $3`,
-              [projectId, repositoryId, kind],
+               WHERE project_id = $1 AND repository_id = $2 AND kind = $3 AND claim_id = $4`,
+              [projectId, repositoryId, kind, claimId],
             );
           } else {
             await tx.query(
               `UPDATE github_sync_cursors
-               SET next_page = $4,
+               SET next_page = $5,
                    status = 'syncing',
                    updated_at = now()
-               WHERE project_id = $1 AND repository_id = $2 AND kind = $3`,
-              [projectId, repositoryId, kind, next],
+               WHERE project_id = $1 AND repository_id = $2 AND kind = $3 AND claim_id = $4`,
+              [projectId, repositoryId, kind, claimId, next],
             );
           }
           return changed;
@@ -232,17 +242,16 @@ export async function syncGitHubRepository(
         syncedItems += saved;
         currentPage = next;
       } catch (error: unknown) {
-        hasStale = true;
         const safeReason = error instanceof Error ? error.name || "SyncError" : "SyncError";
         await withUserContext(db, userId, async (tx) => {
           await tx.query(
             `UPDATE github_sync_cursors
-             SET next_page = $4,
+             SET next_page = $5,
                  status = 'stale',
-                 last_error = $5,
+                 last_error = $6,
                  updated_at = now()
-             WHERE project_id = $1 AND repository_id = $2 AND kind = $3`,
-            [projectId, repositoryId, kind, pageNumber, safeReason],
+             WHERE project_id = $1 AND repository_id = $2 AND kind = $3 AND claim_id = $4`,
+            [projectId, repositoryId, kind, claimId, pageNumber, safeReason],
           );
         });
         currentPage = null;
@@ -264,7 +273,8 @@ export async function syncGitHubRepository(
 
   return {
     repositoryId,
-    status: hasStale ? "stale" : "fresh",
+    // Another sync may have started or ended meanwhile, so the saved state counts.
+    status: overallStatus(cursors),
     syncedItems,
     cursors,
   };
@@ -359,16 +369,6 @@ export async function listGitHubActivity(
 
     const cursors = cursorRes.rows.map(mapCursor);
     const isStale = cursors.some((cursor) => cursor.status !== "fresh");
-    const status: GitHubSyncStatus =
-      cursors.length === 0
-        ? "idle"
-        : cursors.some((cursor) => cursor.status === "stale")
-          ? "stale"
-          : cursors.some((cursor) => cursor.status === "syncing")
-            ? "syncing"
-            : cursors.some((cursor) => cursor.status === "idle")
-              ? "idle"
-              : "fresh";
     const lastSyncedAt = oldestSync(cursors.map((cursor) => cursor.lastSyncedAt));
 
     return {
@@ -377,7 +377,7 @@ export async function listGitHubActivity(
       pageSize,
       total,
       freshness: {
-        status,
+        status: overallStatus(cursors),
         isStale,
         lastSyncedAt,
         cursors,

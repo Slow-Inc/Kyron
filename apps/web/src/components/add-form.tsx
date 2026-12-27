@@ -185,7 +185,14 @@ export function AddForm({
         field,
         text,
         options,
-        <input {...control(field, options)} {...{ type, min, max, placeholder }} />,
+        <input
+          {...control(field, options)}
+          {...{ min, max, placeholder }}
+          // An input of the type email stops the form with a message in the browser's language.
+          {...(type === "email"
+            ? { type: "text", inputMode: type, autoCapitalize: "none", spellCheck: false }
+            : { type })}
+        />,
       ),
     area: (field, text, { rows = 3, ...options } = {}) =>
       labelled(field, text, options, <textarea {...control(field, options)} rows={rows} />),

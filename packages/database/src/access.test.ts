@@ -16,6 +16,7 @@ it("saves an email without the spaces around it", async () => {
   }
 });
 
+// PGlite has one connection, so the other request is simulated: its row is saved between the two reads.
 it("uses the account that another request makes at the same moment", async () => {
   const db = new PGlite();
   try {
@@ -33,6 +34,23 @@ it("uses the account that another request makes at the same moment", async () =>
       "later@example.com",
     );
     expect(made).toMatchObject({ id: "user-first", displayName: "First" });
+    const { rows } = await db.query(
+      "SELECT id FROM users WHERE lower(email) = 'later@example.com'",
+    );
+    expect(rows).toEqual([{ id: "user-first" }]);
+  } finally {
+    await db.close();
+  }
+});
+
+it("always picks the oldest account when emails differ only in capital letters", async () => {
+  const db = new PGlite();
+  try {
+    await applyMigrations(db);
+    await db.exec(`INSERT INTO users (id, email, display_name, created_at) VALUES
+      ('user-newer', 'pim@example.com', 'Newer', '2026-02-01'),
+      ('user-oldest', 'Pim@Example.com', 'Oldest', '2026-01-01')`);
+    expect(await findOrCreateUser(db, "pim@example.com")).toMatchObject({ id: "user-oldest" });
   } finally {
     await db.close();
   }

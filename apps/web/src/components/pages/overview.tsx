@@ -1,6 +1,8 @@
 import type { DecisionRecord, ProgressScope, ReadinessState } from "@kyron/contracts";
 import { currentSchedulingStatus } from "@kyron/contracts";
+import { useState } from "react";
 import type { SeededWorkspaceResult } from "../../lib/workspace-client";
+import { FeatureDetail } from "../feature-detail";
 import { ArrowSquareOutIcon } from "../icons";
 import {
   DECISION_STATUS,
@@ -95,6 +97,8 @@ export function OverviewPreview({ seed }: { seed: SeededWorkspaceResult }) {
 
 export function OverviewPage({ workspace, project, views }: ProjectPageProps) {
   const { openTab, providerLabel } = workspace;
+  const [selectedFeatureId, setSelectedFeatureId] = useState<string | null>(null);
+  const selectedFeature = views.features.find((item) => item.id === selectedFeatureId);
 
   const countApis = (state: ReadinessState) =>
     views.apiPlans.filter((plan) => plan.readiness === state).length;
@@ -259,6 +263,9 @@ export function OverviewPage({ workspace, project, views }: ProjectPageProps) {
 
       <section className="space-y-3">
         <SectionTitle>ความคืบหน้าแต่ละฟีเจอร์</SectionTitle>
+        {views.viewState.work !== "empty" && (
+          <p className="text-sm text-muted">กดชื่อฟีเจอร์เพื่อดูงานข้างใน</p>
+        )}
         <div className="flex flex-wrap gap-3">
           <FeatureForm workspace={workspace} views={views} />
           <TaskForm workspace={workspace} views={views} />
@@ -270,7 +277,7 @@ export function OverviewPage({ workspace, project, views }: ProjectPageProps) {
         ) : (
           <Panel className="overflow-x-auto">
             <table className="data-table">
-              <caption className="sr-only">ความคืบหน้าของแต่ละฟีเจอร์</caption>
+              <caption className="sr-only">ความคืบหน้าของแต่ละฟีเจอร์ (กดเพื่อดูงานข้างใน)</caption>
               <thead>
                 <tr>
                   <th scope="col">ฟีเจอร์</th>
@@ -284,9 +291,25 @@ export function OverviewPage({ workspace, project, views }: ProjectPageProps) {
               </thead>
               <tbody>
                 {views.progress.features.map((feature) => (
-                  <tr key={feature.featureId}>
+                  <tr
+                    key={feature.featureId}
+                    className={
+                      feature.featureId === selectedFeature?.id ? "bg-action-soft/40" : undefined
+                    }
+                  >
                     <th scope="row">
-                      {feature.title}
+                      <button
+                        type="button"
+                        aria-pressed={feature.featureId === selectedFeature?.id}
+                        onClick={() =>
+                          setSelectedFeatureId((id) =>
+                            id === feature.featureId ? null : feature.featureId,
+                          )
+                        }
+                        className="min-h-11 w-full text-left font-medium text-text pointer-fine:min-h-10 hover:text-action-text focus-visible:underline"
+                      >
+                        {feature.title}
+                      </button>
                       <span className="mt-1.5 block sm:hidden">
                         <StatusBadge meta={WORK_STATUS[feature.status]} value={feature.status} />
                       </span>
@@ -320,6 +343,9 @@ export function OverviewPage({ workspace, project, views }: ProjectPageProps) {
               </tbody>
             </table>
           </Panel>
+        )}
+        {selectedFeature && (
+          <FeatureDetail workspace={workspace} views={views} feature={selectedFeature} />
         )}
       </section>
 

@@ -9,11 +9,11 @@
 | หน้า | ไฟล์ | งานหลัก | ปุ่มหลัก | สเปก |
 |---|---|---|---|---|
 | เข้าสู่ระบบ | `sign-in.tsx` | เข้าใช้ด้วยบัญชีทีม | เข้าสู่ระบบ | [01](pages/01-login.md) |
-| ภาพรวมและงาน | `overview.tsx` | ดูว่าโครงการคืบหน้าแค่ไหนและติดตรงไหน | ไม่มี | [04](pages/04-project-overview.md) |
-| งานของฉัน | `my-work.tsx` | ดูงานที่ตัวเองรับผิดชอบ | ไม่มี | [05](pages/05-my-work.md) |
+| ภาพรวมและงาน | `overview.tsx` | ดูว่าโครงการคืบหน้าแค่ไหนและติดตรงไหน กดชื่อฟีเจอร์เพื่อดู แก้ และลบงานข้างใน | ไม่มี | [04](pages/04-project-overview.md) |
+| งานของฉัน | `my-work.tsx` | ดู แก้ และลบงานที่ตัวเองรับผิดชอบ | ไม่มี | [05](pages/05-my-work.md) |
 | นัดหมายและแจ้งเตือน | `scheduling.tsx` | ตอบคำขอนัดและจองเวลา | ตอบรับ หรือ ตรวจเวลาซ้ำและจองนัด | [06](pages/06-inbox.md), [16](pages/16-scheduling.md) |
 | ถาม KYRON | `kyron.tsx` | ถามแล้วตรวจแหล่งอ้างอิงของคำตอบ | ถาม KYRON | [07](pages/07-kyron.md) |
-| ความพร้อมของ API | `api.tsx` | ดูว่า Endpoint ไหนพร้อมใน Environment ไหน | ไม่มี | [10](pages/10-api-readiness.md) |
+| ความพร้อมของ API | `api.tsx` | ดูว่า Endpoint ไหนพร้อมใน Environment ไหน แก้และลบแผน | ไม่มี | [10](pages/10-api-readiness.md) |
 | ความเคลื่อนไหว GitHub | `github.tsx` | ตาม PR, Issue และ Commit | ไม่มี | [11](pages/11-github-activity.md) |
 | คลังความรู้และมติ | `knowledge.tsx` | ค้นเอกสารและตามเหตุผลของมติ | ค้นหาเอกสาร และ ยืนยันมติพร้อมแนบหลักฐาน ในแต่ละร่าง | [12](pages/12-knowledge-hub.md), [13](pages/13-documents.md), [14](pages/14-decisions.md) |
 | การประชุมและรายงาน | `meetings.tsx` | ตรวจรายงานประชุมก่อนเผยแพร่ | เผยแพร่เข้าการค้นหา | [15](pages/15-meetings.md) |

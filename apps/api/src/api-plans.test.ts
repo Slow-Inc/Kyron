@@ -171,7 +171,7 @@ describe("P1-04b (#30): Scoped API plans with environment, owner, cross-project 
 
       const viewerDelete = await app.inject({
         method: "DELETE",
-        url: `/api/v1/projects/proj-alpha/api-plans/${plan.id}`,
+        url: `/api/v1/projects/proj-alpha/api-plans/${plan.id}?version=2`,
         headers: { authorization: `Bearer ${viewerToken}` },
       });
       expect(viewerDelete.statusCode).toBe(403);
@@ -179,7 +179,7 @@ describe("P1-04b (#30): Scoped API plans with environment, owner, cross-project 
       // 7. Deleting the linked feature detaches featureId to null without failing on NOT NULL project_id.
       const deleteFeatureRes = await app.inject({
         method: "DELETE",
-        url: "/api/v1/projects/proj-alpha/features/feat-alpha",
+        url: "/api/v1/projects/proj-alpha/features/feat-alpha?version=1&tasks=0",
         headers: { authorization: `Bearer ${leadToken}` },
       });
       expect(deleteFeatureRes.statusCode).toBe(200);

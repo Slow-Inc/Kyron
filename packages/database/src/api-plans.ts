@@ -3,6 +3,8 @@ import {
   type ApiEndpointPlan,
   ApiEndpointPlanSchema,
   type CreateApiPlanRequest,
+  type DeleteItemQuery,
+  STALE_ITEM,
   type UpdateApiPlanRequest,
 } from "@kyron/contracts";
 import { AccessDeniedError, ConflictError, ValidationError } from "./access.ts";
@@ -10,9 +12,11 @@ import { recordAuditAndOutbox } from "./audit-outbox.ts";
 import { type SqlExecutor, withUserContext } from "./migrate.ts";
 import {
   assertActiveProjectOwner,
+  assertSeen,
   requireProjectEditor,
   requireProjectWorkspace,
 } from "./project-helpers.ts";
+import { readProvenReadiness } from "./readiness.ts";
 
 interface ApiPlanRow {
   id: string;
@@ -166,19 +170,28 @@ export async function updateApiPlan(
       const existing = await tx.query<ApiPlanRow>(
         `SELECT id, project_id, feature_id, method, path, environment, owner_id, readiness, version
          FROM api_plans
-         WHERE id = $1 AND project_id = $2`,
+         WHERE id = $1 AND project_id = $2
+         FOR UPDATE`,
         [planId, projectId],
       );
       const current = existing.rows[0];
       if (!current) throw new AccessDeniedError("API plan not found in project");
       if (current.version !== input.version) {
-        throw new ConflictError("Stale API plan version");
+        throw new ConflictError(`${STALE_ITEM} API plan version`);
       }
 
       const nextOwnerId = input.ownerId !== undefined ? input.ownerId : current.owner_id;
       const nextFeatureId = input.featureId !== undefined ? input.featureId : current.feature_id;
-      await assertActiveProjectOwner(tx, projectId, nextOwnerId);
+      // An owner who has left the project does not stop other changes.
+      await assertActiveProjectOwner(tx, projectId, input.ownerId);
       await assertProjectFeature(tx, projectId, nextFeatureId);
+
+      // The evidence of one environment proves nothing for another one, so a plan that moves gets
+      // what its evidence shows. In the same environment an editor may set the readiness by hand.
+      const nextReadiness =
+        input.environment && input.environment !== current.environment
+          ? await readProvenReadiness(tx, projectId, planId, input.environment)
+          : (input.readiness ?? current.readiness);
 
       const updated = await tx.query<ApiPlanRow>(
         `UPDATE api_plans
@@ -198,14 +211,14 @@ export async function updateApiPlan(
           input.path ?? current.path,
           input.environment ?? current.environment,
           nextOwnerId,
-          input.readiness ?? current.readiness,
+          nextReadiness,
           planId,
           projectId,
           input.version,
         ],
       );
       const row = updated.rows[0];
-      if (!row) throw new ConflictError("Stale API plan version");
+      if (!row) throw new ConflictError(`${STALE_ITEM} API plan version`);
       await recordAuditAndOutbox(tx, {
         eventId: `api_plan:${row.id}:v${row.version}:updated`,
         workspaceId,
@@ -233,16 +246,31 @@ export async function deleteApiPlan(
   userId: string,
   projectId: string,
   planId: string,
+  seen: DeleteItemQuery,
 ): Promise<boolean> {
   try {
     return await withUserContext(db, userId, async (tx) => {
-      await requireProjectWorkspace(tx, projectId);
+      const workspaceId = await requireProjectWorkspace(tx, projectId);
       await requireProjectEditor(tx, projectId);
-      const result = await tx.query<{ id: string }>(
-        `DELETE FROM api_plans WHERE id = $1 AND project_id = $2 RETURNING id`,
+      const result = await tx.query<{ title: string; environment: string; version: number }>(
+        `DELETE FROM api_plans WHERE id = $1 AND project_id = $2
+         RETURNING method || ' ' || path AS title, environment, version`,
         [planId, projectId],
       );
-      return result.rows.length > 0;
+      const row = result.rows[0];
+      if (!row) return false;
+      assertSeen(seen, row.version);
+      await recordAuditAndOutbox(tx, {
+        eventId: `api_plan:${planId}:deleted`,
+        workspaceId,
+        projectId,
+        actorUserId: userId,
+        entityType: "api_plan",
+        entityId: planId,
+        action: "deleted",
+        payload: { title: row.title, environment: row.environment },
+      });
+      return true;
     });
   } catch (error) {
     mapApiPlanDbError(error);

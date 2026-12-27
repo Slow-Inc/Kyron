@@ -195,10 +195,26 @@ export const CreateTaskRequestSchema = z.object({
 
 export const UpdateTaskRequestSchema = z.object({
   version: z.number().int().min(1),
+  featureId: z.string().trim().min(1).optional(),
+  parentTaskId: z.string().trim().min(1).nullable().optional(),
   title: z.string().trim().min(1).optional(),
   ownerId: z.string().trim().min(1).nullable().optional(),
   status: TaskStatusSchema.optional(),
   weight: z.number().int().min(1).max(100).optional(),
+});
+
+/** How the API's 409 starts when a save is based on an old version of an item. */
+export const STALE_ITEM = "Stale";
+
+/** The version that the reader saw before deleting an item. */
+export const DeleteItemQuerySchema = z
+  .object({ version: z.coerce.number().int().positive() })
+  .strict();
+
+/** The same for a feature or a task, with how many tasks go with it. */
+export const DeleteWorkItemQuerySchema = DeleteItemQuerySchema.extend({
+  // An empty text would count as 0 tasks with z.coerce.
+  tasks: z.string().regex(/^\d+$/).transform(Number),
 });
 
 export const ApiEnvironmentSchema = z.enum(["development", "staging", "production"]);
@@ -981,6 +997,8 @@ export type CreateFeatureRequest = z.infer<typeof CreateFeatureRequestSchema>;
 export type UpdateFeatureRequest = z.infer<typeof UpdateFeatureRequestSchema>;
 export type CreateTaskRequest = z.infer<typeof CreateTaskRequestSchema>;
 export type UpdateTaskRequest = z.infer<typeof UpdateTaskRequestSchema>;
+export type DeleteItemQuery = z.infer<typeof DeleteItemQuerySchema>;
+export type DeleteWorkItemQuery = z.infer<typeof DeleteWorkItemQuerySchema>;
 export type ApiEnvironment = z.infer<typeof ApiEnvironmentSchema>;
 export type HttpMethod = z.infer<typeof HttpMethodSchema>;
 export type ApiEndpointPlan = z.infer<typeof ApiEndpointPlanSchema>;

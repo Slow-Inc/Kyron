@@ -116,7 +116,10 @@ export async function findUserByEmail(
   email: string,
 ): Promise<{ id: string; email: string; displayName: string } | null> {
   const result = await db.query<{ id: string; email: string; display_name: string }>(
-    `SELECT id, email, display_name FROM users WHERE lower(email) = lower($1)`,
+    // The database allows emails that differ only in capital letters. The oldest account wins.
+    `SELECT id, email, display_name FROM users WHERE lower(email) = lower($1)
+     ORDER BY created_at, id
+     LIMIT 1`,
     [email],
   );
   const row = result.rows[0];

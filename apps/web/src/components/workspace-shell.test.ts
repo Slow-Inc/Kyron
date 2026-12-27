@@ -665,7 +665,7 @@ describe("adding data", () => {
     await click(button("เพิ่มสมาชิก", main()));
     expect(form()?.textContent).toContain("ไม่ส่งอีเมลเชิญ");
     expect(form()?.textContent).toContain("ต้องให้ผู้ดูแลระบบสร้างให้");
-    expect(main().querySelector<HTMLInputElement>("#member-email")?.type).toBe("email");
+    expect(main().querySelector<HTMLInputElement>("#member-email")?.inputMode).toBe("email");
     expect(main().querySelector<HTMLSelectElement>("#member-role")?.value).toBe("member");
     await fill("#member-email", "pim@example.com");
     await fill("#member-role", "viewer");
@@ -679,11 +679,14 @@ describe("adding data", () => {
   it("says why a person was not added, and keeps the email", async () => {
     await signIn("team");
     await click(button("เพิ่มสมาชิก", main()));
+    await fill("#member-email", "dev@");
+    // Otherwise the browser stops the form with its own message, which may be in another language.
+    expect(main().querySelector("form")?.checkValidity()).toBe(true);
     await fill("#member-email", "dev@example.com");
     for (const [status, reason] of [
       [400, "อีเมลนี้ไม่ถูกต้อง"],
       [403, "ไม่มีสิทธิ์เพิ่มสมาชิก"],
-      [409, "อยู่ในโครงการแล้ว"],
+      [409, "เฉพาะคนที่คุณมีสิทธิ์เปลี่ยน"],
     ] as const) {
       api["POST /team/members"] = () => Response.json({ error: "x" }, { status });
       await submit();

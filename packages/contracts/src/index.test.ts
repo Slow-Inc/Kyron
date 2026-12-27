@@ -36,6 +36,10 @@ describe("@kyron/contracts", () => {
     expect(EmailSchema.safeParse(`a${longest}`).success).toBe(false);
   });
 
+  it("reads an email without spaces around it and in lower case", () => {
+    expect(EmailSchema.parse(" Pim@Example.com ")).toBe("pim@example.com");
+  });
+
   it("validates health response schema", () => {
     const health = HealthResponseSchema.parse({
       status: "ok",

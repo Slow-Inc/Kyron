@@ -2,6 +2,7 @@ import sys
 import tempfile
 import types
 import unittest
+from hashlib import sha256
 from pathlib import Path
 from unittest.mock import patch
 
@@ -73,8 +74,11 @@ class TrialAdaptersTest(unittest.TestCase):
     def test_speech_model_hashes_audio_and_joins_segments(self):
         with tempfile.TemporaryDirectory() as tmp:
             audio = Path(tmp)
+            expected_hashes = []
             for idx, (lang, _) in enumerate(trial.speech):
-                (audio / f"{idx}-{lang}.wav").write_bytes(f"wav-{idx}-{lang}".encode("utf-8"))
+                payload = f"wav-{idx}-{lang}".encode("utf-8")
+                (audio / f"{idx}-{lang}.wav").write_bytes(payload)
+                expected_hashes.append(sha256(payload).hexdigest())
 
             calls = []
 
@@ -89,11 +93,19 @@ class TrialAdaptersTest(unittest.TestCase):
             fake_fw = types.SimpleNamespace(WhisperModel=FakeWhisper)
             with patch.dict(sys.modules, {"faster_whisper": fake_fw}):
                 transcribe, hashes = trial.speech_model(Path("whisper-dir"), audio)
-                text = transcribe(0, trial.speech[0][0])
+                text0 = transcribe(0, trial.speech[0][0])
+                text1 = transcribe(1, trial.speech[1][0])
 
-            self.assertEqual(len(hashes), len(trial.speech))
-            self.assertEqual(text, "hello world")
-            self.assertEqual(calls[0][1:], (trial.speech[0][0], 1, False, 0))
+            self.assertEqual(hashes, expected_hashes)
+            self.assertEqual(text0, "hello world")
+            self.assertEqual(text1, "hello world")
+            self.assertEqual(
+                calls,
+                [
+                    (f"0-{trial.speech[0][0]}.wav", trial.speech[0][0], 1, False, 0),
+                    (f"1-{trial.speech[1][0]}.wav", trial.speech[1][0], 1, False, 0),
+                ],
+            )
 
 
 if __name__ == "__main__":

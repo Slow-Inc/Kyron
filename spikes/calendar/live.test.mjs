@@ -47,21 +47,25 @@ test('supports /read, busy slots, existing receipts, and /cancel without creatin
   const dir = await mkdtemp(join(tmpdir(), 'kyron-cal-live-'))
   t.after(() => rm(dir, { force: true, recursive: true }))
   const receipt = join(dir, 'receipt.json')
-  let busy = []
+  let blockWindow = false
   let writes = 0
   const server = createServer()
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => server.close())
   const origin = 'http://127.0.0.1:' + server.address().port
-  const send = async url => {
+  const send = async (url, init) => {
     if (url.includes('/token')) {
       return Response.json({
         access_token: 'secret-token',
         scope: 'https://www.googleapis.com/auth/calendar.freebusy https://www.googleapis.com/auth/calendar.app.created',
       })
     }
-    if (url.endsWith('/freeBusy')) return Response.json({ calendars: { primary: { busy } } })
+    if (url.endsWith('/freeBusy')) {
+      const { timeMin, timeMax } = JSON.parse(init.body)
+      const busy = blockWindow ? [{ start: timeMin, end: timeMax }] : []
+      return Response.json({ calendars: { primary: { busy } } })
+    }
     writes++
     throw new Error('Unexpected write')
   }
@@ -84,19 +88,21 @@ test('supports /read, busy slots, existing receipts, and /cancel without creatin
   assert.ok(readRes.html.includes('ช่วงนี้ว่าง'))
   assert.ok(!readRes.html.includes('/approve/'))
 
-  // 2. /organizer with a busy slot reports unavailable and skips booking.
-  busy = [{ start: '2030-01-01T00:00:00Z', end: '2030-01-01T01:00:00Z' }]
+  // 2. /organizer with a busy slot overlapping the requested window reports unavailable and skips booking.
+  blockWindow = true
   const busyRes = await runFlow('/organizer')
   assert.equal(busyRes.status, 200)
   assert.ok(busyRes.html.includes('ช่วงนี้ไม่ว่าง'))
 
-  // 3. /organizer with a free slot then POST /cancel clears the session without writing.
-  busy = []
+  // 3. /organizer with a free slot then POST /cancel clears the session so /approve is rejected.
+  blockWindow = false
   const cancelFlow = await runFlow('/organizer')
+  const approveAction = cancelFlow.html.match(/action="(\/approve\/[a-f0-9]+)"/)[1]
   assert.ok(cancelFlow.html.includes('/cancel'))
   const cancelled = await post('/cancel', cancelFlow.cookie)
   assert.equal(cancelled.status, 200)
   assert.ok((await cancelled.text()).includes('ยกเลิกแล้ว'))
+  assert.equal((await post(approveAction, cancelFlow.cookie)).status, 403)
 
   // 4. Existing receipt blocks a second booking prompt.
   await writeFile(receipt, JSON.stringify({ state: 'attempted' }))

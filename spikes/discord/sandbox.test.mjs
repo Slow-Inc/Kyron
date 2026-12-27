@@ -86,9 +86,10 @@ test('scopes slash command and accepts only one matching button click', async ()
   await bot.interaction(slash)
   const id = sent[0].components[0].toJSON().components[0].custom_id
   assert.equal(sent[0].flags, MessageFlags.Ephemeral)
-  // Rate-limit: a second /kyron-check within 5 seconds returns the wait message.
+  // Rate-limit: a second /kyron-check within 5 seconds returns an ephemeral wait message.
   await bot.interaction(slash)
   assert.equal(sent.at(-1).content, 'รอ 5 วินาทีก่อนลองอีกครั้ง')
+  assert.equal(sent.at(-1).flags, MessageFlags.Ephemeral)
   await click(id, { id: 'other' })
   await click(id + 'x')
   await Promise.all([click(id), click(id)])

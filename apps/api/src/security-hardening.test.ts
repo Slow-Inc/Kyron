@@ -135,12 +135,20 @@ describe("Security hardening regressions", () => {
 
     const revoking = await lockUsedBy("/members/user-maint/revoke", {}, "proj-1");
     expect(await lockUsedBy("/team/members", demotion, "proj-1")).toBe(revoking);
+    expect(
+      await lockUsedBy(
+        "/team/members",
+        { email: "lock-check@example.com", role: "viewer" },
+        "proj-1",
+      ),
+    ).toBe(revoking);
     expect(await lockUsedBy("/members/user-maint/revoke", {}, "proj-2")).not.toBe(revoking);
   });
 
   it.each([
     { path: "/members/user-owner/revoke", payload: {} },
     { path: "/team/members", payload: { userId: "user-owner", role: "member" } },
+    { path: "/team/members", payload: { email: "new@example.com", role: "viewer" } },
   ])("never lets someone who cannot manage the team hold its lock: $path", async (request) => {
     const statements = watchLocks("project_memberships");
     expect((await post("user-viewer", request.path, request.payload)).statusCode).toBe(403);
@@ -150,6 +158,7 @@ describe("Security hardening regressions", () => {
   it.each([
     { path: "/members/user-owner/revoke", payload: {} },
     { path: "/team/members", payload: { userId: "user-owner", role: "member" } },
+    { path: "/team/members", payload: { email: "new-owner@example.com", role: "owner" } },
   ])("refuses an owner who was demoted while waiting for the lock: $path", async (request) => {
     await db.exec(`
       UPDATE project_memberships SET role = 'owner' WHERE user_id IN ('user-maint', 'user-member');

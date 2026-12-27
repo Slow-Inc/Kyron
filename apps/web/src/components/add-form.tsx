@@ -61,6 +61,8 @@ const EDIT_REFUSED: Record<number, string> = {
 };
 const CHANGED_MEANWHILE =
   "รายการนี้ถูกแก้หลังจากที่เปิดฟอร์มนี้ ช่องที่คุณไม่ได้แก้แสดงค่าล่าสุดแล้ว ส่วนช่องที่คุณแก้จะแทนค่าล่าสุด ตรวจดูแล้วกดบันทึกอีกครั้ง";
+const CHANGED_RELOAD_FAILED =
+  "รายการนี้ถูกแก้หลังจากที่เปิดฟอร์มนี้ แต่โหลดค่าล่าสุดไม่สำเร็จ กดปุ่มรีเฟรชข้อมูลแล้วลองบันทึกอีกครั้ง";
 /** In the draft of a saved item: the version that the reader started from. */
 const OPENED = "openedVersion";
 
@@ -157,10 +159,14 @@ export function AddForm({
       if (!res.ok) {
         const error = await readError(res);
         if (isEdit && res.status === 409 && error?.startsWith(STALE_ITEM)) {
-          // The next save starts from the values that this loads.
-          edit(() => ({ [OPENED]: "" }));
-          await workspace.refresh();
-          fail(CHANGED_MEANWHILE);
+          const refreshed = await workspace.refresh();
+          if (refreshed) {
+            // The next save starts from the values that this loaded.
+            edit(() => ({ [OPENED]: "" }));
+            fail(CHANGED_MEANWHILE);
+          } else {
+            fail(CHANGED_RELOAD_FAILED);
+          }
           return;
         }
         const reason = reasons?.[res.status] ?? (isEdit ? EDIT_REFUSED : ADD_REFUSED)[res.status];
@@ -202,8 +208,11 @@ export function AddForm({
         return;
       }
       const before = toRequest(start);
-      // No form refuses saved values today. If one did, all of them would have to be sent.
-      const changes = changedParts(typeof before === "string" ? {} : before.body, body);
+      if (typeof before === "string") {
+        fail(before);
+        return;
+      }
+      const changes = changedParts(before.body, body);
       if (!changes) {
         setDraft(undefined);
         return;

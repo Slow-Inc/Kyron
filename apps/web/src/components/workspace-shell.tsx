@@ -96,11 +96,20 @@ export function WorkspaceShell({
     initialTab,
     initialProjectId,
   });
-  const { tab, token, userLabel, projects, projectList, loadProjectList, switcher } = workspace;
+  const {
+    tab,
+    token,
+    isCheckingSession,
+    userLabel,
+    projects,
+    projectList,
+    loadProjectList,
+    switcher,
+  } = workspace;
   const { activeProject, selectProject, reloadProject, views, viewsError, liveState } = workspace;
   const menuRef = useRef<HTMLDialogElement>(null);
   // With real accounts, people see nothing but the sign-in until they have one open.
-  const isSignInPage = !token && supabase !== null;
+  const isSignInPage = !token && !isCheckingSession && supabase !== null;
   const page = isSignInPage ? SIGN_IN_PAGE : PAGES[tab];
 
   const handleTabChange = (nextTab: WorkspaceTab) => {
@@ -114,6 +123,7 @@ export function WorkspaceShell({
 
   /** What replaces the page content until the project can be shown, or null when it can. */
   const renderBlocker = () => {
+    if (isCheckingSession && !token) return <LoadingState label="กำลังตรวจสอบการเข้าสู่ระบบ" />;
     if (isSignInPage) return null;
     if (!token) {
       if (tab === "overview")
@@ -239,7 +249,7 @@ export function WorkspaceShell({
             {tab === "overview" && activeProject && <OverviewScope workspace={workspace} />}
           </header>
 
-          {!token && (
+          {!token && !isCheckingSession && (
             <SignIn
               workspace={workspace}
               hasSampleAccounts={hasSampleAccounts}

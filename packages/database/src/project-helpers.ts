@@ -58,6 +58,17 @@ export async function assertActiveProjectMember(
   }
 }
 
+/** Serializes one kind of change for a resource until the transaction ends. */
+export async function lockAdvisory(
+  tx: SqlExecutor,
+  scope: "calendar" | "decisions" | "team" | "work",
+  resourceId: string,
+): Promise<void> {
+  await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
+    `kyron:${scope}:${resourceId}`,
+  ]);
+}
+
 /**
  * Serializes one kind of change within a project until the transaction ends. Take it before
  * reading the state the change is based on, such as the owner count or the latest revision.
@@ -69,9 +80,7 @@ export async function lockProject(
   scope: "decisions" | "team" | "work",
   projectId: string,
 ): Promise<void> {
-  await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
-    `kyron:${scope}:${projectId}`,
-  ]);
+  await lockAdvisory(tx, scope, projectId);
 }
 
 /** Refuses a deletion that would take more than the reader was told, which undoes it. */

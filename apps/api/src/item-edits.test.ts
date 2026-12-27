@@ -2,7 +2,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { parseApiConfig } from "@kyron/config";
 import { type ApiEndpointPlan, type AuditEvent, STALE_ITEM, type Task } from "@kyron/contracts";
 import { applyMigrations } from "@kyron/database";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "./app.ts";
 
 describe("correcting and deleting work items (#141)", () => {
@@ -238,6 +238,44 @@ describe("correcting and deleting work items (#141)", () => {
       expect((await call("DELETE", `${path}?${seen}`)).statusCode, path).toBe(200);
       expect((await call("DELETE", `${path}?${seen}`)).statusCode, path).toBe(404);
     }
+  });
+
+  it("changes a task without taking the project work lock and leaves its subtasks untouched", async () => {
+    const query = db.query.bind(db);
+    const locks: string[] = [];
+    const spy = vi.spyOn(db, "query").mockImplementation(async (sql, params) => {
+      if (sql.includes("pg_advisory_xact_lock")) locks.push(String(params?.[0] ?? ""));
+      return query(sql, params);
+    });
+    try {
+      const res = await call("PATCH", "tasks/t1", { version: 1, title: "Renamed" });
+      expect(res.statusCode).toBe(200);
+      expect(locks).toEqual([]);
+      expect(await task("t2")).toMatchObject({ featureId: "f1", parentTaskId: "t1", version: 1 });
+      expect(await recorded("updated")).toHaveLength(1);
+
+      const moved = await call("PATCH", "tasks/t1", { version: 2, featureId: "f2" });
+      expect(moved.statusCode).toBe(200);
+      expect(locks).toEqual(["kyron:work:p1"]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("deletes a feature that has no tasks and rejects a stale API plan edit", async () => {
+    await db.exec(
+      `INSERT INTO features (id, workspace_id, project_id, title, owner_id, status)
+       VALUES ('f-empty', 'w1', 'p1', 'Empty Feature', NULL, 'planned')`,
+    );
+    expect((await call("DELETE", "features/f-empty?version=1&tasks=0")).statusCode).toBe(200);
+
+    expect(
+      (await call("PATCH", "api-plans/a1", { version: 1, path: "/v1/first" })).statusCode,
+    ).toBe(200);
+    const stale = await call("PATCH", "api-plans/a1", { version: 1, path: "/v1/stale" });
+    expect(stale.statusCode).toBe(409);
+    const { plans } = (await call("GET", "api-plans")).json() as { plans: ApiEndpointPlan[] };
+    expect(plans.find((p) => p.id === "a1")).toMatchObject({ path: "/v1/first", version: 2 });
   });
 
   it("deletes the evidence of an API plan with it", async () => {

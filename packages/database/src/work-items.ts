@@ -332,8 +332,6 @@ export async function updateTask(
     return await withUserContext(db, userId, async (tx) => {
       const workspaceId = await requireProjectWorkspace(tx, projectId);
       await requireProjectEditor(tx, projectId);
-      // Otherwise a subtask that is added meanwhile would stay behind in the old feature.
-      await lockProject(tx, "work", projectId);
       const existing = await tx.query<TaskRow>(
         `SELECT id, project_id, feature_id, parent_task_id, title, owner_id, status, weight, version
          FROM tasks
@@ -344,6 +342,12 @@ export async function updateTask(
       if (!current) throw new AccessDeniedError("Task not found in project");
       if (current.version !== input.version) {
         throw new ConflictError(`${STALE_ITEM} task version`);
+      }
+
+      const movesFeature = input.featureId !== undefined && input.featureId !== current.feature_id;
+      if (movesFeature) {
+        // Otherwise a subtask that is added meanwhile would stay behind in the old feature.
+        await lockProject(tx, "work", projectId);
       }
 
       const nextOwnerId = input.ownerId !== undefined ? input.ownerId : current.owner_id;

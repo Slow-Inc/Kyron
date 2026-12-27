@@ -40,6 +40,20 @@ function mapMember(row: MemberRow): TeamMemberSummary {
   });
 }
 
+async function findActiveMembershipRole(
+  tx: SqlExecutor,
+  projectId: string,
+  userId: string,
+): Promise<string | null> {
+  const roleRes = await tx.query<{ role: string }>(
+    `SELECT role
+     FROM project_memberships
+     WHERE project_id = $1 AND user_id = $2 AND revoked_at IS NULL`,
+    [projectId, userId],
+  );
+  return roleRes.rows[0]?.role ?? null;
+}
+
 async function assertProjectManager(
   tx: SqlExecutor,
   projectId: string,
@@ -54,13 +68,7 @@ async function assertProjectManager(
     throw new AccessDeniedError("Project not found or not accessible");
   }
 
-  const roleRes = await tx.query<{ role: string }>(
-    `SELECT role
-     FROM project_memberships
-     WHERE project_id = $1 AND user_id = $2 AND revoked_at IS NULL`,
-    [projectId, actorUserId],
-  );
-  const role = roleRes.rows[0]?.role;
+  const role = await findActiveMembershipRole(tx, projectId, actorUserId);
   if (role !== "owner" && role !== "maintainer") {
     throw new AccessDeniedError("Only project owners or maintainers can administer the team");
   }
@@ -235,12 +243,9 @@ export async function addTeamMember(
       const { workspaceId, role: actorRole } = await lockTeamAsManager(tx, projectId, actorUserId);
       requireOwnerForOwnerRole(actorRole, input.role);
       const user = await findOrCreateUser(tx, input.email);
-      const active = await tx.query(
-        `SELECT 1 FROM project_memberships
-         WHERE project_id = $1 AND user_id = $2 AND revoked_at IS NULL`,
-        [projectId, user.id],
-      );
-      if (active.rows.length > 0) throw new ConflictError("This person is in the project already");
+      if ((await findActiveMembershipRole(tx, projectId, user.id)) !== null) {
+        throw new ConflictError("This person is in the project already");
+      }
       return saveMembership(tx, workspaceId, projectId, user, input.role);
     });
   } catch (error: unknown) {
@@ -259,15 +264,11 @@ export async function assignOrUpdateTeamMember(
       const { workspaceId, role: actorRole } = await lockTeamAsManager(tx, projectId, actorUserId);
       requireOwnerForOwnerRole(actorRole, input.role);
 
-      const existingTarget = await tx.query<{ role: string }>(
-        `SELECT role FROM project_memberships
-         WHERE project_id = $1 AND user_id = $2 AND revoked_at IS NULL`,
-        [projectId, input.userId],
-      );
-      if (existingTarget.rows[0]?.role === "owner" && actorRole !== "owner") {
+      const existingRole = await findActiveMembershipRole(tx, projectId, input.userId);
+      if (existingRole === "owner" && actorRole !== "owner") {
         throw new AccessDeniedError("Only project owners can modify an existing owner");
       }
-      if (existingTarget.rows[0]?.role === "owner" && input.role !== "owner") {
+      if (existingRole === "owner" && input.role !== "owner") {
         const ownersCount = await tx.query<{ cnt: number }>(
           `SELECT count(*)::int AS cnt
            FROM project_memberships
@@ -310,18 +311,13 @@ export async function revokeTeamMember(
     return await withUserContext(db, actorUserId, async (tx) => {
       const { role: actorRole } = await lockTeamAsManager(tx, projectId, actorUserId);
 
-      const targetRes = await tx.query<{ role: string }>(
-        `SELECT role FROM project_memberships
-         WHERE project_id = $1 AND user_id = $2 AND revoked_at IS NULL`,
-        [projectId, targetUserId],
-      );
-      const target = targetRes.rows[0];
-      if (!target) return false;
-      if (target.role === "owner" && actorRole !== "owner") {
+      const targetRole = await findActiveMembershipRole(tx, projectId, targetUserId);
+      if (!targetRole) return false;
+      if (targetRole === "owner" && actorRole !== "owner") {
         throw new AccessDeniedError("Only project owners can revoke an existing owner");
       }
 
-      if (target.role === "owner") {
+      if (targetRole === "owner") {
         const ownersRes = await tx.query<{ user_id: string }>(
           `SELECT user_id FROM project_memberships
            WHERE project_id = $1 AND role = 'owner' AND revoked_at IS NULL`,

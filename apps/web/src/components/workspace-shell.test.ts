@@ -2456,7 +2456,11 @@ describe("signing in through Supabase", () => {
     }
     expect(calls("POST /auth/supabase/session")).toBe(0);
     // KYRON may fail after the password was saved. Supabase then calls the next one the same.
-    api["PUT /auth/v1/user"] = () => problem("same_password", 422);
+    let userPutCount = 0;
+    api["PUT /auth/v1/user"] = () => {
+      userPutCount += 1;
+      return userPutCount === 1 ? problem("same_password", 422) : Response.json({ id: "u1" });
+    };
     api["POST /auth/supabase/session"] = api["POST /auth/session"];
     await submit();
     expect(document.querySelector("nav")).not.toBeNull();

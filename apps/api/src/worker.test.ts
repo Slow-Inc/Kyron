@@ -193,6 +193,26 @@ describe("the outbox of the worker", () => {
     expect(await readEvent("out-1")).toMatchObject({ status: "processing", attempts: 1 });
   });
 
+  it("respects a lease other than the default", async () => {
+    await addEvent("out-1", "task.updated");
+    await deliverPendingOutbox(
+      db,
+      async () => {
+        await db.exec("UPDATE outbox_events SET claimed_at = now() - interval '2 minutes'");
+        expect(await deliverPendingOutbox(db, async () => {}, { leaseSeconds: 300 })).toEqual({
+          delivered: 0,
+          failed: 0,
+        });
+        await db.exec("UPDATE outbox_events SET claimed_at = now() - interval '6 minutes'");
+        expect(await deliverPendingOutbox(db, async () => {}, { leaseSeconds: 300 })).toEqual({
+          delivered: 1,
+          failed: 0,
+        });
+      },
+      { leaseSeconds: 300 },
+    );
+  });
+
   it("takes over from a worker that stopped, whose late answer then changes nothing", async () => {
     await addEvent("out-1", "task.updated");
     let isTakenOver = false;
@@ -316,6 +336,36 @@ describe("the cards of the worker", () => {
     });
     expect(byHand).toMatchObject({ delivered: 0, failed: 0 });
     expect(sent).toHaveLength(1);
+  });
+
+  it("stops after the first attempt when the recipient left the project and records why", async () => {
+    await propose();
+    await endWaits();
+    await db.exec(
+      "UPDATE project_memberships SET revoked_at = now() WHERE project_id = 'proj-alpha' AND user_id = 'user-dev'",
+    );
+    expect(await deliverDueSchedulingCard(db, works)).toEqual({ delivered: 0, failed: 1 });
+    expect(sent).toEqual([]);
+    expect(await readCard()).toMatchObject({
+      status: "failed",
+      attempts: 1,
+      last_error: "The recipient left the project",
+    });
+    await endWaits();
+    expect(await deliverDueSchedulingCard(db, works)).toEqual({ delivered: 0, failed: 0 });
+    expect(await readCard()).toMatchObject({
+      status: "failed",
+      attempts: 1,
+      last_error: "The recipient left the project",
+    });
+    const status = await readQueueStatus(db);
+    expect(status.find((q) => q.queue === "cards")).toEqual({
+      queue: "cards",
+      waiting: 0,
+      retrying: 0,
+      lagSeconds: 0,
+      failed: 1,
+    });
   });
 
   it("takes one card at a time, so a slow one leaves the others to the next worker", async () => {
@@ -728,8 +778,10 @@ describe("the worker as a process", () => {
   it("can take its migration back", async () => {
     await addEvent("out-1", "task.updated");
     await db.exec(`UPDATE outbox_events SET status = 'failed', payload = '{"title":"Old"}'`);
-    const down = "../../../packages/database/migrations/0024_background_jobs.down.sql";
-    await db.exec(await readFile(new URL(down, import.meta.url), "utf8"));
+    const down25 = "../../../packages/database/migrations/0025_final_scheduling_cards.down.sql";
+    const down24 = "../../../packages/database/migrations/0024_background_jobs.down.sql";
+    await db.exec(await readFile(new URL(down25, import.meta.url), "utf8"));
+    await db.exec(await readFile(new URL(down24, import.meta.url), "utf8"));
     const claimed = await db.query("SELECT * FROM kyron_claim_pending_outbox(60)");
     expect(claimed.rows).toMatchObject([{ id: "out-1", payload: { title: "Old" } }]);
 

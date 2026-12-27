@@ -157,6 +157,7 @@ export function useWorkspace({
 }: WorkspaceOptions) {
   const [tab, setTab] = useState<WorkspaceTab>(initialTab);
   const [token, setToken] = useState<string | null>(null);
+  const [isCheckingSession, setIsCheckingSession] = useState(true);
   const [sessionUserId, setSessionUserId] = useState<string | null>(null);
   const [userLabel, setUserLabel] = useState<string | null>(null);
   const [isExpired, setIsExpired] = useState(false);
@@ -383,13 +384,16 @@ export function useWorkspace({
     [callAs, loadViews, setOpen],
   );
 
-  const refresh = useCallback(async () => {
-    if (!token || !openProjectId) return;
-    if (openRef.current.token !== token || openRef.current.projectId !== openProjectId) return;
+  const refresh = useCallback(async (): Promise<boolean> => {
+    if (!token || !openProjectId) return false;
+    if (openRef.current.token !== token || openRef.current.projectId !== openProjectId) {
+      return false;
+    }
     const targetProjectId = openProjectId;
     const switchSeq = switchRequestSeqRef.current;
     liveRefreshSeqRef.current += 1;
     const seq = liveRefreshSeqRef.current;
+    let refreshed = false;
 
     await runLiveRefreshCycle({
       nextSequence: seq,
@@ -404,6 +408,7 @@ export function useWorkspace({
         }));
       },
       onSuccess: (sequence, nextViews) => {
+        refreshed = true;
         setViews(nextViews);
         setViewsError(null);
         setLiveState((prev) => applyRefreshSuccess(prev, sequence, refreshResult(nextViews)));
@@ -421,6 +426,7 @@ export function useWorkspace({
         setLiveState((prev) => applyRefreshTransientError(prev, sequence, message));
       },
     });
+    return refreshed;
   }, [loadViews, openProjectId, setOpen, token]);
 
   /** Shows the result of a change, unless the reader has left the project or signed out. */
@@ -604,6 +610,7 @@ export function useWorkspace({
   useEffect(() => {
     const session = openRef.current.token ? null : readSession();
     if (session) openSession(session);
+    setIsCheckingSession(false);
   }, []);
 
   const openTab = (nextTab: WorkspaceTab) => {
@@ -628,8 +635,9 @@ export function useWorkspace({
   }, [inspectCount]);
 
   useEffect(() => {
+    if (isCheckingSession) return;
     syncUrl(tab, switcher.selectedProjectId);
-  }, [syncUrl, tab, switcher.selectedProjectId]);
+  }, [isCheckingSession, syncUrl, tab, switcher.selectedProjectId]);
 
   const activeProject = switcher.activeProject;
   const isManager = isProjectManager(activeProject?.role);
@@ -670,6 +678,7 @@ export function useWorkspace({
     openTab,
     mainRef,
     token,
+    isCheckingSession,
     sessionUserId,
     userLabel,
     isExpired,

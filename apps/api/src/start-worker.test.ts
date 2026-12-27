@@ -58,6 +58,10 @@ describe("the program of the worker", () => {
       status: 503,
       body: { status: "failing", failing: ["outbox", "database"], queues: [] },
     });
+    expect(worker.readOutput()).toContain("Discord is not set up, so no cards are sent again.");
+    expect(worker.readOutput()).toContain(
+      "GitHub App is not set up, so repositories are not refreshed.",
+    );
 
     const second = run({ WORKER_PORT: `${port}` });
     expect(await second.ended).toBe(1);

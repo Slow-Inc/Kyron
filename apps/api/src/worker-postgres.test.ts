@@ -5,14 +5,20 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import {
   applyMigrations,
+  connectGoogleCalendar,
+  createApiPlan,
+  createFeature,
   createPostgresPoolExecutor,
   createSchedulingRequest,
+  createTask,
   deliverDueSchedulingCard,
   deliverPendingOutbox,
   deliverPendingSchedulingCards,
   enqueueSchedulingDeliveries,
   type GitHubSyncSource,
   syncDueRepository,
+  updateApiPlan,
+  updateTask,
 } from "@kyron/database";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { findFreePort } from "./find-free-port.ts";
@@ -148,5 +154,73 @@ describe.skipIf(!bin)("two workers on one PostgreSQL server", () => {
     await drain(async (db) => ((await syncDueRepository(db, source, 600)) ? 1 : 0));
     expect(read).toHaveLength(20);
     expect(new Set(read).size).toBe(20);
+  });
+
+  it("serializes concurrent task and API plan updates with version checks (#141)", async () => {
+    const feature = await createFeature(first, "user-0", "p-1", {
+      title: "Concurrency Feature",
+      description: "",
+      ownerId: "user-0",
+      status: "in_progress",
+    });
+    const task = await createTask(first, "user-0", "p-1", {
+      featureId: feature.id,
+      title: "Concurrent Task",
+      ownerId: "user-0",
+      status: "todo",
+      weight: 1,
+    });
+    const taskResults = await Promise.allSettled([
+      updateTask(first, "user-0", "p-1", task.id, { version: task.version, title: "Task A" }),
+      updateTask(second, "user-0", "p-1", task.id, { version: task.version, title: "Task B" }),
+    ]);
+    expect(taskResults.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(taskResults.filter((r) => r.status === "rejected")).toHaveLength(1);
+
+    const plan = await createApiPlan(first, "user-0", "p-1", {
+      featureId: feature.id,
+      method: "GET",
+      path: "/v1/concurrent-check",
+      environment: "staging",
+      readiness: "unknown",
+      ownerId: "user-0",
+    });
+    const planResults = await Promise.allSettled([
+      updateApiPlan(first, "user-0", "p-1", plan.id, {
+        version: plan.version,
+        path: "/v1/concurrent-a",
+      }),
+      updateApiPlan(second, "user-0", "p-1", plan.id, {
+        version: plan.version,
+        path: "/v1/concurrent-b",
+      }),
+    ]);
+    expect(planResults.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(planResults.filter((r) => r.status === "rejected")).toHaveLength(1);
+  });
+
+  it("serializes two Google Calendar connections of one person so the replaced token is returned", async () => {
+    const secret = "test-postgres-calendar-secret-0123456789";
+    const scopes = [
+      "https://www.googleapis.com/auth/calendar.freebusy",
+      "https://www.googleapis.com/auth/calendar.events",
+    ];
+    const [a, b] = await Promise.all([
+      connectGoogleCalendar(
+        first,
+        "user-0",
+        { accountEmail: "first@example.com", scopes, accessToken: "tok-a", refreshToken: "ref-a" },
+        secret,
+      ),
+      connectGoogleCalendar(
+        second,
+        "user-0",
+        { accountEmail: "second@example.com", scopes, accessToken: "tok-b", refreshToken: "ref-b" },
+        secret,
+      ),
+    ]);
+    const replacedTokens = [a.replaced?.refreshToken, b.replaced?.refreshToken].filter(Boolean);
+    expect(replacedTokens).toHaveLength(1);
+    expect(["ref-a", "ref-b"]).toContain(replacedTokens[0]);
   });
 });

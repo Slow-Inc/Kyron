@@ -121,8 +121,14 @@ export function SignIn({
     setBusy(true);
     setError(null);
     setNotice(null);
-    const problem = await action();
-    setBusy(false);
+    let problem: string | null = null;
+    try {
+      problem = await action();
+    } catch {
+      problem = "เกิดข้อผิดพลาดที่ไม่คาดคิด กรุณาลองใหม่";
+    } finally {
+      setBusy(false);
+    }
     setError(problem);
   };
 
@@ -284,12 +290,23 @@ export function SignIn({
           </form>
         )}
         {!hasForm && errorText}
+        {supabase && loaded === undefined && (
+          <p role="status" className="text-sm text-muted">
+            กำลังตรวจสอบวิธีเข้าสู่ระบบ...
+          </p>
+        )}
         {loaded === null && (
           <Notice
             tone="warning"
             title="ตรวจวิธีเข้าสู่ระบบอื่นไม่สำเร็จ"
             action={
-              <Button onClick={() => supabase && void loadSignInOptions(supabase).then(setLoaded)}>
+              <Button
+                onClick={() => {
+                  if (!supabase) return;
+                  setLoaded(undefined);
+                  void loadSignInOptions(supabase).then(setLoaded);
+                }}
+              >
                 ลองใหม่
               </Button>
             }

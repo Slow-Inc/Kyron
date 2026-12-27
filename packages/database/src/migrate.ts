@@ -41,6 +41,8 @@ const MIGRATIONS = [
   "0022_supabase_public_roles",
   "0023_booking_account",
   "0024_background_jobs",
+  "0025_final_scheduling_cards",
+  "0026_unique_lowercase_email",
 ] as const;
 
 function migrationPath(name: string, direction: "up" | "down"): string {

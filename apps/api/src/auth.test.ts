@@ -341,6 +341,22 @@ describe("apps/api auth token & provider signature verification", () => {
     expect(log).toHaveBeenLastCalledWith(expect.stringContaining("SUPABASE_PUBLISHABLE_KEY"));
     // People who registered meanwhile look like people who confirmed their email.
     expect(log).toHaveBeenCalledWith(expect.stringContaining("Remove users"));
+
+    // Settings request failing at the network layer also fails closed.
+    const networkFailVerifier = createSupabaseAuthVerifier({
+      supabaseUrl: "https://example.supabase.co",
+      publishableKey: "sb_publishable_test_key",
+      fetchImpl: async (url) => {
+        if (String(url).endsWith("/settings")) throw new Error("network down");
+        return Response.json({
+          id: "supa-u1",
+          email: "u1@example.com",
+          email_confirmed_at: "2026-12-20T00:00:00.000Z",
+          identities: emailIdentity(),
+        });
+      },
+    });
+    expect(await networkFailVerifier.verifyAccessToken("hdr.valid.sig")).toBeNull();
   });
 
   it("asks for the settings of Supabase at every sign-in", async () => {

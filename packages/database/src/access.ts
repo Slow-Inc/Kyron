@@ -116,7 +116,6 @@ export async function findUserByEmail(
   email: string,
 ): Promise<{ id: string; email: string; displayName: string } | null> {
   const result = await db.query<{ id: string; email: string; display_name: string }>(
-    // The database allows emails that differ only in capital letters. The oldest account wins.
     `SELECT id, email, display_name FROM users WHERE lower(email) = lower($1)
      ORDER BY created_at, id
      LIMIT 1`,
@@ -130,22 +129,23 @@ export async function findUserByEmail(
 /**
  * Finds the account of an email, or makes one with the email in lower case. Only for an email that
  * its owner has confirmed, or that a manager has typed: whoever confirms the email later gets this
- * account. The database itself keeps apart emails that differ only in capital letters, so every new
- * account has to be made here.
+ * account.
  */
 export async function findOrCreateUser(
   tx: SqlExecutor,
   typedEmail: string,
 ): Promise<{ id: string; email: string; displayName: string }> {
   const email = typedEmail.trim().toLowerCase();
-  const existing = await findUserByEmail(tx, email);
-  if (existing) return existing;
-  // Another request may make the same account now. Then this one waits for it and uses it.
-  await tx.query(
+  const inserted = await tx.query<{ id: string; email: string; display_name: string }>(
     `INSERT INTO users (id, email, display_name) VALUES ($1, $2, $3)
-     ON CONFLICT (email) DO NOTHING`,
+     ON CONFLICT (lower(email)) DO NOTHING
+     RETURNING id, email, display_name`,
     [`user-${randomUUID()}`, email, placeholderName(email)],
   );
+  const created = inserted.rows[0];
+  if (created) {
+    return { id: created.id, email: created.email, displayName: created.display_name };
+  }
   const user = await findUserByEmail(tx, email);
   if (!user) throw new Error("The new account was not found");
   return user;

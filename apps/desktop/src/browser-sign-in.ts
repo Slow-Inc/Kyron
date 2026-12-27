@@ -1,8 +1,7 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { SUPABASE_CALLBACK_PATH } from "@kyron/config/secure-url";
 
-/** The page of the web app that takes the answer of Google, Microsoft or GitHub. */
-const ANSWER_PATH = "/oauth/supabase/callback";
 const ANSWER_PARTS = ["code", "error", "error_code"];
 /** Longer than the five minutes that Supabase gives a person, so that its refusal still arrives. */
 const WAIT_MS = 10 * 60_000;
@@ -19,13 +18,20 @@ function stopWaiting(): void {
   waiting = null;
 }
 
-/** Whether the web app of this server is leaving for the sign-in page of a provider. */
+/**
+ * Whether the web app of this server is leaving for the sign-in page of a provider.
+ * The desktop app only knows the KYRON web server address and not SUPABASE_URL (which may be a
+ * custom auth domain configured on the web server), so it cannot compare the provider host here.
+ * Security does not depend on the host check: only the tab that started sign-in holds the PKCE
+ * verifier, and the callback is only accepted when `redirect_to` matches this server's callback.
+ */
 export function isProviderSignIn(url: string, server: string): boolean {
   if (!URL.canParse(url)) return false;
-  const { pathname, searchParams } = new URL(url);
+  const { protocol, pathname, searchParams } = new URL(url);
+  if (protocol !== "https:" && protocol !== "http:") return false;
   return (
     pathname.endsWith("/auth/v1/authorize") &&
-    searchParams.get("redirect_to") === `${server}${ANSWER_PATH}`
+    searchParams.get("redirect_to") === `${server}${SUPABASE_CALLBACK_PATH}`
   );
 }
 
@@ -52,7 +58,7 @@ export async function signInWithBrowser(
       if (value) answer.set(part, value);
     }
     const isAnswer =
-      request.method === "GET" && address?.pathname === ANSWER_PATH && answer.size > 0;
+      request.method === "GET" && address?.pathname === SUPABASE_CALLBACK_PATH && answer.size > 0;
     response.writeHead(isAnswer ? 200 : 404, {
       "content-type": "text/html; charset=utf-8",
       "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'",
@@ -63,7 +69,7 @@ export async function signInWithBrowser(
     response.end(isAnswer ? DONE_PAGE : undefined);
     if (!isAnswer || waiting !== receiver) return;
     stopWaiting();
-    open(`${server}${ANSWER_PATH}?${answer}`);
+    open(`${server}${SUPABASE_CALLBACK_PATH}?${answer}`);
   });
   waiting = receiver;
   await new Promise<void>((resolve, reject) => {
@@ -79,6 +85,6 @@ export async function signInWithBrowser(
   receiver.once("close", () => clearTimeout(timer));
   const target = new URL(url);
   const { port } = receiver.address() as AddressInfo;
-  target.searchParams.set("redirect_to", `http://127.0.0.1:${port}${ANSWER_PATH}`);
+  target.searchParams.set("redirect_to", `http://127.0.0.1:${port}${SUPABASE_CALLBACK_PATH}`);
   openBrowser(target.href);
 }

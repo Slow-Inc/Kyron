@@ -36,7 +36,11 @@ export function DeleteButton({
       if (res.ok) succeed(`${label} "${title}" แล้ว`);
       else if (res.status === 404) succeed(`"${title}" ถูกลบไปก่อนแล้ว`);
       else if (res.status === 409)
-        fail(`"${title}" หรืองานที่จะถูกลบไปด้วยเปลี่ยนไปแล้ว ตรวจข้อมูลล่าสุดแล้วกดลบอีกครั้ง`);
+        fail(
+          seen.tasks === undefined
+            ? `"${title}" เปลี่ยนไปแล้ว ตรวจข้อมูลล่าสุดแล้วกดลบอีกครั้ง`
+            : `"${title}" หรืองานที่จะถูกลบไปด้วยเปลี่ยนไปแล้ว ตรวจข้อมูลล่าสุดแล้วกดลบอีกครั้ง`,
+        );
       else if (res.status === 403) fail("บัญชีนี้ไม่มีสิทธิ์ลบข้อมูลในโครงการนี้");
       else fail(`${label}ไม่สำเร็จ กรุณาลองใหม่`);
       await refresh();

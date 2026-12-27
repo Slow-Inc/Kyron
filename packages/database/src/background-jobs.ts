@@ -11,8 +11,8 @@ import { type SqlExecutor, withUserContext } from "./migrate.ts";
  *
  * Unlike the other jobs this one has no lease. When a sync takes longer than the interval, another
  * worker can read the same repository beside it. That costs requests and nothing else: both save the
- * same items, an older version never replaces a newer one, and only the sync that started last
- * records how far it came.
+ * same items, an older version never replaces a newer one, and only the last one to start on a
+ * kind of activity records how far that kind came.
  */
 export async function syncDueRepository(
   db: SqlExecutor,

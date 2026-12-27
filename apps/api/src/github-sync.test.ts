@@ -429,8 +429,15 @@ describe("P2-02 (#33): Paginated GitHub bootstrap sync, freshness metadata, and 
 });
 
 describe("two syncs of one repository at the same time (#108)", () => {
-  /** Starts a sync, runs another one from start to end meanwhile, and lets the first one go on. */
-  async function overlap(older: GitHubSyncSource["fetchPage"], newer: () => void) {
+  /**
+   * Starts a sync, runs another one from start to end meanwhile, and lets the first one go on. A
+   * slow newer one only starts meanwhile, and ends after the older one.
+   */
+  async function overlap(
+    older: GitHubSyncSource["fetchPage"],
+    newer: () => void,
+    isNewerSlow = false,
+  ) {
     const db = await createSeededDb();
     await db.exec(`
       INSERT INTO github_repo_bindings
@@ -448,19 +455,33 @@ describe("two syncs of one repository at the same time (#108)", () => {
         )
       ).rows[0];
     const seen: unknown[] = [];
+    let endOlder = () => {};
+    const olderEnd = new Promise<void>((resolve) => {
+      endOlder = resolve;
+    });
+    let second: Promise<unknown> | undefined;
     let isFirstPage = true;
     const result = await sync(async (binding, kind, page) => {
       if (isFirstPage) {
         isFirstPage = false;
-        await sync(async () => {
-          newer();
-          return { items: [], nextPage: null };
+        await new Promise<unknown>((resolve) => {
+          second = sync(async () => {
+            if (isNewerSlow) {
+              resolve(undefined);
+              await olderEnd;
+            }
+            newer();
+            return { items: [], nextPage: null };
+          });
+          second.then(resolve);
         });
       }
       seen.push(await readCursor());
       return older(binding, kind, page);
     });
     seen.push(await readCursor());
+    endOlder();
+    await second;
     await db.close();
     return { result, seen };
   }
@@ -472,9 +493,20 @@ describe("two syncs of one repository at the same time (#108)", () => {
       },
       () => {},
     );
-    expect(result.status).toBe("stale");
+    // The answer is about the repository, which the newer one has finished.
+    expect(result.status).toBe("fresh");
+    expect(result.cursors.map(({ status }) => status)).toEqual(["fresh", "fresh", "fresh"]);
     const fresh = { status: "fresh", next_page: 1, last_error: null };
     expect(seen).toEqual([fresh, fresh]);
+  });
+
+  it("does not call the older one a failure while the newer one still runs", async () => {
+    const { result } = await overlap(
+      async () => ({ items: [], nextPage: null }),
+      () => {},
+      true,
+    );
+    expect(result.status).toBe("syncing");
   });
 
   it("keeps the failure of the newer one, and saves what the older one read", async () => {
@@ -487,7 +519,7 @@ describe("two syncs of one repository at the same time (#108)", () => {
         throw new Error("Down");
       },
     );
-    expect(result.syncedItems).toBe(2);
+    expect(result).toMatchObject({ status: "stale", syncedItems: 2 });
     const stale = { status: "stale", next_page: 1, last_error: "Error" };
     expect(seen).toEqual([stale, stale, stale]);
   });

@@ -156,6 +156,31 @@ describe("the outbox of the worker", () => {
     expect(await deliverPendingOutbox(db, async () => {})).toEqual({ delivered: 1, failed: 0 });
   });
 
+  it("lists the hundred oldest failed events of this project only", async () => {
+    // The lead manages the other project too, so only the address of the request keeps them apart.
+    // Two events share each minute, and the later id is saved first.
+    await db.exec(`
+      INSERT INTO project_memberships (id, workspace_id, project_id, user_id, role)
+      VALUES ('mem-4', 'ws-1', 'proj-beta', 'user-lead', 'owner');
+      INSERT INTO outbox_events (id, event_id, workspace_id, project_id, topic, status, created_at)
+      SELECT 'f-' || n, 'f-' || n, 'ws-1', 'proj-alpha', 'task.updated',
+             CASE n WHEN 150 THEN 'delivered' ELSE 'failed' END,
+             now() - (n / 2) * interval '1 minute'
+      FROM generate_series(202, 100, -1) n;
+      INSERT INTO outbox_events (id, event_id, workspace_id, project_id, topic, status, created_at)
+      VALUES ('beta', 'beta', 'ws-1', 'proj-beta', 'task.updated', 'failed', now() - interval '1 day')`);
+    const { events } = (await call("lead@example.com", "GET", "/outbox/failed")).json();
+    const expected = Array.from({ length: 103 }, (_, index) => 202 - index)
+      .filter((n) => n !== 150)
+      .sort((a, b) => Math.floor(b / 2) - Math.floor(a / 2) || a - b)
+      .slice(0, 100)
+      .map((n) => `f-${n}`);
+    expect(events.map(({ id }: { id: string }) => id)).toEqual(expected);
+
+    expect((await call("lead@example.com", "POST", "/outbox/beta/replay")).statusCode).toBe(404);
+    expect((await readEvent("beta"))?.status).toBe("failed");
+  });
+
   it("changes nothing with a late answer after a replay, when the attempts count from one again", async () => {
     await addEvent("out-1", "task.updated");
     const slow = await deliverPendingOutbox(db, async () => {
@@ -435,7 +460,9 @@ describe("the cards of the worker", () => {
   it("counts a try by hand that failed, and the wait grows with it", async () => {
     await propose();
     await db.exec("UPDATE scheduling_deliveries SET attempts = 3");
-    await deliverPendingSchedulingCards(db, "user-lead", "proj-alpha", broken);
+    expect(
+      await deliverPendingSchedulingCards(db, "user-lead", "proj-alpha", broken),
+    ).toMatchObject({ delivered: 0, failed: 1 });
     expect(await readCard()).toMatchObject({ status: "failed", attempts: 4 });
     const { rows } = await db.query<{ wait: number }>(
       `SELECT extract(epoch FROM next_attempt_at - now())::int AS wait FROM scheduling_deliveries`,

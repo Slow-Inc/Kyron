@@ -89,9 +89,16 @@ function mapCursor(row: CursorRow): GitHubSyncCursor {
   });
 }
 
+function overallStatus(cursors: readonly GitHubSyncCursor[]): GitHubSyncStatus {
+  const worst = (["stale", "syncing", "idle"] as const).find((status) =>
+    cursors.some((cursor) => cursor.status === status),
+  );
+  return worst ?? (cursors.length === 0 ? "idle" : "fresh");
+}
+
 export interface SyncRepositoryResult {
   repositoryId: string;
-  status: "fresh" | "stale";
+  status: GitHubSyncStatus;
   syncedItems: number;
   cursors: GitHubSyncCursor[];
 }
@@ -150,7 +157,6 @@ export async function syncGitHubRepository(
   });
 
   let syncedItems = 0;
-  let hasStale = false;
 
   const syncKind = async (kind: GitHubActivityKind) => {
     // Another sync of this repository may start meanwhile. Then its state counts, and this one only
@@ -236,7 +242,6 @@ export async function syncGitHubRepository(
         syncedItems += saved;
         currentPage = next;
       } catch (error: unknown) {
-        hasStale = true;
         const safeReason = error instanceof Error ? error.name || "SyncError" : "SyncError";
         await withUserContext(db, userId, async (tx) => {
           await tx.query(
@@ -268,7 +273,8 @@ export async function syncGitHubRepository(
 
   return {
     repositoryId,
-    status: hasStale ? "stale" : "fresh",
+    // Another sync may have started or ended meanwhile, so the saved state counts.
+    status: overallStatus(cursors),
     syncedItems,
     cursors,
   };
@@ -363,16 +369,6 @@ export async function listGitHubActivity(
 
     const cursors = cursorRes.rows.map(mapCursor);
     const isStale = cursors.some((cursor) => cursor.status !== "fresh");
-    const status: GitHubSyncStatus =
-      cursors.length === 0
-        ? "idle"
-        : cursors.some((cursor) => cursor.status === "stale")
-          ? "stale"
-          : cursors.some((cursor) => cursor.status === "syncing")
-            ? "syncing"
-            : cursors.some((cursor) => cursor.status === "idle")
-              ? "idle"
-              : "fresh";
     const lastSyncedAt = oldestSync(cursors.map((cursor) => cursor.lastSyncedAt));
 
     return {
@@ -381,7 +377,7 @@ export async function listGitHubActivity(
       pageSize,
       total,
       freshness: {
-        status,
+        status: overallStatus(cursors),
         isStale,
         lastSyncedAt,
         cursors,

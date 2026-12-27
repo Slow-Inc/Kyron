@@ -380,6 +380,28 @@ describe("a booking whose reply was lost", () => {
     expect(await statusOf(id)).toEqual({ status: "booked" });
   });
 
+  it("does not stop a new time when Google has no event after all", async () => {
+    const id = await loseReply();
+    const read = async () =>
+      (
+        await db.query<{ booking_key: string; booking_account_email: string | null }>(
+          "SELECT booking_key, booking_account_email FROM scheduling_requests WHERE id = $1",
+          [id],
+        )
+      ).rows[0];
+    const before = await read();
+    expect(before?.booking_account_email).toBe("user-org@example.com");
+    events.clear();
+    const body = { expectedVersion: 2, ...NEW_SLOT };
+    expect(await post("user-org", `/${id}/reschedule`, body)).toMatchObject({
+      status: 200,
+      request: { status: "pending", ...NEW_SLOT },
+    });
+    const after = await read();
+    expect(after?.booking_account_email).toBeNull();
+    expect(after?.booking_key).not.toBe(before?.booking_key);
+  });
+
   it("does not become a second event when somebody seemed busy in between", async () => {
     const id = await loseReply();
     now = new Date("2026-12-20T10:00:00.000Z");

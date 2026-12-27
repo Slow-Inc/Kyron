@@ -144,11 +144,30 @@ export async function findOrCreateUser(
   await tx.query(
     `INSERT INTO users (id, email, display_name) VALUES ($1, $2, $3)
      ON CONFLICT (email) DO NOTHING`,
-    [`user-${randomUUID()}`, email, email.replace(/@.*$/, "")],
+    [`user-${randomUUID()}`, email, placeholderName(email)],
   );
   const user = await findUserByEmail(tx, email);
   if (!user) throw new Error("The new account was not found");
   return user;
+}
+
+const placeholderName = (email: string) => email.replace(/@.*$/, "");
+
+/** The account of somebody who has proven an email, with the name that they gave if it has none. */
+export async function openUserAccount(
+  db: SqlExecutor,
+  email: string,
+  displayName: string,
+): Promise<{ id: string; email: string; displayName: string }> {
+  const user = await findOrCreateUser(db, email);
+  if (!displayName || user.displayName !== placeholderName(user.email)) return user;
+  const { rows } = await db.query<{ display_name: string }>(
+    "UPDATE users SET display_name = $1 WHERE id = $2 AND display_name = $3 RETURNING display_name",
+    [displayName, user.id, user.displayName],
+  );
+  // Another sign-in may have given the name first. Then that one stays.
+  if (!rows[0]) return (await findUserByEmail(db, email)) ?? user;
+  return { ...user, displayName: rows[0].display_name };
 }
 
 /**

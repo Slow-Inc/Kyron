@@ -206,6 +206,13 @@ export const UpdateTaskRequestSchema = z.object({
 /** How the API's 409 starts when a save is based on an old version of an item. */
 export const STALE_ITEM = "Stale";
 
+/** The other services that people can sign in with, by the names that Supabase uses. */
+export const SIGN_IN_PROVIDER_IDS = ["google", "azure", "github"] as const;
+export type SignInProviderId = (typeof SIGN_IN_PROVIDER_IDS)[number];
+
+/** The longest name that a person can give when they register. */
+export const MAX_DISPLAY_NAME_LENGTH = 80;
+
 /** The version that the reader saw before deleting an item. */
 export const DeleteItemQuerySchema = z
   .object({ version: z.coerce.number().int().positive() })

@@ -6,6 +6,7 @@ export {
   linkUserIdentity,
   listAccessibleProjects,
   listUserIdentities,
+  openUserAccount,
   resolveUserByIdentity,
   unlinkUserIdentity,
   upsertProjectIntegration,

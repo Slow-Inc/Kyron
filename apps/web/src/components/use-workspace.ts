@@ -29,8 +29,24 @@ import {
   type WorkspaceTab,
 } from "../lib/project-switcher";
 import { loadProjectDashboardViews, type ProjectDashboardViews } from "../lib/project-views";
-import { keepSession, readExpiry, readSession, type Session } from "../lib/session";
-import { type SupabaseSettings, signInToSample, signInWithPassword } from "../lib/sign-in";
+import {
+  keepHeldDrafts,
+  keepSession,
+  readExpiry,
+  readSession,
+  type Session,
+  takeHeldDrafts,
+  takeSignInAttempt,
+} from "../lib/session";
+import {
+  type EmailProof,
+  finishRegistration,
+  type SignInProvider,
+  type SupabaseSettings,
+  signInToSample,
+  signInWithPassword,
+  startProviderSignIn,
+} from "../lib/sign-in";
 import type { FormValues } from "./add-form";
 import type { ConfirmRequest, ToastMessage } from "./ui";
 
@@ -477,7 +493,10 @@ export function useWorkspace({
 
   const openSession = (session: Session) => {
     setOpen(session.token, openProjectId);
-    const held = heldDraftsRef.current;
+    // What an unfinished sign-in left in this tab ends here.
+    takeSignInAttempt();
+    const kept = takeHeldDrafts<typeof heldDraftsRef.current>();
+    const held = heldDraftsRef.current ?? kept;
     heldDraftsRef.current = null;
     if (held?.userId === session.userId) setAllFormDrafts(held.formDrafts);
     setIsExpired(false);
@@ -488,24 +507,36 @@ export function useWorkspace({
   };
 
   /** Returns the problem to show, or null once the account is signed in. */
-  const signIn = async (password: string): Promise<string | null> => {
+  const enter = async (attempt: Promise<Session | string>): Promise<string | null> => {
     setActionMessage(null);
-    const email = drafts.email.trim();
-    const result = supabase
-      ? await signInWithPassword(apiBaseUrl, supabase, email, password)
-      : await signInToSample(apiBaseUrl, email);
-    if (typeof result === "string") return result;
-    const { token: newToken, user } = result;
-    const session = {
-      token: newToken,
-      userId: user.id,
-      userLabel: `${user.displayName} (${user.email})`,
-    };
+    const session = await attempt;
+    if (typeof session === "string") return session;
     keepSession(session);
     openSession(session);
     // The form is about to leave the page, so move focus to what replaces it.
     mainRef.current?.focus({ preventScroll: true });
     return null;
+  };
+
+  const signIn = (password: string) => {
+    const email = drafts.email.trim();
+    return enter(
+      supabase
+        ? signInWithPassword(apiBaseUrl, supabase, email, password)
+        : signInToSample(apiBaseUrl, email),
+    );
+  };
+
+  /** The last step of a registration, after the person has proven the email. */
+  const signUp = async (proof: EmailProof, name: string, password: string) =>
+    supabase &&
+    enter(finishRegistration(apiBaseUrl, supabase, proof, { name: name.trim(), password }));
+
+  /** Leaves this page. Returns the problem to show when that did not work. */
+  const signInWith = async (provider: SignInProvider): Promise<string | null> => {
+    if (!supabase) return null;
+    keepHeldDrafts(heldDraftsRef.current);
+    return startProviderSignIn(supabase, provider);
   };
 
   /** Clears everything of the account from the page. */
@@ -529,6 +560,8 @@ export function useWorkspace({
   };
   const signOut = () => {
     heldDraftsRef.current = null;
+    takeHeldDrafts();
+    takeSignInAttempt();
     setIsExpired(false);
     closeSession(null);
   };
@@ -640,8 +673,10 @@ export function useWorkspace({
     sessionUserId,
     userLabel,
     isExpired,
-    needsPassword: supabase !== null,
+    supabase,
     signIn,
+    signInWith,
+    signUp,
     signOut,
     projects,
     projectList,

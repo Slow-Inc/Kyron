@@ -3,6 +3,7 @@ import {
   type ApiEndpointPlan,
   ApiEndpointPlanSchema,
   type CreateApiPlanRequest,
+  type DeleteItemQuery,
   type UpdateApiPlanRequest,
 } from "@kyron/contracts";
 import { AccessDeniedError, ConflictError, ValidationError } from "./access.ts";
@@ -167,7 +168,8 @@ export async function updateApiPlan(
       const existing = await tx.query<ApiPlanRow>(
         `SELECT id, project_id, feature_id, method, path, environment, owner_id, readiness, version
          FROM api_plans
-         WHERE id = $1 AND project_id = $2`,
+         WHERE id = $1 AND project_id = $2
+         FOR UPDATE`,
         [planId, projectId],
       );
       const current = existing.rows[0];
@@ -242,17 +244,22 @@ export async function deleteApiPlan(
   userId: string,
   projectId: string,
   planId: string,
+  seen: DeleteItemQuery = {},
 ): Promise<boolean> {
   try {
     return await withUserContext(db, userId, async (tx) => {
       const workspaceId = await requireProjectWorkspace(tx, projectId);
       await requireProjectEditor(tx, projectId);
-      const result = await tx.query<{ title: string }>(
-        `DELETE FROM api_plans WHERE id = $1 AND project_id = $2 RETURNING method || ' ' || path AS title`,
+      const result = await tx.query<{ title: string; environment: string; version: number }>(
+        `DELETE FROM api_plans WHERE id = $1 AND project_id = $2
+         RETURNING method || ' ' || path AS title, environment, version`,
         [planId, projectId],
       );
       const row = result.rows[0];
       if (!row) return false;
+      if ((seen.version ?? row.version) !== row.version) {
+        throw new ConflictError("Stale API plan to delete");
+      }
       await recordAuditAndOutbox(tx, {
         eventId: `api_plan:${planId}:deleted`,
         workspaceId,
@@ -261,7 +268,7 @@ export async function deleteApiPlan(
         entityType: "api_plan",
         entityId: planId,
         action: "deleted",
-        payload: { title: row.title },
+        payload: { title: row.title, environment: row.environment },
       });
       return true;
     });

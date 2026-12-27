@@ -19,6 +19,7 @@ export function TaskActions({
         path={`tasks/${task.id}`}
         label="ลบงาน"
         title={task.title}
+        seen={{ version: task.version, tasks: subtasks }}
         consequence={subtasks > 0 ? `งานย่อย ${subtasks} งานจะถูกลบไปด้วย` : undefined}
       />
     </>

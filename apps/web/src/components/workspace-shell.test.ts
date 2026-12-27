@@ -681,6 +681,16 @@ describe("adding data", () => {
         );
       return call && JSON.parse(String(call[1]?.body));
     };
+    /** What the page said that the reader saw, in the last request to delete this item. */
+    const deleted = (path: string) => {
+      const sent = vi
+        .mocked(fetch)
+        .mock.calls.findLast(
+          ([url, init]) =>
+            init?.method === "DELETE" && new URL(String(url)).pathname.endsWith(path),
+        );
+      return sent && Object.fromEntries(new URL(String(sent[0])).searchParams);
+    };
     const value = (selector: string) =>
       main().querySelector<HTMLInputElement>(selector)?.value ?? null;
     const alertText = () => document.querySelector("[role=alert]")?.textContent ?? "";
@@ -830,6 +840,38 @@ describe("adding data", () => {
       expect(value("#edit-f1-title")).toBe("Login");
     });
 
+    it("keeps a draft with its own project and account", async () => {
+      // Both projects answer with the same item here, so only the project tells the drafts apart.
+      api["GET /projects"] = { projects: [PROJECT, { ...PROJECT, id: "p2", name: "Beacon" }] };
+      api["GET /projects/p2"] = { project: { ...PROJECT, id: "p2", name: "Beacon" } };
+      const openProject = (id: string) =>
+        act(async () => {
+          const select = document.querySelector<HTMLSelectElement>("aside select");
+          if (!select) throw new Error("no project list");
+          select.value = id;
+          select.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+      const showFeature = async () => {
+        if (!button("แก้ไขฟีเจอร์", main()) && !form()) await click(button("Sign-in", main()));
+      };
+      await openFeature();
+      await click(button("แก้ไขฟีเจอร์", main()));
+      await fill("#edit-f1-title", "Login");
+      await openProject("p2");
+      await showFeature();
+      expect(form()).toBeNull();
+      await click(button("แก้ไขฟีเจอร์", main()));
+      expect(value("#edit-f1-title")).toBe("Sign-in");
+      await openProject("p1");
+      await showFeature();
+      expect(value("#edit-f1-title")).toBe("Login");
+      await click(button("ออกจากระบบ"));
+      await openFeature();
+      expect(form()).toBeNull();
+      await click(button("แก้ไขฟีเจอร์", main()));
+      expect(value("#edit-f1-title")).toBe("Sign-in");
+    });
+
     it("moves a task, and keeps a main task with subtasks at the top", async () => {
       api["GET /progress"] = {
         ...(api["GET /progress"] as object),
@@ -891,6 +933,22 @@ describe("adding data", () => {
       expect(document.activeElement).toBe(main());
     });
 
+    it("asks again when tasks were added after the page was read", async () => {
+      api["DELETE /features/f1"] = () => Response.json({ error: "Stale" }, { status: 409 });
+      await openFeature();
+      await click(button("ลบฟีเจอร์", main()));
+      const { tasks } = api["GET /tasks"] as { tasks: Task[] };
+      api["GET /tasks"] = { tasks: [...tasks, { ...(tasks[0] as Task), id: "t9" }] };
+      await confirm("ลบฟีเจอร์");
+      expect(deleted("/features/f1")).toEqual({ version: "3", tasks: "2" });
+      expect(alertText()).toContain("เปลี่ยนไป");
+      api["DELETE /features/f1"] = { deleted: true };
+      await click(button("ลบฟีเจอร์", main()));
+      expect(question().textContent).toContain("งานทั้งหมด 3 งาน");
+      await confirm("ลบฟีเจอร์");
+      expect(deleted("/features/f1")).toEqual({ version: "3", tasks: "3" });
+    });
+
     it("deletes an API plan, and says that its evidence goes with it", async () => {
       api["DELETE /api-plans/a1"] = { deleted: true };
       await signIn("api");
@@ -900,6 +958,7 @@ describe("adding data", () => {
       expect(calls("DELETE /api-plans/a1")).toBe(0);
       await confirm("ลบแผน API");
       expect(calls("DELETE /api-plans/a1")).toBe(1);
+      expect(deleted("/api-plans/a1")).toEqual({ version: "2" });
     });
 
     it("names the subtasks that go with a task, and what a refusal means", async () => {
@@ -919,6 +978,7 @@ describe("adding data", () => {
         expect(question().textContent).toContain("งานย่อย 1 งาน");
         await confirm("ลบงาน");
         expect(document.body.textContent).toContain(text);
+        expect(deleted("/tasks/t1")).toEqual({ version: "1", tasks: "1" });
       }
     });
 

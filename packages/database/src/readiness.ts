@@ -130,7 +130,9 @@ export async function recordReadinessEvidence(
   try {
     return await withUserContext(db, userId, async (tx) => {
       const planRes = await tx.query<{ workspace_id: string; environment: ApiEnvironment }>(
-        `SELECT workspace_id, environment FROM api_plans WHERE id = $1 AND project_id = $2`,
+        // Locked, so that the plan cannot move to another environment before its readiness is saved.
+        `SELECT workspace_id, environment FROM api_plans WHERE id = $1 AND project_id = $2
+         FOR UPDATE`,
         [apiPlanId, projectId],
       );
       const plan = planRes.rows[0];

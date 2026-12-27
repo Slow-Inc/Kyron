@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   type CreateFeatureRequest,
   type CreateTaskRequest,
+  type DeleteItemQuery,
   type Feature,
   FeatureSchema,
   type Task,
@@ -14,6 +15,7 @@ import { recordAuditAndOutbox } from "./audit-outbox.ts";
 import { type SqlExecutor, withUserContext } from "./migrate.ts";
 import {
   assertActiveProjectOwner,
+  lockProject,
   requireProjectEditor,
   requireProjectWorkspace,
 } from "./project-helpers.ts";
@@ -82,6 +84,13 @@ function mapDbError(error: unknown): never {
     throw new ValidationError(message);
   }
   throw error;
+}
+
+/** Refuses a deletion that would take more than the reader was told, which undoes it. */
+function assertSeen(seen: DeleteItemQuery, version: number, tasks: number): void {
+  if ((seen.version ?? version) !== version || (seen.tasks ?? tasks) !== tasks) {
+    throw new ConflictError("Stale item to delete");
+  }
 }
 
 export async function listProjectFeatures(
@@ -213,22 +222,25 @@ export async function deleteFeature(
   userId: string,
   projectId: string,
   featureId: string,
+  seen: DeleteItemQuery = {},
 ): Promise<boolean> {
   try {
     return await withUserContext(db, userId, async (tx) => {
       const workspaceId = await requireProjectWorkspace(tx, projectId);
       await requireProjectEditor(tx, projectId);
+      await lockProject(tx, "work", projectId);
       // First, because the database would delete them with the feature and leave no record.
       const tasks = await tx.query<{ id: string; title: string }>(
         `DELETE FROM tasks WHERE feature_id = $1 AND project_id = $2 RETURNING id, title`,
         [featureId, projectId],
       );
-      const result = await tx.query<{ title: string }>(
-        `DELETE FROM features WHERE id = $1 AND project_id = $2 RETURNING title`,
+      const result = await tx.query<{ title: string; version: number }>(
+        `DELETE FROM features WHERE id = $1 AND project_id = $2 RETURNING title, version`,
         [featureId, projectId],
       );
       const row = result.rows[0];
       if (!row) return false;
+      assertSeen(seen, row.version, tasks.rows.length);
       await recordAuditAndOutbox(tx, {
         eventId: `feature:${featureId}:deleted`,
         workspaceId,
@@ -286,6 +298,7 @@ export async function createTask(
     return await withUserContext(db, userId, async (tx) => {
       const workspaceId = await requireProjectWorkspace(tx, projectId);
       await requireProjectEditor(tx, projectId);
+      await lockProject(tx, "work", projectId);
       await assertActiveProjectOwner(tx, projectId, input.ownerId);
       const id = `task-${randomUUID()}`;
       const result = await tx.query<TaskRow>(
@@ -324,6 +337,8 @@ export async function updateTask(
     return await withUserContext(db, userId, async (tx) => {
       const workspaceId = await requireProjectWorkspace(tx, projectId);
       await requireProjectEditor(tx, projectId);
+      // Otherwise a subtask that is added meanwhile would stay behind in the old feature.
+      await lockProject(tx, "work", projectId);
       const existing = await tx.query<TaskRow>(
         `SELECT id, project_id, feature_id, parent_task_id, title, owner_id, status, weight, version
          FROM tasks
@@ -390,6 +405,8 @@ export async function updateTask(
             previousOwnerId: item.previousOwnerId,
             ownerId: item.owner_id,
             status: item.status,
+            featureId: item.feature_id,
+            parentTaskId: item.parent_task_id,
             version: item.version,
             ...(item.id !== taskId && { movedWith: taskId }),
           },
@@ -407,17 +424,21 @@ export async function deleteTask(
   userId: string,
   projectId: string,
   taskId: string,
+  seen: DeleteItemQuery = {},
 ): Promise<boolean> {
   try {
     return await withUserContext(db, userId, async (tx) => {
       const workspaceId = await requireProjectWorkspace(tx, projectId);
       await requireProjectEditor(tx, projectId);
-      const result = await tx.query<{ id: string; title: string }>(
+      await lockProject(tx, "work", projectId);
+      const result = await tx.query<{ id: string; title: string; version: number }>(
         `DELETE FROM tasks WHERE (id = $1 OR parent_task_id = $1) AND project_id = $2
-         RETURNING id, title`,
+         RETURNING id, title, version`,
         [taskId, projectId],
       );
-      if (result.rows.length === 0) return false;
+      const main = result.rows.find(({ id }) => id === taskId);
+      if (!main) return false;
+      assertSeen(seen, main.version, result.rows.length - 1);
       for (const { id, title } of result.rows) {
         await recordAuditAndOutbox(tx, {
           eventId: `task:${id}:deleted`,

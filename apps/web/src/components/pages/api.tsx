@@ -286,6 +286,7 @@ export function ApiPage({ workspace, views }: ProjectPageProps) {
               path={`api-plans/${selectedPlan.id}`}
               label="ลบแผน API"
               title={`${selectedPlan.method} ${selectedPlan.path}`}
+              seen={{ version: selectedPlan.version }}
               consequence="หลักฐานความพร้อมของแผนนี้จะถูกลบไปด้วย"
             />
           </div>

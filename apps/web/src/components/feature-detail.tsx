@@ -39,6 +39,7 @@ export function FeatureDetail({ workspace, views, feature }: Props & { feature: 
           path={`features/${feature.id}`}
           label="ลบฟีเจอร์"
           title={feature.title}
+          seen={{ version: feature.version, tasks: tasks.length }}
           consequence={consequence.filter(Boolean).join(" ")}
         />
       </div>

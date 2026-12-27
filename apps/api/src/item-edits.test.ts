@@ -78,12 +78,32 @@ describe("correcting and deleting work items (#141)", () => {
     expect(res.json()).toMatchObject({ task: { featureId: "f2", parentTaskId: null, version: 2 } });
     expect(await task("t2")).toMatchObject({ featureId: "f2", parentTaskId: "t1", version: 2 });
     expect(await recorded("updated")).toEqual([
-      ["task", "t1", "u1", { previousOwnerId: "u2", ownerId: "u2", status: "todo", version: 2 }],
+      [
+        "task",
+        "t1",
+        "u1",
+        {
+          previousOwnerId: "u2",
+          ownerId: "u2",
+          status: "todo",
+          featureId: "f2",
+          parentTaskId: null,
+          version: 2,
+        },
+      ],
       [
         "task",
         "t2",
         "u1",
-        { previousOwnerId: null, ownerId: null, status: "todo", version: 2, movedWith: "t1" },
+        {
+          previousOwnerId: null,
+          ownerId: null,
+          status: "todo",
+          featureId: "f2",
+          parentTaskId: "t1",
+          version: 2,
+          movedWith: "t1",
+        },
       ],
     ]);
   });
@@ -154,11 +174,51 @@ describe("correcting and deleting work items (#141)", () => {
     }
     expect(await task("t2")).toBeUndefined();
     expect(await recorded("deleted")).toEqual([
-      ["api_plan", "a1", "u1", { title: "GET /v1/me" }],
+      ["api_plan", "a1", "u1", { title: "GET /v1/me", environment: "development" }],
       ["feature", "f1", "u1", { title: "Sign-in" }],
       ["task", "t1", "u1", { title: "Main" }],
       ["task", "t2", "u1", { title: "Part", deletedWith: "t1" }],
     ]);
+  });
+
+  it("deletes nothing when the item or what goes with it is not what the reader saw", async () => {
+    for (const [path, seen] of [
+      ["features/f1", "version=1&tasks=1"],
+      ["features/f1", "version=2&tasks=2"],
+      ["tasks/t1", "version=1&tasks=0"],
+      ["tasks/t1", "version=2&tasks=1"],
+      ["api-plans/a1", "version=2"],
+    ]) {
+      const res = await call("DELETE", `${path}?${seen}`);
+      expect(res.statusCode, `${path}?${seen}`).toBe(409);
+    }
+    expect((await call("DELETE", "tasks/t1?tasks=none")).statusCode).toBe(400);
+    expect(await task("t1")).toMatchObject({ version: 1 });
+    expect(await task("t2")).toMatchObject({ version: 1 });
+    expect(await recorded("deleted")).toEqual([]);
+    for (const [path, seen] of [
+      ["tasks/t1", "version=1&tasks=1"],
+      ["api-plans/a1", "version=1"],
+      ["features/f1", "version=1&tasks=0"],
+    ]) {
+      expect((await call("DELETE", `${path}?${seen}`)).statusCode, path).toBe(200);
+      expect((await call("DELETE", `${path}?${seen}`)).statusCode, path).toBe(404);
+    }
+  });
+
+  it("deletes the evidence of an API plan with it", async () => {
+    const res = await call("POST", "api-plans/a1/evidence", {
+      environment: "development",
+      stage: "verified",
+      sourceType: "manual_verification",
+      sourceRef: "https://example.com/run/1",
+    });
+    expect(res.statusCode).toBe(201);
+    const evidence = async () =>
+      (await db.query("SELECT id FROM api_readiness_evidence WHERE api_plan_id = 'a1'")).rows;
+    expect(await evidence()).toHaveLength(1);
+    expect((await call("DELETE", "api-plans/a1")).statusCode).toBe(200);
+    expect(await evidence()).toEqual([]);
   });
 
   it("deletes the tasks of a feature with it, keeps its API plans, and records each one", async () => {

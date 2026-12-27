@@ -969,6 +969,13 @@ export type CreateFeatureRequest = z.infer<typeof CreateFeatureRequestSchema>;
 export type UpdateFeatureRequest = z.infer<typeof UpdateFeatureRequestSchema>;
 export type CreateTaskRequest = z.infer<typeof CreateTaskRequestSchema>;
 export type UpdateTaskRequest = z.infer<typeof UpdateTaskRequestSchema>;
+
+/** What the reader saw before deleting an item: its version, and how many tasks go with it. */
+export const DeleteItemQuerySchema = z.object({
+  version: z.coerce.number().int().positive().optional(),
+  tasks: z.coerce.number().int().min(0).optional(),
+});
+export type DeleteItemQuery = z.infer<typeof DeleteItemQuerySchema>;
 export type ApiEnvironment = z.infer<typeof ApiEnvironmentSchema>;
 export type HttpMethod = z.infer<typeof HttpMethodSchema>;
 export type ApiEndpointPlan = z.infer<typeof ApiEndpointPlanSchema>;

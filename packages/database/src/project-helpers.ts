@@ -65,7 +65,7 @@ export async function assertActiveProjectMember(
  */
 export async function lockProject(
   tx: SqlExecutor,
-  scope: "decisions" | "team",
+  scope: "decisions" | "team" | "work",
   projectId: string,
 ): Promise<void> {
   await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [

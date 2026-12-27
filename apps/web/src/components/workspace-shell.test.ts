@@ -692,9 +692,15 @@ describe("adding data", () => {
   it("says why a person was not added, and keeps the email", async () => {
     await signIn("team");
     await click(button("เพิ่มสมาชิก", main()));
+    // With the type email the browser stops the form with its own message, which may be in another
+    // language.
+    expect(main().querySelector<HTMLInputElement>("#member-email")?.type).toBe("text");
     await fill("#member-email", "dev@");
-    // Otherwise the browser stops the form with its own message, which may be in another language.
     expect(main().querySelector("form")?.checkValidity()).toBe(true);
+    api["POST /team/members"] = () => Response.json({ error: "x" }, { status: 400 });
+    await submit();
+    expect(sent("/projects/p1/team/members")).toEqual({ email: "dev@", role: "member" });
+    expect(document.querySelector("[role=alert]")?.textContent).toContain("อีเมลนี้ไม่ถูกต้อง");
     await fill("#member-email", "dev@example.com");
     for (const [status, reason] of [
       [400, "อีเมลนี้ไม่ถูกต้อง"],

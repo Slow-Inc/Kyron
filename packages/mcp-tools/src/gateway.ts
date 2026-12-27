@@ -51,8 +51,16 @@ const KnowledgeSearchInputSchema = z.strictObject({
   limit: z.number().int().min(1).max(20).optional(),
 });
 
+const GITHUB_KINDS = { pr: "PR", issue: "Issue", commit: "Commit" } as const;
+const GITHUB_STATES = new Map([
+  ["open", "เปิดอยู่"],
+  ["closed", "ปิดแล้ว"],
+  ["merged", "merge แล้ว"],
+]);
+
 export interface ToolCitation {
   id: string;
+  /** What the source is and its state, in words for the reader of an answer. */
   label: string;
   url: string;
   observedAt: string;
@@ -128,7 +136,11 @@ export class KyronMcpGateway {
         );
         const citations: ToolCitation[] = projection.features.map((feature) => ({
           id: `feature:${feature.featureId}`,
-          label: `${feature.title} (${feature.completedTasks}/${feature.totalTasks})`,
+          label: `${feature.title} · ${
+            feature.totalTasks
+              ? `เสร็จ ${feature.completedTasks} จาก ${feature.totalTasks} งาน`
+              : "ยังไม่มีงานย่อย"
+          }`,
           url: `kyron://projects/${projection.projectId}/features/${feature.featureId}`,
           observedAt: projection.freshness.lastSyncedAt ?? nowIso,
         }));
@@ -203,7 +215,7 @@ export class KyronMcpGateway {
         });
         const citations: ToolCitation[] = feed.items.map((item) => ({
           id: `github:${item.externalId}`,
-          label: `${item.kind.toUpperCase()} ${item.title} (${item.state})`,
+          label: `${GITHUB_KINDS[item.kind]} ${item.number ? `#${item.number} ` : ""}${item.title} · ${GITHUB_STATES.get(item.state) ?? item.state}`,
           url: item.url,
           observedAt: item.sourceUpdatedAt,
         }));
@@ -243,7 +255,9 @@ export class KyronMcpGateway {
         );
         const citations: ToolCitation[] = timeline.applicable.map((record) => ({
           id: `decision:${record.decisionKey}:r${record.revisionNumber}`,
-          label: `${record.title} rev ${record.revisionNumber} (${record.status}, reviewer ${record.reviewerId ?? "unknown"})`,
+          label: `${record.title} · รุ่น ${record.revisionNumber} ${
+            record.reviewerName ? `ยืนยันโดย ${record.reviewerName}` : "ยืนยันแล้ว"
+          }${record.status === "superseded" ? " (ถูกแทนที่แล้ว)" : ""}`,
           url:
             record.sourceLocators[0] ??
             `kyron://projects/${record.projectId}/decisions/${record.id}`,
@@ -286,7 +300,7 @@ export class KyronMcpGateway {
       );
       const citations: ToolCitation[] = searchResult.hits.map((hit) => ({
         id: `passage:${hit.documentId}:r${hit.revisionNumber}:p${hit.passageIndex}`,
-        label: `${hit.title} rev ${hit.revisionNumber} #p=${hit.passageIndex} (${hit.embeddingVersion})`,
+        label: `${hit.title} · รุ่น ${hit.revisionNumber} ส่วนที่ ${hit.passageIndex + 1}`,
         url: hit.passageLocator,
         observedAt: hit.createdAt,
       }));

@@ -53,7 +53,7 @@ export function validateAssistantOutput(input: {
     return {
       ok: false,
       code: "empty_output",
-      safeMessage: "ไม่สามารถสร้างคำตอบที่มีหลักฐานได้ในขณะนี้",
+      safeMessage: "AI ไม่ได้ส่งคำตอบกลับมา ลองถามใหม่อีกครั้ง",
     };
   }
 
@@ -62,7 +62,8 @@ export function validateAssistantOutput(input: {
       return {
         ok: false,
         code: "injection_or_secret_detected",
-        safeMessage: "คำตอบถูกระงับเนื่องจากตรวจพบเนื้อหาหรือคำสั่งที่ไม่ปลอดภัย",
+        safeMessage:
+          "คำตอบมีข้อความที่อาจไม่ปลอดภัย KYRON จึงไม่แสดง ลองถามใหม่ให้เจาะจงขึ้น ถ้ายังเจออีกให้แจ้งผู้ดูแลโครงการ",
       };
     }
   }
@@ -72,7 +73,7 @@ export function validateAssistantOutput(input: {
     return {
       ok: false,
       code: "budget_exceeded",
-      safeMessage: "คำตอบยาวเกินงบประมาณที่กำหนด กรุณาถามให้เจาะจงขึ้น",
+      safeMessage: `คำตอบยาวเกิน ${maxOutputChars.toLocaleString("en-US")} ตัวอักษร ลองถามทีละเรื่อง หรือระบุชื่องานที่อยากรู้`,
     };
   }
 
@@ -89,7 +90,7 @@ export function validateAssistantOutput(input: {
       return {
         ok: false,
         code: "bad_link",
-        safeMessage: "คำตอบถูกปฏิเสธเนื่องจากมีลิงก์ที่ไม่ได้มาจากแหล่งข้อมูลที่ได้รับอนุญาต",
+        safeMessage: "คำตอบมีลิงก์ที่ไม่ได้มาจากข้อมูลของโครงการ KYRON จึงไม่แสดง ลองถามใหม่อีกครั้ง",
       };
     }
   }
@@ -104,7 +105,7 @@ export function validateAssistantOutput(input: {
       return {
         ok: false,
         code: "unpermitted_citation",
-        safeMessage: "คำตอบถูกปฏิเสธเนื่องจากอ้างอิงแหล่งข้อมูลที่ไม่มีสิทธิ์หรือไม่มีอยู่จริง",
+        safeMessage: "คำตอบอ้างแหล่งข้อมูลที่ไม่มีอยู่จริงหรือคุณไม่มีสิทธิ์ดู KYRON จึงไม่แสดง ลองถามใหม่อีกครั้ง",
       };
     }
     if (!seenIds.has(id)) {
@@ -126,7 +127,7 @@ export function validateAssistantOutput(input: {
     return {
       ok: false,
       code: "missing_citation",
-      safeMessage: "ไม่พบแหล่งอ้างอิงที่ยืนยันได้ จึงไม่สามารถเผยแพร่คำตอบนี้",
+      safeMessage: "คำตอบไม่ได้บอกว่าใช้หลักฐานจากไหน KYRON จึงไม่แสดง ลองระบุชื่องานหรือเลข PR ในคำถาม",
     };
   }
 
@@ -135,7 +136,7 @@ export function validateAssistantOutput(input: {
     return {
       ok: false,
       code: "budget_exceeded",
-      safeMessage: "จำนวนแหล่งอ้างอิงเกินขอบเขตที่อนุญาตต่อคำตอบ",
+      safeMessage: `คำตอบใช้หลักฐานเกิน ${maxCitations} แหล่ง ลองถามทีละเรื่อง หรือระบุชื่องานที่อยากรู้`,
     };
   }
 
@@ -159,13 +160,13 @@ export function mapOutageToSafeFailure(error: unknown): ValidatedAssistantOutput
     return {
       ok: false,
       code: "provider_outage",
-      safeMessage: "ผู้ให้บริการ AI ตอบสนองช้าเกินกำหนด กรุณาลองใหม่อีกครั้ง",
+      safeMessage: "AI ใช้เวลาตอบนานเกินไป ลองใหม่อีกครั้ง หรือถามให้เจาะจงขึ้น",
     };
   }
   return {
     ok: false,
     code: "provider_outage",
-    safeMessage: "ไม่สามารถติดต่อผู้ให้บริการ AI ได้ชั่วคราว กรุณาลองใหม่ภายหลัง",
+    safeMessage: "KYRON ติดต่อ AI ไม่ได้ในขณะนี้ รอสักครู่แล้วลองใหม่ ถ้ายังไม่ได้ให้แจ้งผู้ดูแลระบบ",
   };
 }
 
@@ -181,13 +182,16 @@ export class UsageQuotaTracker {
     this.now = options.now ?? (() => Date.now());
   }
 
-  consume(key: string): { ok: true; remaining: number } | { ok: false; code: "quota_exceeded" } {
+  consume(
+    key: string,
+  ): { ok: true; remaining: number } | { ok: false; code: "quota_exceeded"; retryAfterMs: number } {
     const current = this.now();
     const cutoff = current - this.windowMs;
     const recent = (this.timestamps.get(key) ?? []).filter((ts) => ts > cutoff);
     if (recent.length >= this.maxRuns) {
       this.timestamps.set(key, recent);
-      return { ok: false, code: "quota_exceeded" };
+      const oldest = recent[0] ?? current;
+      return { ok: false, code: "quota_exceeded", retryAfterMs: oldest + this.windowMs - current };
     }
     recent.push(current);
     this.timestamps.set(key, recent);

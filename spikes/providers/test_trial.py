@@ -36,16 +36,21 @@ class _FakeVector:
 class TrialAdaptersTest(unittest.TestCase):
     def test_embedding_supports_e5_prefix_and_mean_pooling(self):
         seen_texts = []
+        truncation = []
+        session_providers = []
 
         class FakeTokenizer:
             def enable_truncation(self, max_length):
-                self.max_length = max_length
+                truncation.append(max_length)
 
             def encode(self, text):
                 seen_texts.append(text)
                 return types.SimpleNamespace(ids=[1, 2, 0], attention_mask=[1, 1, 0], type_ids=[0, 0, 0])
 
         class FakeSession:
+            def __init__(self, _path, providers):
+                session_providers.append(providers)
+
             def get_inputs(self):
                 return [types.SimpleNamespace(name="input_ids"), types.SimpleNamespace(name="attention_mask")]
 
@@ -56,7 +61,7 @@ class TrialAdaptersTest(unittest.TestCase):
         fake_np = types.SimpleNamespace(
             asarray=lambda value, dtype=None: [bool(x) for x in value] if dtype is bool else value
         )
-        fake_ort = types.SimpleNamespace(InferenceSession=lambda *a, **k: FakeSession())
+        fake_ort = types.SimpleNamespace(InferenceSession=FakeSession)
         fake_tok = types.SimpleNamespace(Tokenizer=types.SimpleNamespace(from_file=lambda *a: FakeTokenizer()))
 
         with patch.dict(sys.modules, {"numpy": fake_np, "onnxruntime": fake_ort, "tokenizers": fake_tok}):
@@ -66,6 +71,8 @@ class TrialAdaptersTest(unittest.TestCase):
             embed_plain = trial.embedding(Path("model"), e5=False)
             vec_plain = embed_plain("raw", query=True)
 
+        self.assertEqual(truncation, [128, 128])
+        self.assertEqual(session_providers, [["CPUExecutionProvider"], ["CPUExecutionProvider"]])
         self.assertEqual(seen_texts, ["query: hello", "passage: world", "raw"])
         self.assertEqual(vec_q, [2.0, 4.0])
         self.assertEqual(vec_p, [2.0, 4.0])
@@ -81,10 +88,11 @@ class TrialAdaptersTest(unittest.TestCase):
                 expected_hashes.append(sha256(payload).hexdigest())
 
             calls = []
+            whisper_inits = []
 
             class FakeWhisper:
                 def __init__(self, directory, device, compute_type, local_files_only):
-                    self.init = (directory, device, compute_type, local_files_only)
+                    whisper_inits.append((directory, device, compute_type, local_files_only))
 
                 def transcribe(self, path, language, beam_size, condition_on_previous_text, temperature):
                     calls.append((Path(path).name, language, beam_size, condition_on_previous_text, temperature))
@@ -94,16 +102,17 @@ class TrialAdaptersTest(unittest.TestCase):
             with patch.dict(sys.modules, {"faster_whisper": fake_fw}):
                 transcribe, hashes = trial.speech_model(Path("whisper-dir"), audio)
                 text0 = transcribe(0, trial.speech[0][0])
-                text1 = transcribe(1, trial.speech[1][0])
+                text2 = transcribe(2, trial.speech[2][0])
 
+            self.assertEqual(whisper_inits, [("whisper-dir", "cpu", "int8", True)])
             self.assertEqual(hashes, expected_hashes)
             self.assertEqual(text0, "hello world")
-            self.assertEqual(text1, "hello world")
+            self.assertEqual(text2, "hello world")
             self.assertEqual(
                 calls,
                 [
-                    (f"0-{trial.speech[0][0]}.wav", trial.speech[0][0], 1, False, 0),
-                    (f"1-{trial.speech[1][0]}.wav", trial.speech[1][0], 1, False, 0),
+                    (f"0-{trial.speech[0][0]}.wav", "th", 1, False, 0),
+                    (f"2-{trial.speech[2][0]}.wav", "en", 1, False, 0),
                 ],
             )
 

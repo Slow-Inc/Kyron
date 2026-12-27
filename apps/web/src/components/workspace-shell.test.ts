@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { PROVIDER_CATALOG, type Task } from "@kyron/contracts";
+import { PROVIDER_CATALOG, STALE_ITEM, type Task } from "@kyron/contracts";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -798,7 +798,7 @@ describe("adding data", () => {
       await click(button("แก้ไขฟีเจอร์", main()));
       await fill("#edit-f1-title", "Login");
       api["PATCH /features/f1"] = () =>
-        Response.json({ error: "Stale feature version" }, { status: 409 });
+        Response.json({ error: `${STALE_ITEM} feature version` }, { status: 409 });
       api["GET /features"] = {
         features: [{ ...SAVED_FEATURE, title: "Theirs", description: "New text", version: 4 }],
       };
@@ -1017,6 +1017,7 @@ describe("adding data", () => {
       for (const tab of ["overview", "my-work", "api"] as const) {
         await signIn(tab);
         if (tab === "overview") await click(button("Sign-in", main()));
+        expect(main().querySelector("form"), tab).toBeNull();
         const labels = [...main().querySelectorAll("button")].map((item) => item.textContent);
         expect(
           labels.filter((label) => /แก้ไข|ลบ/.test(label ?? "")),

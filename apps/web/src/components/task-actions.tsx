@@ -1,5 +1,5 @@
 import type { Task } from "@kyron/contracts";
-import type { ProjectDashboardViews } from "../lib/project-views";
+import { type ProjectDashboardViews, subtasksOf } from "../lib/project-views";
 import { DeleteButton } from "./delete-button";
 import type { PageProps } from "./use-workspace";
 import { TaskForm } from "./work-forms";
@@ -10,7 +10,7 @@ export function TaskActions({
   views,
   task,
 }: PageProps & { views: ProjectDashboardViews; task: Task }) {
-  const subtasks = views.tasks.filter((item) => item.parentTaskId === task.id).length;
+  const subtasks = subtasksOf(views.tasks, task.id).length;
   return (
     <>
       <TaskForm key={task.id} workspace={workspace} views={views} task={task} />

@@ -4,6 +4,7 @@ import {
   ApiEndpointPlanSchema,
   type CreateApiPlanRequest,
   type DeleteItemQuery,
+  STALE_ITEM,
   type UpdateApiPlanRequest,
 } from "@kyron/contracts";
 import { AccessDeniedError, ConflictError, ValidationError } from "./access.ts";
@@ -176,7 +177,7 @@ export async function updateApiPlan(
       const current = existing.rows[0];
       if (!current) throw new AccessDeniedError("API plan not found in project");
       if (current.version !== input.version) {
-        throw new ConflictError("Stale API plan version");
+        throw new ConflictError(`${STALE_ITEM} API plan version`);
       }
 
       const nextOwnerId = input.ownerId !== undefined ? input.ownerId : current.owner_id;
@@ -217,7 +218,7 @@ export async function updateApiPlan(
         ],
       );
       const row = updated.rows[0];
-      if (!row) throw new ConflictError("Stale API plan version");
+      if (!row) throw new ConflictError(`${STALE_ITEM} API plan version`);
       await recordAuditAndOutbox(tx, {
         eventId: `api_plan:${row.id}:v${row.version}:updated`,
         workspaceId,
@@ -245,7 +246,7 @@ export async function deleteApiPlan(
   userId: string,
   projectId: string,
   planId: string,
-  seen: DeleteItemQuery = {},
+  seen: DeleteItemQuery,
 ): Promise<boolean> {
   try {
     return await withUserContext(db, userId, async (tx) => {

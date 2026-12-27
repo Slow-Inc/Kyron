@@ -2,9 +2,10 @@ import { randomUUID } from "node:crypto";
 import {
   type CreateFeatureRequest,
   type CreateTaskRequest,
-  type DeleteItemQuery,
+  type DeleteWorkItemQuery,
   type Feature,
   FeatureSchema,
+  STALE_ITEM,
   type Task,
   TaskSchema,
   type UpdateFeatureRequest,
@@ -160,7 +161,7 @@ export async function updateFeature(
       const current = existing.rows[0];
       if (!current) throw new AccessDeniedError("Feature not found in project");
       if (current.version !== input.version) {
-        throw new ConflictError("Stale feature version");
+        throw new ConflictError(`${STALE_ITEM} feature version`);
       }
 
       const nextOwnerId = input.ownerId !== undefined ? input.ownerId : current.owner_id;
@@ -188,7 +189,7 @@ export async function updateFeature(
         ],
       );
       const row = updated.rows[0];
-      if (!row) throw new ConflictError("Stale feature version");
+      if (!row) throw new ConflictError(`${STALE_ITEM} feature version`);
       await recordAuditAndOutbox(tx, {
         eventId: `feature:${row.id}:v${row.version}:updated`,
         workspaceId,
@@ -216,7 +217,7 @@ export async function deleteFeature(
   userId: string,
   projectId: string,
   featureId: string,
-  seen: DeleteItemQuery = {},
+  seen: DeleteWorkItemQuery,
 ): Promise<boolean> {
   try {
     return await withUserContext(db, userId, async (tx) => {
@@ -342,7 +343,7 @@ export async function updateTask(
       const current = existing.rows[0];
       if (!current) throw new AccessDeniedError("Task not found in project");
       if (current.version !== input.version) {
-        throw new ConflictError("Stale task version");
+        throw new ConflictError(`${STALE_ITEM} task version`);
       }
 
       const nextOwnerId = input.ownerId !== undefined ? input.ownerId : current.owner_id;
@@ -374,7 +375,7 @@ export async function updateTask(
         ],
       );
       const row = updated.rows[0];
-      if (!row) throw new ConflictError("Stale task version");
+      if (!row) throw new ConflictError(`${STALE_ITEM} task version`);
       const changed = [{ ...row, previousOwnerId: current.owner_id }];
       if (row.feature_id !== current.feature_id) {
         // Subtasks stay in the feature of their main task.
@@ -418,7 +419,7 @@ export async function deleteTask(
   userId: string,
   projectId: string,
   taskId: string,
-  seen: DeleteItemQuery = {},
+  seen: DeleteWorkItemQuery,
 ): Promise<boolean> {
   try {
     return await withUserContext(db, userId, async (tx) => {

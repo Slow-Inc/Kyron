@@ -68,6 +68,9 @@ export type LoadProjectViewsResult =
   | { ok: true; views: ProjectDashboardViews }
   | { ok: false; kind: "denied" | "error"; message: string };
 
+export const subtasksOf = (tasks: readonly Task[], taskId: string) =>
+  tasks.filter((task) => task.parentTaskId === taskId);
+
 export function classifyViewStates(data: {
   progress: ProjectProgressProjection;
   apiPlans: readonly ApiEndpointPlan[];

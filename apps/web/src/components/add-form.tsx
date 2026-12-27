@@ -1,3 +1,4 @@
+import { STALE_ITEM } from "@kyron/contracts";
 import { type FormEvent, type ReactNode, useEffect, useId, useRef } from "react";
 import { isProjectEditor } from "../lib/decision-approval";
 import { Button, Field, fieldClass, Panel } from "./ui";
@@ -150,7 +151,7 @@ export function AddForm({
       });
       if (!res.ok) {
         const error = await readError(res);
-        if (isEdit && res.status === 409 && error?.startsWith("Stale")) {
+        if (isEdit && res.status === 409 && error?.startsWith(STALE_ITEM)) {
           // The next save starts from the values that this loads.
           edit(() => ({ [OPENED]: "" }));
           await workspace.refresh();
@@ -196,7 +197,7 @@ export function AddForm({
         return;
       }
       const before = toRequest(start);
-      // If the form refused the saved values, all of them have to be sent to put the item right.
+      // No form refuses saved values today. If one did, all of them would have to be sent.
       const changes = changedParts(typeof before === "string" ? {} : before.body, body);
       if (!changes) {
         setDraft(undefined);

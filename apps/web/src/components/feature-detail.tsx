@@ -1,5 +1,5 @@
 import type { Feature } from "@kyron/contracts";
-import type { ProjectDashboardViews } from "../lib/project-views";
+import { type ProjectDashboardViews, subtasksOf } from "../lib/project-views";
 import { DeleteButton } from "./delete-button";
 import { WORK_STATUS } from "./statuses";
 import { TaskActions } from "./task-actions";
@@ -15,7 +15,7 @@ export function FeatureDetail({ workspace, views, feature }: Props & { feature: 
   // Each main task, with its subtasks right after it.
   const ordered = tasks
     .filter((task) => !task.parentTaskId)
-    .flatMap((task) => [task, ...tasks.filter((item) => item.parentTaskId === task.id)]);
+    .flatMap((task) => [task, ...subtasksOf(tasks, task.id)]);
   const plans = views.apiPlans.filter((plan) => plan.featureId === feature.id).length;
   const consequence = [
     tasks.length > 0 && `งานทั้งหมด ${tasks.length} งานในฟีเจอร์นี้จะถูกลบไปด้วย`,

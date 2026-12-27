@@ -1,6 +1,6 @@
 import { PGlite } from "@electric-sql/pglite";
 import { parseApiConfig } from "@kyron/config";
-import type { ApiEndpointPlan, AuditEvent, Task } from "@kyron/contracts";
+import { type ApiEndpointPlan, type AuditEvent, STALE_ITEM, type Task } from "@kyron/contracts";
 import { applyMigrations } from "@kyron/database";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "./app.ts";
@@ -144,10 +144,22 @@ describe("correcting and deleting work items (#141)", () => {
     }
   });
 
+  it("marks a save that is based on an old version, which the form looks for", async () => {
+    for (const path of ["features/f1", "tasks/t1", "api-plans/a1"]) {
+      const res = await call("PATCH", path, { version: 9, ownerId: null });
+      expect(res.statusCode, path).toBe(409);
+      expect((res.json() as { error: string }).error.startsWith(STALE_ITEM), path).toBe(true);
+    }
+  });
+
   it("asks for new evidence when an API plan moves to another environment", async () => {
-    for (const stage of ["verified", "deployed"]) {
+    for (const [environment, stage] of [
+      ["development", "verified"],
+      ["development", "deployed"],
+      ["staging", "verified"],
+    ]) {
       const res = await call("POST", "api-plans/a1/evidence", {
-        environment: "development",
+        environment,
         stage,
         sourceType: "manual_verification",
         sourceRef: "https://example.com/run/1",
@@ -165,10 +177,16 @@ describe("correcting and deleting work items (#141)", () => {
       "unknown",
     );
     expect(await move({ version: 5, readiness: "blocked" })).toBe("blocked");
+    // Verified there, but not deployed yet.
+    expect(await move({ version: 6, environment: "staging" })).toBe("pending_checks");
   });
 
   it("records who deleted what, once", async () => {
-    for (const path of ["tasks/t1", "api-plans/a1", "features/f1"]) {
+    for (const path of [
+      "tasks/t1?version=1&tasks=1",
+      "api-plans/a1?version=1",
+      "features/f1?version=1&tasks=0",
+    ]) {
       expect((await call("DELETE", path)).statusCode).toBe(200);
       expect((await call("DELETE", path)).statusCode).toBe(404);
     }
@@ -188,13 +206,26 @@ describe("correcting and deleting work items (#141)", () => {
       ["tasks/t1", "version=1&tasks=0"],
       ["tasks/t1", "version=2&tasks=1"],
       ["api-plans/a1", "version=2"],
-      ["api-plans/a1", "version=1&tasks=1"],
     ]) {
       const res = await call("DELETE", `${path}?${seen}`);
       expect(res.statusCode, `${path}?${seen}`).toBe(409);
     }
-    for (const seen of ["tasks=none", "tasks=", "tasks=-1", "version="]) {
-      expect((await call("DELETE", `tasks/t2?${seen}`)).statusCode, seen).toBe(400);
+    // What the reader saw has to be in the request, or nothing would be compared.
+    for (const [path, seen] of [
+      ["tasks/t2", ""],
+      ["tasks/t2", "version=1"],
+      ["tasks/t2", "tasks=0"],
+      ["tasks/t2", "version=&tasks=0"],
+      ["tasks/t2", "version=1&tasks="],
+      ["tasks/t2", "version=1&tasks=-1"],
+      ["tasks/t2", "version=1&tasks=none"],
+      ["features/f2", ""],
+      ["features/f2", "version=1"],
+      ["api-plans/a1", ""],
+      ["api-plans/a1", "version=1&tasks=1"],
+    ]) {
+      const res = await call("DELETE", `${path}?${seen}`);
+      expect(res.statusCode, `${path}?${seen}`).toBe(400);
     }
     expect(await task("t1")).toMatchObject({ version: 1 });
     expect(await task("t2")).toMatchObject({ version: 1 });
@@ -219,13 +250,14 @@ describe("correcting and deleting work items (#141)", () => {
     expect(res.statusCode).toBe(201);
     const evidence = async () =>
       (await db.query("SELECT id FROM api_readiness_evidence WHERE api_plan_id = 'a1'")).rows;
+    expect((await call("DELETE", "api-plans/a1?version=9")).statusCode).toBe(409);
     expect(await evidence()).toHaveLength(1);
-    expect((await call("DELETE", "api-plans/a1")).statusCode).toBe(200);
+    expect((await call("DELETE", "api-plans/a1?version=1")).statusCode).toBe(200);
     expect(await evidence()).toEqual([]);
   });
 
   it("deletes the tasks of a feature with it, keeps its API plans, and records each one", async () => {
-    expect((await call("DELETE", "features/f1")).statusCode).toBe(200);
+    expect((await call("DELETE", "features/f1?version=1&tasks=2")).statusCode).toBe(200);
     const { tasks } = (await call("GET", "tasks")).json() as { tasks: Task[] };
     expect(tasks.map(({ id }) => id)).toEqual(["t3"]);
     const { plans } = (await call("GET", "api-plans")).json() as { plans: ApiEndpointPlan[] };

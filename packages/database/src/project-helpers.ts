@@ -1,4 +1,4 @@
-import type { DeleteItemQuery } from "@kyron/contracts";
+import { type DeleteItemQuery, type DeleteWorkItemQuery, STALE_ITEM } from "@kyron/contracts";
 import { AccessDeniedError, ConflictError, ValidationError } from "./access.ts";
 import type { SqlExecutor } from "./migrate.ts";
 
@@ -75,9 +75,13 @@ export async function lockProject(
 }
 
 /** Refuses a deletion that would take more than the reader was told, which undoes it. */
-export function assertSeen(seen: DeleteItemQuery, version: number, tasks = 0): void {
-  if ((seen.version ?? version) !== version || (seen.tasks ?? tasks) !== tasks) {
-    throw new ConflictError("Stale item to delete");
+export function assertSeen(
+  seen: DeleteItemQuery & Partial<DeleteWorkItemQuery>,
+  version: number,
+  tasks?: number,
+): void {
+  if (seen.version !== version || seen.tasks !== tasks) {
+    throw new ConflictError(`${STALE_ITEM} item to delete`);
   }
 }
 

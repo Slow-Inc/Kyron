@@ -6,7 +6,7 @@ import {
   HttpMethodSchema,
   type Task,
 } from "@kyron/contracts";
-import type { ProjectDashboardViews } from "../lib/project-views";
+import { type ProjectDashboardViews, subtasksOf } from "../lib/project-views";
 import { AddForm, type Option } from "./add-form";
 import { ENVIRONMENT_LABELS, WORK_STATUS } from "./statuses";
 import type { PageProps } from "./use-workspace";
@@ -101,7 +101,7 @@ export function TaskForm({
 }: FormProps & { forMe?: boolean; task?: Task }) {
   const features = featureOptions(views);
   if (features.length === 0) return null;
-  const hasSubtasks = task && views.tasks.some((item) => item.parentTaskId === task.id);
+  const hasSubtasks = task && subtasksOf(views.tasks, task.id).length > 0;
   return (
     <AddForm
       workspace={workspace}

@@ -147,16 +147,7 @@ export async function deliverPendingOutbox(
 
   let error: Error | null = null;
   try {
-    await deliver(
-      OutboxEventSchema.omit({ payload: true }).parse({
-        id: row.id,
-        eventId: row.event_id,
-        projectId: row.project_id,
-        topic: row.topic,
-        status: row.status,
-        attempts: row.attempts,
-      }),
-    );
+    await deliver(OutboxEventSchema.omit({ payload: true }).parse(readOutboxRow(row)));
   } catch (caught) {
     error = caught instanceof Error ? caught : new Error("Delivery failed");
   }
@@ -213,14 +204,17 @@ export async function replayFailedOutboxEvent(
   });
 }
 
-function mapOutboxEvent(row: OutboxRow): OutboxEvent {
-  return OutboxEventSchema.parse({
+function readOutboxRow(row: Omit<OutboxRow, "payload">) {
+  return {
     id: row.id,
     eventId: row.event_id,
     projectId: row.project_id,
     topic: row.topic,
-    payload: row.payload,
     status: row.status,
     attempts: row.attempts,
-  });
+  };
+}
+
+function mapOutboxEvent(row: OutboxRow): OutboxEvent {
+  return OutboxEventSchema.parse({ ...readOutboxRow(row), payload: row.payload });
 }

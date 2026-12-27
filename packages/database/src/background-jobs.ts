@@ -32,6 +32,8 @@ export async function syncDueRepository(
 export interface QueueStatus {
   queue: string;
   waiting: number;
+  /** Those of the waiting jobs whose last try failed. */
+  retrying: number;
   /** How long the oldest job has been due. */
   lagSeconds: number;
   failed: number;
@@ -40,13 +42,14 @@ export interface QueueStatus {
 /** Counts over every project, without anything that belongs to one. */
 export async function readQueueStatus(db: SqlExecutor): Promise<QueueStatus[]> {
   const result = await withUserContext(db, null, (tx) =>
-    tx.query<{ queue: string; waiting: number; lag_seconds: number; failed: number }>(
-      `SELECT queue, waiting, lag_seconds, failed FROM kyron_background_job_status()`,
+    tx.query<Omit<QueueStatus, "lagSeconds"> & { lag_seconds: number }>(
+      `SELECT queue, waiting, retrying, lag_seconds, failed FROM kyron_background_job_status()`,
     ),
   );
   return result.rows.map((row) => ({
     queue: row.queue,
     waiting: row.waiting,
+    retrying: row.retrying,
     lagSeconds: row.lag_seconds,
     failed: row.failed,
   }));

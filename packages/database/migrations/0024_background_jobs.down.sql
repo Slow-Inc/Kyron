@@ -1,4 +1,5 @@
--- Stop every worker first. Failed events become pending again, because the old code does not know them.
+-- Stop every worker first, and this version of the API, which needs these columns to send a card.
+-- Failed events become pending again, because the old code does not know them.
 DROP FUNCTION IF EXISTS kyron_background_job_status();
 DROP FUNCTION IF EXISTS kyron_claim_due_repository(integer);
 DROP FUNCTION IF EXISTS kyron_finish_card(text, uuid, text, text);

@@ -119,7 +119,7 @@ describe("the outbox of the worker", () => {
     expect(log).toContain("constructor");
     expect(log).toContain("out-9");
     expect((await worker.readHealth()).queues).toEqual([
-      { queue: "outbox", waiting: 0, lagSeconds: 0, failed: 1 },
+      { queue: "outbox", waiting: 0, retrying: 0, lagSeconds: 0, failed: 1 },
     ]);
   });
 
@@ -376,6 +376,29 @@ describe("the cards of the worker", () => {
     });
   });
 
+  it("counts the jobs that failed and wait for the next try, from the first failure on", async () => {
+    await addEvent("out-1", "task.updated");
+    await addEvent("out-2", "task.updated");
+    await propose();
+    await endWaits();
+    const countRetrying = async () =>
+      (await readQueueStatus(db)).map(({ queue, waiting, retrying }) => [queue, waiting, retrying]);
+    expect(await countRetrying()).toEqual([
+      ["outbox", 2, 0],
+      ["cards", 1, 0],
+      ["github", 0, 0],
+    ]);
+    await deliverPendingOutbox(db, async () => {
+      throw new Error("Down");
+    });
+    await deliverDueSchedulingCard(db, broken);
+    expect(await countRetrying()).toEqual([
+      ["outbox", 2, 1],
+      ["cards", 1, 1],
+      ["github", 0, 0],
+    ]);
+  });
+
   it("are sent by the running worker, whose health counts them", async () => {
     await propose();
     await endWaits();
@@ -399,6 +422,7 @@ describe("the cards of the worker", () => {
     expect(await readQueueStatus(db)).toContainEqual({
       queue: "cards",
       waiting: 0,
+      retrying: 0,
       lagSeconds: 0,
       failed: 1,
     });
@@ -496,6 +520,7 @@ describe("the GitHub refresh of the worker", () => {
       expect((await worker.readHealth()).queues[1]).toEqual({
         queue: "github",
         waiting: 0,
+        retrying: 0,
         lagSeconds: 0,
         failed: 1,
       }),

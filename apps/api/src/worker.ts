@@ -69,7 +69,10 @@ export interface WorkerOptions {
 
 export interface WorkerHealth {
   status: "ok" | "failing";
-  /** The queues whose last pass failed, and "database" when the queues cannot be counted. */
+  /**
+   * The queues that could not be worked through, and "database" when they cannot be counted. A job
+   * that fails is counted in its queue instead, because the others may still work.
+   */
   failing: string[];
   queues: QueueStatus[];
 }
@@ -140,7 +143,7 @@ export function startWorker({ db, cards, github, pauseMs = 5_000 }: WorkerOption
   };
 }
 
-/** `/health` answers 200 while every queue works, and 503 otherwise. */
+/** `/health` answers 200 while the worker gets through its queues, and 503 otherwise. */
 export function createHealthServer(readHealth: () => Promise<WorkerHealth>) {
   return createServer(async (request, response) => {
     if (request.url !== "/health") return response.writeHead(404).end();

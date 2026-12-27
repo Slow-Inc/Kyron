@@ -202,9 +202,10 @@ AS $$
   RETURNING b.project_id, b.repository_id, due.user_id;
 $$;
 
--- Numbers only, so the health page shows nothing of any project.
+-- Numbers only, so the health page shows nothing of any project. A repository that failed is read
+-- again after its interval, so it counts as failed and never as retrying.
 CREATE OR REPLACE FUNCTION kyron_background_job_status()
-RETURNS TABLE (queue text, waiting integer, lag_seconds integer, failed integer)
+RETURNS TABLE (queue text, waiting integer, retrying integer, lag_seconds integer, failed integer)
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
@@ -212,6 +213,7 @@ SET search_path = public
 AS $$
   SELECT 'outbox',
          (count(*) FILTER (WHERE status IN ('pending', 'processing')))::int,
+         (count(*) FILTER (WHERE status = 'pending' AND attempts > 0))::int,
          COALESCE(GREATEST(extract(epoch FROM now() - min(
            CASE status WHEN 'pending' THEN next_attempt_at WHEN 'processing' THEN claimed_at END
          )), 0), 0)::int,
@@ -221,6 +223,9 @@ AS $$
   UNION ALL
   SELECT 'cards',
          (count(*) FILTER (WHERE d.attempts < kyron_max_job_attempts()))::int,
+         (count(*) FILTER (
+           WHERE d.status = 'failed' AND d.attempts < kyron_max_job_attempts()
+         ))::int,
          COALESCE(GREATEST(extract(epoch FROM now() - min(GREATEST(d.next_attempt_at, d.claimed_until))
            FILTER (WHERE d.attempts < kyron_max_job_attempts())), 0), 0)::int,
          (count(*) FILTER (WHERE d.attempts >= kyron_max_job_attempts()))::int
@@ -233,6 +238,7 @@ AS $$
   UNION ALL
   SELECT 'github',
          (count(*) FILTER (WHERE b.next_sync_at <= now()))::int,
+         0,
          COALESCE(GREATEST(extract(epoch FROM now() - min(b.next_sync_at)), 0), 0)::int,
          (count(*) FILTER (WHERE EXISTS (
            SELECT 1 FROM github_sync_cursors c
@@ -259,7 +265,6 @@ REVOKE ALL ON FUNCTION kyron_claim_due_repository(integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION kyron_background_job_status() FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION kyron_max_job_attempts() TO kyron_app;
-GRANT EXECUTE ON FUNCTION kyron_job_retry_delay(integer) TO kyron_app;
 GRANT EXECUTE ON FUNCTION kyron_claim_pending_outbox(integer) TO kyron_app;
 GRANT EXECUTE ON FUNCTION kyron_finish_outbox(text, uuid, text, boolean) TO kyron_app;
 GRANT EXECUTE ON FUNCTION kyron_claim_due_card(integer) TO kyron_app;

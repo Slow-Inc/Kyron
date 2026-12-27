@@ -363,6 +363,14 @@ describe("adding people to a project by email (#139)", () => {
     expect((await openProject(userId)).json().project.role).toBe("owner");
   });
 
+  it("answers 403 and makes no account when the database refuses the membership", async () => {
+    await db.exec(`CREATE POLICY refuse_all ON project_memberships AS RESTRICTIVE
+      FOR INSERT TO kyron_app WITH CHECK (false)`);
+    const res = await add("user-lead", { email: "later@example.com", role: "member" });
+    expect(res.statusCode).toBe(403);
+    expect(await usersWith("later@example.com")).toEqual([]);
+  });
+
   it("refuses what is not an email or a role", async () => {
     for (const payload of [
       { email: "later", role: "member" },

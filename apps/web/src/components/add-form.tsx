@@ -24,7 +24,12 @@ interface FieldOptions {
 }
 
 export interface TextOptions extends FieldOptions {
-  type?: "text" | "email" | "number" | "datetime-local";
+  type?: "text" | "number" | "datetime-local";
+  /**
+   * Text with the keyboard for an email. The type email would stop the form with a message in the
+   * browser's language, before the API can say what is wrong.
+   */
+  isEmail?: boolean;
   min?: number;
   max?: number;
   placeholder?: string;
@@ -180,18 +185,15 @@ export function AddForm({
     values: draft,
     edit,
     id,
-    text: (field, text, { type = "text", min, max, placeholder, ...options } = {}) =>
+    text: (field, text, { type = "text", isEmail, min, max, placeholder, ...options } = {}) =>
       labelled(
         field,
         text,
         options,
         <input
           {...control(field, options)}
-          {...{ min, max, placeholder }}
-          // An input of the type email stops the form with a message in the browser's language.
-          {...(type === "email"
-            ? { type: "text", inputMode: type, autoCapitalize: "none", spellCheck: false }
-            : { type })}
+          {...{ type, min, max, placeholder }}
+          {...(isEmail && { inputMode: "email", autoCapitalize: "none", spellCheck: false })}
         />,
       ),
     area: (field, text, { rows = 3, ...options } = {}) =>

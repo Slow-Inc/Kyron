@@ -58,7 +58,7 @@ export function TeamPage({ workspace, project, views }: ProjectPageProps) {
             start={{ role: "member" }}
             fields={({ text, choose }) => (
               <>
-                {text("email", "อีเมล", { type: "email", required: true })}
+                {text("email", "อีเมล", { isEmail: true, required: true })}
                 {choose("role", "บทบาท", roleChoices, { required: true })}
               </>
             )}

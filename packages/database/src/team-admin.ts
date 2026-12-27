@@ -185,6 +185,17 @@ function requireOwnerForOwnerRole(actorRole: ProjectRole, role: ProjectRole): vo
   }
 }
 
+function mapTeamDbError(error: unknown, action: "assign" | "revoke"): never {
+  const isOurs =
+    error instanceof AccessDeniedError ||
+    error instanceof ConflictError ||
+    error instanceof ValidationError;
+  if (!isOurs && error instanceof Error && /row-level security/i.test(error.message)) {
+    throw new AccessDeniedError(`Only project owners or maintainers can ${action} team members`);
+  }
+  throw error;
+}
+
 /** Gives a person this role in the project, also after their access was removed. */
 async function saveMembership(
   tx: SqlExecutor,
@@ -219,18 +230,22 @@ export async function addTeamMember(
   projectId: string,
   input: AddTeamMemberRequest,
 ): Promise<TeamMemberSummary> {
-  return withUserContext(db, actorUserId, async (tx) => {
-    const { workspaceId, role: actorRole } = await lockTeamAsManager(tx, projectId, actorUserId);
-    requireOwnerForOwnerRole(actorRole, input.role);
-    const user = await findOrCreateUser(tx, input.email);
-    const active = await tx.query(
-      `SELECT 1 FROM project_memberships
-       WHERE project_id = $1 AND user_id = $2 AND revoked_at IS NULL`,
-      [projectId, user.id],
-    );
-    if (active.rows.length > 0) throw new ConflictError("This person is in the project already");
-    return saveMembership(tx, workspaceId, projectId, user, input.role);
-  });
+  try {
+    return await withUserContext(db, actorUserId, async (tx) => {
+      const { workspaceId, role: actorRole } = await lockTeamAsManager(tx, projectId, actorUserId);
+      requireOwnerForOwnerRole(actorRole, input.role);
+      const user = await findOrCreateUser(tx, input.email);
+      const active = await tx.query(
+        `SELECT 1 FROM project_memberships
+         WHERE project_id = $1 AND user_id = $2 AND revoked_at IS NULL`,
+        [projectId, user.id],
+      );
+      if (active.rows.length > 0) throw new ConflictError("This person is in the project already");
+      return saveMembership(tx, workspaceId, projectId, user, input.role);
+    });
+  } catch (error: unknown) {
+    mapTeamDbError(error, "assign");
+  }
 }
 
 export async function assignOrUpdateTeamMember(
@@ -281,12 +296,7 @@ export async function assignOrUpdateTeamMember(
       return saveMembership(tx, workspaceId, projectId, user, input.role);
     });
   } catch (error: unknown) {
-    if (error instanceof AccessDeniedError || error instanceof ValidationError) throw error;
-    const message = error instanceof Error ? error.message : "";
-    if (/row-level security/i.test(message)) {
-      throw new AccessDeniedError("Only project owners or maintainers can assign team members");
-    }
-    throw error;
+    mapTeamDbError(error, "assign");
   }
 }
 
@@ -332,11 +342,6 @@ export async function revokeTeamMember(
       return revoked.rows.length > 0;
     });
   } catch (error: unknown) {
-    if (error instanceof AccessDeniedError || error instanceof ValidationError) throw error;
-    const message = error instanceof Error ? error.message : "";
-    if (/row-level security/i.test(message)) {
-      throw new AccessDeniedError("Only project owners or maintainers can revoke team members");
-    }
-    throw error;
+    mapTeamDbError(error, "revoke");
   }
 }

@@ -42,13 +42,16 @@ export async function signInWithBrowser(
 ): Promise<void> {
   stopWaiting();
   const receiver = createServer((request, response) => {
-    const { pathname, searchParams } = new URL(request.url ?? "/", "http://127.0.0.1");
+    // Anything on this computer can ask here, also with an address that is none.
+    const asked = `http://127.0.0.1${request.url}`;
+    const address = URL.canParse(asked) ? new URL(asked) : null;
     const answer = new URLSearchParams();
     for (const part of ANSWER_PARTS) {
-      const value = searchParams.get(part);
+      const value = address?.searchParams.get(part);
       if (value) answer.set(part, value);
     }
-    const isAnswer = request.method === "GET" && pathname === ANSWER_PATH && answer.size > 0;
+    const isAnswer =
+      request.method === "GET" && address?.pathname === ANSWER_PATH && answer.size > 0;
     response.writeHead(isAnswer ? 200 : 404, {
       "content-type": "text/html; charset=utf-8",
       "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'",

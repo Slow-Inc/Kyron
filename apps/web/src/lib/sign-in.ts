@@ -196,16 +196,15 @@ async function createProof(): Promise<{ verifier: string; challenge: Record<stri
   const verifier = base64Url(crypto.getRandomValues(new Uint8Array(32)));
   // Browsers hash only on HTTPS and on this computer. A test server in a private network has
   // neither, and there Supabase gets the secret itself, as Supabase's own library does it.
-  const canHash = Boolean(crypto.subtle);
-  const hash = async () =>
-    base64Url(
-      new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))),
-    );
+  if (!crypto.subtle) {
+    return { verifier, challenge: { code_challenge: verifier, code_challenge_method: "plain" } };
+  }
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
   return {
     verifier,
     challenge: {
-      code_challenge: canHash ? await hash() : verifier,
-      code_challenge_method: canHash ? "s256" : "plain",
+      code_challenge: base64Url(new Uint8Array(digest)),
+      code_challenge_method: "s256",
     },
   };
 }

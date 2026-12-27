@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createElement, type FunctionComponentElement } from "react";
+import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { keepSession, readSession, tryKeepSignInAttempt } from "../lib/session";
@@ -10,18 +10,13 @@ let supabaseReply: () => Response;
 let kyronReply: () => Response;
 const replace = vi.fn();
 
-const open = (address: string, page: FunctionComponentElement<unknown>) => {
+const openAnswer = (address: string) => {
   window.history.replaceState(null, "", address);
-  return act(async () => root.render(page));
-};
-const openAnswer = (address: string) =>
-  open(
-    address,
-    createElement(ProviderAnswer, {
-      apiBaseUrl: "http://api.test",
-      supabase: { url: "https://auth.test", publishableKey: "public-key" },
-    }) as FunctionComponentElement<unknown>,
+  const supabase = { url: "https://auth.test", publishableKey: "public-key" };
+  return act(async () =>
+    root.render(createElement(ProviderAnswer, { apiBaseUrl: "http://api.test", supabase })),
   );
+};
 const nextPage = async () => {
   await act(async () => root.unmount());
   document.body.replaceChildren();

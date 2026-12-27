@@ -270,6 +270,8 @@ describe("desktop app", () => {
 
       // Something else on this computer asks first.
       expect((await fetch(new URL("/favicon.ico", answerUrl))).status).toBe(404);
+      // Not a URL on its own, which must not stop the app.
+      expect((await fetch(`${new URL(answerUrl).origin}//`)).status).toBe(404);
       expect((await fetch(answerUrl)).status).toBe(404);
       expect(window.page).toBe(SERVER);
 

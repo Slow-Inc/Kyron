@@ -21,21 +21,24 @@ function fakeRequest(headers: Record<string, string | undefined>): FastifyReques
 
 const EMAIL_IDENTITY = [{ provider: "email" }];
 
-const verifyWithIdentities = async (identities: unknown) => {
+/** Whether KYRON trusts a user of Supabase with these identities, and with these settings there. */
+const verifyWith = async (
+  identities: unknown,
+  settings: unknown = { mailer_autoconfirm: false, disable_signup: false },
+  status = 200,
+) => {
   const verifier = createSupabaseAuthVerifier({
     supabaseUrl: "https://example.supabase.co",
     publishableKey: "sb_publishable_test_key",
     fetchImpl: async (url) =>
-      Response.json(
-        String(url).endsWith("/settings")
-          ? { mailer_autoconfirm: false, disable_signup: false }
-          : {
-              id: "supa-u1",
-              email: "u1@example.com",
-              email_confirmed_at: "2026-12-20T00:00:00.000Z",
-              identities,
-            },
-      ),
+      String(url).endsWith("/settings")
+        ? Response.json(settings, { status })
+        : Response.json({
+            id: "supa-u1",
+            email: "u1@example.com",
+            email_confirmed_at: "2026-12-20T00:00:00.000Z",
+            identities,
+          }),
   });
   return (await verifier.verifyAccessToken("hdr.valid.sig")) !== null;
 };
@@ -320,22 +323,8 @@ describe("apps/api auth token & provider signature verification", () => {
   });
 
   it("trusts no Supabase email when Supabase takes registrations without confirming them", async () => {
-    const verify = async (settings: unknown, status = 200) => {
-      const verifier = createSupabaseAuthVerifier({
-        supabaseUrl: "https://example.supabase.co",
-        publishableKey: "sb_publishable_test_key",
-        fetchImpl: async (url) =>
-          String(url).endsWith("/settings")
-            ? Response.json(settings, { status })
-            : Response.json({
-                id: "supa-u1",
-                email: "u1@example.com",
-                email_confirmed_at: "2026-12-20T00:00:00.000Z",
-                identities: EMAIL_IDENTITY,
-              }),
-      });
-      return (await verifier.verifyAccessToken("hdr.valid.sig")) !== null;
-    };
+    const verify = (settings: unknown, status?: number) =>
+      verifyWith(EMAIL_IDENTITY, settings, status);
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     expect(await verify({ mailer_autoconfirm: false, disable_signup: false })).toBe(true);
     // Another service can still join its account to one that exists, also without sign-ups.
@@ -351,7 +340,7 @@ describe("apps/api auth token & provider signature verification", () => {
   it("trusts an email from Microsoft only when Microsoft says who owns it", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     log.mockClear();
-    const verify = verifyWithIdentities;
+    const verify = (identities: unknown) => verifyWith(identities);
     const google = { provider: "google", identity_data: { email_verified: true } };
     const microsoft = (xms_edov?: unknown) => ({
       provider: "azure",
@@ -373,7 +362,7 @@ describe("apps/api auth token & provider signature verification", () => {
 
   it("trusts no email from a service that KYRON does not offer", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
-    const verify = verifyWithIdentities;
+    const verify = (identities: unknown) => verifyWith(identities);
     for (const provider of ["email", "google", "github"]) {
       expect(await verify([{ provider }])).toBe(true);
     }

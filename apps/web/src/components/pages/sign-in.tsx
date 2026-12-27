@@ -42,8 +42,9 @@ export function SignIn({
   installerUrl,
 }: PageProps & { hasSampleAccounts: boolean; installerUrl: string | null }) {
   const { supabase, drafts, setDraft, signIn, signInWith, signUp, isExpired } = workspace;
-  const [options, setOptions] = useState(ONLY_PASSWORD);
-  const [hasOptions, setHasOptions] = useState(true);
+  // Undefined while Supabase is asked, and null when it did not answer.
+  const [loaded, setLoaded] = useState<SignInOptions | null>();
+  const options = loaded ?? ONLY_PASSWORD;
   const [step, setStep] = useState<Step>("signIn");
   const [code, setCode] = useState("");
   const [proof, setProof] = useState<EmailProof | null>(null);
@@ -55,19 +56,13 @@ export function SignIn({
   const formRef = useRef<HTMLFormElement>(null);
   const shownStepRef = useRef(step);
 
-  const showOptions = (loaded: SignInOptions | null) => {
-    setHasOptions(loaded !== null);
-    if (loaded) setOptions(loaded);
-  };
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: showOptions only sets state.
   useEffect(() => {
     if (!supabase) return;
     let isCurrent = true;
     const problem = takeSignInProblem();
     if (problem) setError(problem);
-    void loadSignInOptions(supabase).then((loaded) => {
-      if (isCurrent) showOptions(loaded);
+    void loadSignInOptions(supabase).then((answer) => {
+      if (isCurrent) setLoaded(answer);
     });
     return () => {
       isCurrent = false;
@@ -98,7 +93,7 @@ export function SignIn({
     setNotice(null);
     setCode("");
     setPassword("");
-    if (next !== "password") setProof(null);
+    setProof(null);
   };
 
   /** Does what the button of this step says. Returns the problem, or null. */
@@ -290,14 +285,12 @@ export function SignIn({
           </form>
         )}
         {!hasForm && errorText}
-        {!hasOptions && (
+        {loaded === null && (
           <Notice
             tone="warning"
             title="ตรวจวิธีเข้าสู่ระบบอื่นไม่สำเร็จ"
             action={
-              <Button
-                onClick={() => supabase && void loadSignInOptions(supabase).then(showOptions)}
-              >
+              <Button onClick={() => supabase && void loadSignInOptions(supabase).then(setLoaded)}>
                 ลองใหม่
               </Button>
             }

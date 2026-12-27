@@ -141,6 +141,8 @@ INSERT INTO project_memberships (id, workspace_id, project_id, user_id, role)
 COMMIT;
 ```
 
+Owners and Maintainers add everybody else on the Team page, by email. KYRON sends no invitation, so tell the person which email to use.
+
 Each person also needs an account in Supabase Authentication with the same email. KYRON trusts that the email belongs to the person, so keep **Confirm email** on and turn public sign-ups off in the settings of Supabase Authentication.
 
 For password sign-in, set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` for the API and for the web app. The API then refuses the sample sign-in by email alone. Outside development the web app shows no sign-in form until both are set.
@@ -163,6 +165,35 @@ If it lists a KYRON object, look at the owner:
 
 - **The user in `DATABASE_URL`:** migration `0022` has not run on this database, or someone granted the rights again later. Run `bun run db:migrate`. If the object is still listed, revoke the rights by hand.
 - **Another user:** the migration skips objects of other users. Sign in as the owner and revoke the rights.
+
+### Background worker
+
+The worker is a second process beside the API. It works through the recorded changes (`outbox_events`), sends scheduling cards again when Discord did not take them, and refreshes the bound GitHub repositories. Without it nothing is lost: people can still send a card or sync a repository by hand, and the recorded changes wait.
+
+1. Run `bun run db:migrate` first. The worker needs migration `0024_background_jobs`.
+2. Give it the same `DATABASE_URL` as the API. For the cards also set `DISCORD_BOT_TOKEN`, and for GitHub `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY_PATH`, with the same values as the API. It needs no session secret. It cannot use the local demo database, which belongs to one process.
+3. Start it from the root of the repository. Bun also reads `apps/api/.env`:
+
+```bash
+bun run worker
+```
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `GITHUB_SYNC_INTERVAL_MINUTES` | `15` | How often each repository is refreshed, from 1 to 1440 |
+| `WORKER_HOST` and `WORKER_PORT` | `127.0.0.1` and `4001` | The address of the health page |
+
+`http://127.0.0.1:4001/health` answers `200`, or `503` while the worker cannot work through a queue, for example without its database. `failing` names those queues, and `database` when the queues cannot be counted. The page shows nothing of any project.
+
+A job that fails does not change the `200`, so watch the numbers of each queue too. `retrying` counts the jobs whose last try failed, and `failed` those that KYRON has given up on, or the repositories whose last refresh failed. If every waiting card is also in `retrying`, check `DISCORD_BOT_TOKEN`. `lagSeconds` is how long the oldest job has been due, so a value that keeps growing means that the worker does not keep up.
+
+You can run more than one worker: each job is claimed in the database. A failed job waits 1 minute, then 2, 4 and so on up to 64, and stops after 8 attempts. If a worker dies in the middle of a job, the next one takes the job over after a minute or two, and a repository after its usual interval. Stop a worker with Ctrl+C or `SIGTERM`: it finishes the job in hand, for up to 20 seconds.
+
+After the last attempt a person has to act:
+
+- **A card:** the organizer, an Owner or a Maintainer sends the cards of the request again with `POST /api/v1/projects/<project>/scheduling/requests/<request>/deliver`. A card then gets all its attempts back. The scheduling page has no button for this yet, but people can always answer there.
+- **A recorded change:** an Owner or Maintainer lists them with `GET /api/v1/projects/<project>/outbox/failed` and replays one with `POST /api/v1/projects/<project>/outbox/<id>/replay`. The web app has no page for this yet.
+- **A repository:** nothing. It is tried again after each interval, as an Owner or Maintainer of its project. The GitHub page shows that its data is old. The worker leaves out a project that has no Owner or Maintainer.
 
 ## 5. Desktop App (Windows)
 

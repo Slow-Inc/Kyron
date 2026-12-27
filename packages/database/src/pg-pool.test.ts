@@ -1,9 +1,11 @@
+import { once } from "node:events";
 import { readFile } from "node:fs/promises";
+import { type AddressInfo, createServer, type Socket } from "node:net";
 import { PGlite } from "@electric-sql/pglite";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { resolveUserByIdentity } from "./access.ts";
 import { applyMigrations, withUserContext } from "./migrate.ts";
-import { requiresRemoteSsl, resolveSslConfig } from "./pg-pool.ts";
+import { createPostgresPoolExecutor, requiresRemoteSsl, resolveSslConfig } from "./pg-pool.ts";
 
 describe("Supabase PostgreSQL pool & idempotent migrations", () => {
   it("enables verified TLS by default for remote Supabase hosts and honors localhost/opt-out modes", () => {
@@ -26,7 +28,7 @@ describe("Supabase PostgreSQL pool & idempotent migrations", () => {
     const db = new PGlite();
     try {
       const firstRun = await applyMigrations(db);
-      expect(firstRun.length).toBe(23);
+      expect(firstRun.length).toBe(24);
       const secondRun = await applyMigrations(db);
       expect(secondRun).toEqual([]);
 
@@ -60,6 +62,7 @@ describe("Supabase PostgreSQL pool & idempotent migrations", () => {
         "0021_discord_links",
         "0022_supabase_public_roles",
         "0023_booking_account",
+        "0024_background_jobs",
       ]);
       expect(await decisionPolicies()).toEqual([
         "decisions_insert",
@@ -70,6 +73,55 @@ describe("Supabase PostgreSQL pool & idempotent migrations", () => {
       expect(await applyMigrations(db)).toEqual([]);
     } finally {
       await db.close();
+    }
+  });
+});
+
+describe("a connection that the server closes", () => {
+  it("is replaced, and does not stop the process", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const message = (type: string, body: Buffer) => {
+      const length = Buffer.alloc(4);
+      length.writeInt32BE(body.length + 4);
+      return Buffer.concat([Buffer.from(type), length, body]);
+    };
+    const ready = message("Z", Buffer.from("I"));
+    const sockets: Socket[] = [];
+    // Speaks just enough of the protocol of PostgreSQL to sign in and to answer a query.
+    const server = createServer((socket) => {
+      sockets.push(socket);
+      socket.once("data", () => {
+        socket.write(Buffer.concat([message("R", Buffer.alloc(4)), ready]));
+        socket.on("data", (query) => {
+          if (query[0] === "Q".charCodeAt(0)) {
+            socket.write(Buffer.concat([message("C", Buffer.from("SELECT 0\0")), ready]));
+          }
+        });
+      });
+    }).listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const { port } = server.address() as AddressInfo;
+    const db = createPostgresPoolExecutor(`postgres://user@127.0.0.1:${port}/db`);
+    try {
+      await db.query("SELECT");
+      sockets[0]?.destroy();
+      await vi.waitFor(() => expect(console.error).toHaveBeenCalledOnce());
+      await db.query("SELECT");
+
+      // One that is in use, but between two queries.
+      const connection = await db.connect?.();
+      sockets[1]?.destroy();
+      await vi.waitFor(() => expect(console.error).toHaveBeenCalledTimes(2));
+      connection?.release();
+      await db.query("SELECT");
+      expect(sockets).toHaveLength(3);
+      // The message can hold the address of the database, so only the name is logged.
+      const logged = ["A database connection ended: Error"];
+      expect(vi.mocked(console.error).mock.calls).toEqual([logged, logged]);
+    } finally {
+      await db.close();
+      server.close();
+      vi.restoreAllMocks();
     }
   });
 });

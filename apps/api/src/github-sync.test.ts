@@ -5,6 +5,7 @@ import {
   applyMigrations,
   type GitHubActivitySourceRecord,
   type GitHubSyncSource,
+  syncGitHubRepository,
 } from "@kyron/database";
 import { describe, expect, it, vi } from "vitest";
 import { buildApp } from "./app.ts";
@@ -424,5 +425,70 @@ describe("P2-02 (#33): Paginated GitHub bootstrap sync, freshness metadata, and 
       await app.close();
       await db.close();
     }
+  });
+});
+
+describe("two syncs of one repository at the same time (#108)", () => {
+  /** Starts a sync, runs another one from start to end meanwhile, and lets the first one go on. */
+  async function overlap(older: GitHubSyncSource["fetchPage"], newer: () => void) {
+    const db = await createSeededDb();
+    await db.exec(`
+      INSERT INTO github_repo_bindings
+        (id, workspace_id, project_id, installation_id, repository_id, full_name)
+      VALUES ('b-1', 'ws-1', 'proj-alpha', 'i-1', 'repo-1', 'Slow-Inc/Kyron')`);
+    const sync = (fetchPage: GitHubSyncSource["fetchPage"]) =>
+      syncGitHubRepository(db, "user-lead", "proj-alpha", "repo-1", {
+        fetchPage: async (binding, kind, page) =>
+          kind === "pr" ? fetchPage(binding, kind, page) : { items: [], nextPage: null },
+      });
+    const readCursor = async () =>
+      (
+        await db.query(
+          "SELECT status, next_page, last_error FROM github_sync_cursors WHERE kind = 'pr'",
+        )
+      ).rows[0];
+    const seen: unknown[] = [];
+    let isFirstPage = true;
+    const result = await sync(async (binding, kind, page) => {
+      if (isFirstPage) {
+        isFirstPage = false;
+        await sync(async () => {
+          newer();
+          return { items: [], nextPage: null };
+        });
+      }
+      seen.push(await readCursor());
+      return older(binding, kind, page);
+    });
+    seen.push(await readCursor());
+    await db.close();
+    return { result, seen };
+  }
+
+  it("keeps the finished state of the newer one when the older one fails", async () => {
+    const { result, seen } = await overlap(
+      async () => {
+        throw new Error("Down");
+      },
+      () => {},
+    );
+    expect(result.status).toBe("stale");
+    const fresh = { status: "fresh", next_page: 1, last_error: null };
+    expect(seen).toEqual([fresh, fresh]);
+  });
+
+  it("keeps the failure of the newer one, and saves what the older one read", async () => {
+    const { result, seen } = await overlap(
+      async (_binding, _kind, page) => ({
+        items: FIXTURE_PAGES.pr[page - 1] ?? [],
+        nextPage: page === 1 ? 2 : null,
+      }),
+      () => {
+        throw new Error("Down");
+      },
+    );
+    expect(result.syncedItems).toBe(2);
+    const stale = { status: "stale", next_page: 1, last_error: "Error" };
+    expect(seen).toEqual([stale, stale, stale]);
   });
 });

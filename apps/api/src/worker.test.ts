@@ -432,6 +432,19 @@ describe("the cards of the worker", () => {
     expect(await deliverDueSchedulingCard(db, works)).toEqual({ delivered: 1, failed: 0 });
   });
 
+  it("counts a try by hand that failed, and the wait grows with it", async () => {
+    await propose();
+    await db.exec("UPDATE scheduling_deliveries SET attempts = 3");
+    await deliverPendingSchedulingCards(db, "user-lead", "proj-alpha", broken);
+    expect(await readCard()).toMatchObject({ status: "failed", attempts: 4 });
+    const { rows } = await db.query<{ wait: number }>(
+      `SELECT extract(epoch FROM next_attempt_at - now())::int AS wait FROM scheduling_deliveries`,
+    );
+    // 8 minutes, up to a fifth longer.
+    expect(rows[0]?.wait).toBeGreaterThan(7 * 60);
+    expect(rows[0]?.wait).toBeLessThan(10 * 60);
+  });
+
   it("does not read a card for somebody who left the project", async () => {
     await propose();
     await endWaits();

@@ -1,4 +1,5 @@
--- Stop every worker first, and this version of the API, which needs these columns to send a card.
+-- Stop every worker first, and this version of the API, which needs these columns to send a card or
+-- read a repository.
 -- Failed events become pending again, because the old code does not know them.
 DROP FUNCTION IF EXISTS kyron_background_job_status();
 DROP FUNCTION IF EXISTS kyron_claim_due_repository(integer);
@@ -95,6 +96,7 @@ DROP INDEX IF EXISTS outbox_events_open;
 
 UPDATE outbox_events SET status = 'pending' WHERE status = 'failed';
 
+ALTER TABLE github_sync_cursors DROP COLUMN IF EXISTS claim_id;
 ALTER TABLE github_repo_bindings DROP COLUMN IF EXISTS next_sync_at;
 ALTER TABLE scheduling_deliveries
   DROP COLUMN IF EXISTS claimed_until,

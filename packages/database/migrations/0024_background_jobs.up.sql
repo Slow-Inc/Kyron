@@ -16,6 +16,9 @@ ALTER TABLE scheduling_deliveries
 ALTER TABLE github_repo_bindings
   ADD COLUMN IF NOT EXISTS next_sync_at timestamptz NOT NULL DEFAULT now();
 
+-- The sync that started last. Only that one may record how far it came.
+ALTER TABLE github_sync_cursors ADD COLUMN IF NOT EXISTS claim_id uuid;
+
 CREATE INDEX IF NOT EXISTS outbox_events_open ON outbox_events (next_attempt_at)
   WHERE status <> 'delivered';
 CREATE INDEX IF NOT EXISTS scheduling_deliveries_open ON scheduling_deliveries (next_attempt_at)

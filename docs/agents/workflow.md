@@ -11,7 +11,7 @@ When planning or implementing a feature, follow this order:
 2. **`/grill-with-docs`** — challenge the plan against existing ADRs in `docs/adr/`.
 3. **Survey the change sites** — enumerate every place the change touches, before the plan exists (see the skill). Check adjacent issues for an inventory someone already built.
 4. **`/to-prd`** — create a PRD from the grilled plan (one PRD per epic), carrying the survey as its change inventory.
-5. **`/to-issues`** — break the PRD into GitHub issues on `Slow-Inc/Team-Knowledge` with triage labels (one issue per deliverable).
+5. **`/to-issues`** — break the PRD into GitHub issues on `Slow-Inc/Kyron` with triage labels (one issue per deliverable).
 6. **`/tdd`** — implement test-first, then make the tests pass.
 
 Hard ordering: **PRD → issues → PR**. Never open a PR without a referenced issue. `check-issue-ref` enforces it in CI (`t4-verify.yml` → `guards`) and in the local pre-push hook. In CI the checkout is detached, so the guard falls back to a `#<n>` in a commit message or the PR body — put the reference there, not only in the branch name.
@@ -120,7 +120,7 @@ Run it as **the only command in the tool call**, with plain `gh` (no path, no ca
 ### The review → fix loop
 
 1. **Push.** OpenCode reviews the new head. Wait for it: `gh pr checks <n> --watch`.
-2. **Read the latest review at the current head:** `gh api repos/Slow-Inc/Team-Knowledge/pulls/<n>/reviews`, author `opencode-agent[bot]`, `commit_id` = head SHA. Read its summary, its last line `Verdict: <n> blocker, <n> major`, and its inline threads. A finding can live only in the summary, because inline comments are capped at 15.
+2. **Read the latest review at the current head:** `gh api repos/Slow-Inc/Kyron/pulls/<n>/reviews`, author `opencode-agent[bot]`, `commit_id` = head SHA. Read its summary, its last line `Verdict: <n> blocker, <n> major`, and its inline threads. A finding can live only in the summary, because inline comments are capped at 15.
 3. **Handle every blocker and major finding.** Fix it if it is valid; otherwise reply on its thread with the reason. Then **resolve the thread**. `[minor]` and `[nit]` threads do not block; handle them if they are worth it. A resolved blocker/major thread passes only with a reply, or when it is outdated because the fix changed its line. Thread ids come from `pullRequest.reviewThreads { id isResolved }` in GraphQL; resolve with `gh api graphql -f query='mutation{resolveReviewThread(input:{threadId:"<id>"}){thread{isResolved}}}'`.
 4. **If you pushed a fix, go back to step 1.** The new head needs its own review with `Verdict: 0 blocker, 0 major`. Threads from older rounds still count.
 5. **Merge only when the gate passes**, with the command above. On a risk-path PR, re-post the independent-review comment after each push, naming the new head.
@@ -184,7 +184,7 @@ With the gate on, `code-review=ran` and `scrutinize=ran` mean OpenCode reviewed 
 2. **`/grill-with-docs`** — ท้าทายแผนกับ ADR ที่มีอยู่ใน `docs/adr/`
 3. **Survey change sites** — ระบุทุกจุดที่การเปลี่ยนแปลงแตะถึง ก่อนที่แผนจะถูกเขียน (ดูใน skill) และเช็ก issue ข้างเคียงว่ามีคนทำ inventory ไว้แล้วหรือยัง
 4. **`/to-prd`** — สร้าง PRD จากแผนที่ grill แล้ว (หนึ่ง PRD ต่อหนึ่ง epic) พร้อมพา survey ไปเป็น change inventory
-5. **`/to-issues`** — แตก PRD เป็น GitHub issues บน `Slow-Inc/Team-Knowledge` พร้อม triage label (หนึ่ง issue ต่อหนึ่ง deliverable)
+5. **`/to-issues`** — แตก PRD เป็น GitHub issues บน `Slow-Inc/Kyron` พร้อม triage label (หนึ่ง issue ต่อหนึ่ง deliverable)
 6. **`/tdd`** — implement แบบ test-first แล้วทำให้ test ผ่าน
 
 ลำดับบังคับ: **PRD → issues → PR** ห้ามเปิด PR ที่ไม่อ้างอิง issue · `check-issue-ref` บังคับเรื่องนี้ใน CI (`t4-verify.yml` → job `guards`) และใน pre-push hook ที่รันบนเครื่อง · ใน CI checkout อยู่ในสถานะ detached guard จึงถอยไปอ่าน `#<n>` จาก commit message หรือ PR body — ใส่ reference ไว้ที่นั่น ไม่ใช่แค่ในชื่อ branch
@@ -293,7 +293,7 @@ gh pr merge <number|PR URL> --squash --match-head-commit <head sha>
 ### Loop review → แก้
 
 1. **Push** แล้ว OpenCode จะ review head ใหม่ รอด้วย `gh pr checks <n> --watch`
-2. **อ่าน review ล่าสุดที่ head ปัจจุบัน:** `gh api repos/Slow-Inc/Team-Knowledge/pulls/<n>/reviews` ผู้เขียน `opencode-agent[bot]` และ `commit_id` = head SHA อ่าน summary บรรทัดสุดท้าย `Verdict: <n> blocker, <n> major` และ inline thread ทั้งหมด ข้อที่พบอาจอยู่แค่ใน summary เพราะ inline comment มีเพดาน 15 ข้อ
+2. **อ่าน review ล่าสุดที่ head ปัจจุบัน:** `gh api repos/Slow-Inc/Kyron/pulls/<n>/reviews` ผู้เขียน `opencode-agent[bot]` และ `commit_id` = head SHA อ่าน summary บรรทัดสุดท้าย `Verdict: <n> blocker, <n> major` และ inline thread ทั้งหมด ข้อที่พบอาจอยู่แค่ใน summary เพราะ inline comment มีเพดาน 15 ข้อ
 3. **จัดการทุกข้อที่เป็น blocker และ major** ถ้าถูกต้องให้แก้ ถ้าไม่แก้ให้ตอบใน thread พร้อมเหตุผล แล้ว **resolve thread** thread `[minor]` และ `[nit]` ไม่ block จะจัดการก็ต่อเมื่อเห็นว่าคุ้ม thread blocker/major ที่ resolve แล้วจะผ่านก็ต่อเมื่อมีคำตอบ หรือเป็น outdated เพราะการแก้เปลี่ยนบรรทัดนั้น id ของ thread มาจาก `pullRequest.reviewThreads { id isResolved }` ใน GraphQL และ resolve ด้วย `gh api graphql -f query='mutation{resolveReviewThread(input:{threadId:"<id>"}){thread{isResolved}}}'`
 4. **ถ้า push การแก้ ให้กลับไปข้อ 1** head ใหม่ต้องมี review ของตัวเองที่ได้ `Verdict: 0 blocker, 0 major` และ thread จากรอบก่อนยังนับอยู่
 5. **merge เมื่อ gate ผ่านเท่านั้น** ด้วยคำสั่งข้างบน ถ้า PR แตะ risk path ให้โพสต์ comment independent-review ใหม่หลังทุกครั้งที่ push โดยระบุ head ใหม่

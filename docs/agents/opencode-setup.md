@@ -8,7 +8,7 @@ Status: **LIVING** (2026-12-10). The checklist for finishing the OpenCode review
 ## 0. Prerequisites (owner)
 
 - An **OpenCode Go** subscription on the owner's OpenCode Console workspace. Free models are refused from CI with `429 FreeUsageLimitError`.
-- Admin rights on `Slow-Inc/Team-Knowledge`, and `gh` authenticated for it.
+- Admin rights on `Slow-Inc/Kyron`, and `gh` authenticated for it.
 
 ## 1. Install the OpenCode GitHub App (owner)
 
@@ -24,16 +24,16 @@ In **opencode.ai/console → Settings → Service accounts → Add**, choose **G
 
 | Name | Repository | Runs from | Permissions | Allowed IPs |
 |---|---|---|---|---|
-| `Team-Knowledge PR Review` | `Slow-Inc/Team-Knowledge` | **Pull requests** | Models · Request | blank (runner IPs vary) |
-| `Team-Knowledge Automation` | `Slow-Inc/Team-Knowledge` | **Branch** `main` | Models · Request | blank |
+| `Team-Knowledge PR Review` | `Slow-Inc/Kyron` | **Pull requests** | Models · Request | blank (runner IPs vary) |
+| `Team-Knowledge Automation` | `Slow-Inc/Kyron` | **Branch** `main` | Models · Request | blank |
 
-The Console pins each account to the repository ID (**1490569026**) and owner ID. Two accounts are needed because PR events present the OIDC subject `repo:Slow-Inc/Team-Knowledge:pull_request`, while `schedule`, `issue_comment`, `issues` and `workflow_dispatch` present `ref:refs/heads/main`.
+The Console pins each account to the repository ID (**1490569026**) and owner ID. Two accounts are needed because PR events present the OIDC subject `repo:Slow-Inc/Kyron:pull_request`, while `schedule`, `issue_comment`, `issues` and `workflow_dispatch` present `ref:refs/heads/main`.
 
 The Console then shows each account's **client ID** (`sk_…`). It is a credential ID, not a secret, but **never put it in a workflow file**: secret scanning misreads the prefix as a payment key. Store both as repo variables — these are variables, not secrets, for the same reason:
 
 ```sh
-gh variable set OPENCODE_PR_CLIENT_ID        --repo Slow-Inc/Team-Knowledge --body "<PR Review client ID>"
-gh variable set OPENCODE_AUTOMATION_CLIENT_ID --repo Slow-Inc/Team-Knowledge --body "<Automation client ID>"
+gh variable set OPENCODE_PR_CLIENT_ID        --repo Slow-Inc/Kyron --body "<PR Review client ID>"
+gh variable set OPENCODE_AUTOMATION_CLIENT_ID --repo Slow-Inc/Kyron --body "<Automation client ID>"
 ```
 
 **A private repo is not visible to the Console.** If the Console shows *"Private or not found"* and offers **Pin repository ID**, enter `1490569026`; otherwise the account is pinned to the owner only.
@@ -73,7 +73,7 @@ Troubleshooting table: the `xeno-skills` repository, `docs/agents/opencode-setup
 ## 0. สิ่งที่ต้องมีก่อน (owner)
 
 - subscription **OpenCode Go** บน workspace ของ owner ใน OpenCode Console — โมเดลฟรีถูกปฏิเสธจาก CI ด้วย `429 FreeUsageLimitError`
-- สิทธิ์ admin บน `Slow-Inc/Team-Knowledge` และ `gh` ที่ล็อกอินสำหรับ repo นี้แล้ว
+- สิทธิ์ admin บน `Slow-Inc/Kyron` และ `gh` ที่ล็อกอินสำหรับ repo นี้แล้ว
 
 ## 1. ติดตั้ง OpenCode GitHub App (owner)
 
@@ -89,16 +89,16 @@ App จะโพสต์ review ในชื่อ `opencode-agent[bot]`
 
 | Name | Repository | Runs from | Permissions | Allowed IPs |
 |---|---|---|---|---|
-| `Team-Knowledge PR Review` | `Slow-Inc/Team-Knowledge` | **Pull requests** | Models · Request | ว่าง (runner IP เปลี่ยนตลอด) |
-| `Team-Knowledge Automation` | `Slow-Inc/Team-Knowledge` | **Branch** `main` | Models · Request | ว่าง |
+| `Team-Knowledge PR Review` | `Slow-Inc/Kyron` | **Pull requests** | Models · Request | ว่าง (runner IP เปลี่ยนตลอด) |
+| `Team-Knowledge Automation` | `Slow-Inc/Kyron` | **Branch** `main` | Models · Request | ว่าง |
 
-Console จะ pin แต่ละ account กับ repository ID (**1490569026**) และ owner ID ที่มันแสดง ต้องมีสอง account เพราะ event ของ PR ส่ง OIDC subject `repo:Slow-Inc/Team-Knowledge:pull_request` ขณะที่ `schedule`, `issue_comment`, `issues` และ `workflow_dispatch` ส่ง `ref:refs/heads/main`
+Console จะ pin แต่ละ account กับ repository ID (**1490569026**) และ owner ID ที่มันแสดง ต้องมีสอง account เพราะ event ของ PR ส่ง OIDC subject `repo:Slow-Inc/Kyron:pull_request` ขณะที่ `schedule`, `issue_comment`, `issues` และ `workflow_dispatch` ส่ง `ref:refs/heads/main`
 
 จากนั้น Console จะแสดง **client ID** (`sk_…`) ของแต่ละ account มันเป็น credential ID ไม่ใช่ secret แต่ **ห้ามใส่ใน workflow file**: secret scanning จะเข้าใจผิดว่าเป็น payment key ให้เก็บทั้งสองเป็น repo variable — เป็น variable ไม่ใช่ secret ด้วยเหตุผลเดียวกัน:
 
 ```sh
-gh variable set OPENCODE_PR_CLIENT_ID        --repo Slow-Inc/Team-Knowledge --body "<PR Review client ID>"
-gh variable set OPENCODE_AUTOMATION_CLIENT_ID --repo Slow-Inc/Team-Knowledge --body "<Automation client ID>"
+gh variable set OPENCODE_PR_CLIENT_ID        --repo Slow-Inc/Kyron --body "<PR Review client ID>"
+gh variable set OPENCODE_AUTOMATION_CLIENT_ID --repo Slow-Inc/Kyron --body "<Automation client ID>"
 ```
 
 **private repo มองไม่เห็นจาก Console** ถ้า Console ขึ้น *"Private or not found"* และเสนอปุ่ม **Pin repository ID** ให้ใส่ `1490569026` ไม่อย่างนั้น account จะถูก pin ไว้ที่ owner อย่างเดียว

@@ -1,7 +1,7 @@
 <!-- lang:en -->
 # Triage Labels
 
-The skills speak in terms of five canonical triage roles. This file maps each role to the label string installed on `Slow-Inc/Team-Knowledge`, then applies the **T4 delta**: the Type and Severity groups and the Component labels that pocock's vocabulary does not carry.
+The skills speak in terms of five canonical triage roles. This file maps each role to the label string installed on `Slow-Inc/Kyron`, then applies the **T4 delta**: the Type and Severity groups and the Component labels that pocock's vocabulary does not carry.
 
 ## Canonical roles — names unchanged
 
@@ -87,7 +87,7 @@ The plan's future areas — `web`, `api`, `discord`, `worker`, `agent-runtime`, 
 
 # Triage Labels (ภาษาไทย)
 
-Skill ทั้งหลายพูดถึง triage role มาตรฐานห้าตัว ไฟล์นี้แมปแต่ละ role กับชื่อ label ที่ติดตั้งอยู่บน `Slow-Inc/Team-Knowledge` แล้วเติม **T4 delta**: กลุ่ม Type, Severity และ Component ที่ vocabulary ของ pocock ไม่มี
+Skill ทั้งหลายพูดถึง triage role มาตรฐานห้าตัว ไฟล์นี้แมปแต่ละ role กับชื่อ label ที่ติดตั้งอยู่บน `Slow-Inc/Kyron` แล้วเติม **T4 delta**: กลุ่ม Type, Severity และ Component ที่ vocabulary ของ pocock ไม่มี
 
 ## Role มาตรฐาน — ชื่อไม่เปลี่ยน
 

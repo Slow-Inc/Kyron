@@ -356,9 +356,11 @@ describe("adding people to a project by email (#139)", () => {
     expect(
       (await add("user-dev", { email: "later@example.com", role: "maintainer" })).statusCode,
     ).toBe(201);
-    expect((await add("user-lead", { email: "other@example.com", role: "owner" })).statusCode).toBe(
-      201,
-    );
+    const owner = await add("user-lead", { email: "other@example.com", role: "owner" });
+    expect(owner.statusCode).toBe(201);
+    const { userId, role } = owner.json().member;
+    expect(role).toBe("owner");
+    expect((await openProject(userId)).json().project.role).toBe("owner");
   });
 
   it("refuses what is not an email or a role", async () => {

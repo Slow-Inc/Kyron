@@ -49,26 +49,28 @@ export function TeamPage({ workspace, project, views }: ProjectPageProps) {
     <>
       <section className="space-y-3">
         <SectionTitle>สมาชิกโครงการ ({teamAdmin.members.length})</SectionTitle>
-        <AddForm
-          workspace={workspace}
-          name="member"
-          label="เพิ่มสมาชิก"
-          hint="ระบบไม่ส่งอีเมลเชิญ กรุณาแจ้งให้เข้าสู่ระบบด้วยอีเมลนี้ เพิ่มไว้ก่อนที่จะมีบัญชีก็ได้"
-          start={{ role: "member" }}
-          fields={({ text, choose }) => (
-            <>
-              {text("email", "อีเมล", { type: "email", required: true })}
-              {choose("role", "บทบาท", roleChoices, { required: true })}
-            </>
-          )}
-          toRequest={({ email = "", role }) => ({ path: "team/members", body: { email, role } })}
-          saved="เพิ่มสมาชิกแล้ว"
-          reasons={{
-            400: "อีเมลนี้ไม่ถูกต้อง กรุณาตรวจแล้วลองใหม่",
-            403: "บัญชีนี้ไม่มีสิทธิ์เพิ่มสมาชิกด้วยบทบาทนี้",
-            409: "อีเมลนี้อยู่ในโครงการแล้ว ถ้าต้องการเปลี่ยนบทบาท ให้เลือกบทบาทใหม่ในรายชื่อ",
-          }}
-        />
+        {isManager && (
+          <AddForm
+            workspace={workspace}
+            name="member"
+            label="เพิ่มสมาชิก"
+            hint="ระบบไม่ส่งอีเมลเชิญ กรุณาแจ้งให้เข้าสู่ระบบด้วยอีเมลนี้ เพิ่มไว้ก่อนที่จะมีบัญชีก็ได้"
+            start={{ role: "member" }}
+            fields={({ text, choose }) => (
+              <>
+                {text("email", "อีเมล", { type: "email", required: true })}
+                {choose("role", "บทบาท", roleChoices, { required: true })}
+              </>
+            )}
+            toRequest={({ email = "", role }) => ({ path: "team/members", body: { email, role } })}
+            saved="เพิ่มสมาชิกแล้ว"
+            reasons={{
+              400: "อีเมลนี้ไม่ถูกต้อง กรุณาตรวจแล้วลองใหม่",
+              403: "บัญชีนี้ไม่มีสิทธิ์เพิ่มสมาชิกด้วยบทบาทนี้",
+              409: "อีเมลนี้อยู่ในโครงการแล้ว ถ้าต้องการเปลี่ยนบทบาท ให้เลือกบทบาทใหม่ในรายชื่อ",
+            }}
+          />
+        )}
         <PanelList>
           {teamAdmin.members.map((member) => (
             <li

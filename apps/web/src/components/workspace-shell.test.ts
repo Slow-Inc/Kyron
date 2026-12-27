@@ -717,6 +717,15 @@ describe("adding data", () => {
     }
   });
 
+  it("offers no form to a member, even when the API sends the list of the team", async () => {
+    const project = { ...PROJECT, role: "member" };
+    api["GET /projects"] = { projects: [project] };
+    api["GET /projects/p1"] = { project };
+    await signIn("team");
+    expect(main().textContent).toContain("สมาชิกโครงการ (");
+    expect(main().querySelector("[data-add-button], form")).toBeNull();
+  });
+
   it("offers the owner role to owners only", async () => {
     for (const role of ["owner", "maintainer"]) {
       const project = { ...PROJECT, role };

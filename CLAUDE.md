@@ -62,7 +62,7 @@ apps/                     # api, web, desktop
 packages/                 # config, contracts, database, mcp-tools, opencode-client
 spikes/                   # Phase 0 spikes และชุดทดสอบ
 scripts/                  # utility scripts ของ repo
-tests/                    # CI guard unit tests (tests/ci)
+tests/                    # ชุดทดสอบระดับ repo และ CI guard unit tests (tests/ci)
 docs/
 ├── OPEN-WORK-LEDGER.md   # งานที่ยังเปิดอยู่
 ├── PoC.md                # ขอบเขตต้นฉบับ

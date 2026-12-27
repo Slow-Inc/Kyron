@@ -34,7 +34,7 @@ const OUTBOX_RULES: Record<`${AuditEntityType}.${AuditAction}`, "acknowledge"> =
 
 async function handleOutboxEvent({ id, topic }: ClaimedOutboxEvent): Promise<void> {
   if (Object.hasOwn(OUTBOX_RULES, topic)) return;
-  console.error(`Worker outbox: no rule for the topic of ${id}`);
+  console.error(`Worker outbox: no rule for the topic ${topic} of ${id}`);
   throw new FinalDeliveryError("This version of KYRON has no rule for the topic");
 }
 
@@ -129,10 +129,13 @@ export function startWorker({ db, cards, github, pauseMs = 5_000 }: WorkerOption
         queues: known.filter(({ queue }) => !isOff[queue]),
       };
     },
-    /** Takes no more work and waits for the job in hand. */
-    async stop(): Promise<void> {
+    /**
+     * Takes no more work and waits for the job in hand. A sync of a large repository can take
+     * longer, and the next worker goes on from its last page.
+     */
+    async stop(withinMs = 20_000): Promise<void> {
       stopping.abort();
-      await Promise.all(queues);
+      await Promise.race([Promise.all(queues), sleep(withinMs, null, { ref: false })]);
     },
   };
 }

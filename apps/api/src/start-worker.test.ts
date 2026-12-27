@@ -1,21 +1,12 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { type AddressInfo, createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { findFreePort } from "./find-free-port.ts";
 
 // npm for Windows starts Bun with a script, which `spawn` cannot run. Bun tells where it is itself.
 const runner = process.env.npm_execpath;
 const bun = runner && /bunx?(\.exe)?$/.test(runner) ? runner.replace(/bunx/, "bun") : "bun";
-
-async function findFreePort(): Promise<number> {
-  const server = createServer().listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const { port } = server.address() as AddressInfo;
-  server.close();
-  await once(server, "close");
-  return port;
-}
 
 const running: { stop: () => Promise<unknown> }[] = [];
 
@@ -37,8 +28,8 @@ function run(settings: Record<string, string>) {
     });
   }
   const ended = once(child, "close").then(([code]) => code as number | null);
-  const stop = () => {
-    child.kill("SIGTERM");
+  const stop = (signal: NodeJS.Signals = "SIGTERM") => {
+    child.kill(signal);
     return ended;
   };
   running.push({ stop });
@@ -77,6 +68,13 @@ describe("the program of the worker", () => {
     if (process.platform !== "win32") expect(code).toBe(0);
     await expect(read()).rejects.toThrow();
     expect(worker.readOutput()).not.toContain("hidden-password");
+  });
+
+  // Windows has no signals.
+  it.skipIf(process.platform === "win32")("also stops on Ctrl+C", async () => {
+    const worker = run({ WORKER_PORT: `${await findFreePort()}` });
+    await vi.waitFor(() => expect(worker.readOutput()).toContain("/health"), { timeout: 15_000 });
+    expect(await worker.stop("SIGINT")).toBe(0);
   });
 
   it("names the worker when a setting is wrong", async () => {

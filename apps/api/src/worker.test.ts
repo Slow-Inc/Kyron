@@ -1,4 +1,5 @@
 import { once } from "node:events";
+import { readFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { PGlite } from "@electric-sql/pglite";
 import { parseApiConfig } from "@kyron/config";
@@ -110,11 +111,13 @@ const fail = async () => {
 describe("the outbox of the worker", () => {
   it("acknowledges what KYRON records, and reports a topic without a rule", async () => {
     await addEvent("known", "task.updated");
-    await addEvent("unknown", "constructor");
+    await addEvent("out-9", "constructor");
     const worker = start();
     await vi.waitFor(async () => expect((await readEvent("known"))?.status).toBe("delivered"));
-    await vi.waitFor(async () => expect((await readEvent("unknown"))?.status).toBe("failed"));
-    expect(vi.mocked(console.error).mock.calls.join()).toContain("unknown");
+    await vi.waitFor(async () => expect((await readEvent("out-9"))?.status).toBe("failed"));
+    const log = vi.mocked(console.error).mock.calls.join();
+    expect(log).toContain("constructor");
+    expect(log).toContain("out-9");
     expect((await worker.readHealth()).queues).toEqual([
       { queue: "outbox", waiting: 0, lagSeconds: 0, failed: 1 },
     ]);
@@ -228,7 +231,7 @@ describe("the cards of the worker", () => {
       )
     ).rows[0];
 
-  async function propose() {
+  async function propose(channel: "discord_card" | "web_inbox" = "discord_card") {
     sent.length = 0;
     const request = await createSchedulingRequest(db, "user-lead", "proj-alpha", {
       title: "Security review",
@@ -237,7 +240,7 @@ describe("the cards of the worker", () => {
       participantIds: ["user-dev"],
       expiresAt: "2099-12-21T00:00:00.000Z",
     });
-    await enqueueSchedulingDeliveries(db, "user-lead", "proj-alpha", request.id, ["discord_card"]);
+    await enqueueSchedulingDeliveries(db, "user-lead", "proj-alpha", request.id, [channel]);
     return request.id;
   }
 
@@ -337,6 +340,12 @@ describe("the cards of the worker", () => {
     await endWaits();
     expect(await deliverDueSchedulingCard(db, works)).toEqual({ delivered: 0, failed: 0 });
     expect(await readCard()).toMatchObject({ attempts: 8, last_error: "Transport is down" });
+    expect(await readQueueStatus(db)).toContainEqual({
+      queue: "cards",
+      waiting: 0,
+      lagSeconds: 0,
+      failed: 1,
+    });
     await deliverPendingSchedulingCards(db, "user-lead", "proj-alpha", broken);
     expect(await readCard()).toMatchObject({ attempts: 1 });
     await endWaits();
@@ -350,6 +359,15 @@ describe("the cards of the worker", () => {
     expect(await deliverDueSchedulingCard(db, works)).toEqual({ delivered: 0, failed: 1 });
     expect(sent).toEqual([]);
     expect(await readCard()).toMatchObject({ last_error: "The recipient left the project" });
+  });
+
+  it("needs no Discord for the inbox on the web", async () => {
+    const get = vi.spyOn(REST.prototype, "get").mockRejectedValue(new Error("Discord is down"));
+    await propose("web_inbox");
+    await endWaits();
+    const sender = createCardSender(db, "token");
+    expect(await deliverDueSchedulingCard(db, sender)).toEqual({ delivered: 1, failed: 0 });
+    expect(get).not.toHaveBeenCalled();
   });
 
   it("tries again later when the bot cannot sign in", async () => {
@@ -560,7 +578,35 @@ describe("the worker as a process", () => {
     expect(cursors.rows).toHaveLength(3);
   });
 
+  it("does not wait for a job that hangs", async () => {
+    await addEvent("out-1", "task.updated");
+    const query = db.query.bind(db);
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let isHanging = false;
+    vi.spyOn(db, "query").mockImplementation(async (sql, ...rest) => {
+      if (sql.includes("kyron_claim_pending_outbox")) {
+        isHanging = true;
+        await gate;
+      }
+      return query(sql, ...rest);
+    });
+    const worker = start();
+    await vi.waitFor(() => expect(isHanging).toBe(true));
+    await worker.stop(50);
+    release();
+  });
+
   it("can take its migration back", async () => {
+    await addEvent("out-1", "task.updated");
+    await db.exec(`UPDATE outbox_events SET status = 'failed', payload = '{"title":"Old"}'`);
+    const down = "../../../packages/database/migrations/0024_background_jobs.down.sql";
+    await db.exec(await readFile(new URL(down, import.meta.url), "utf8"));
+    const claimed = await db.query("SELECT * FROM kyron_claim_pending_outbox(60)");
+    expect(claimed.rows).toMatchObject([{ id: "out-1", payload: { title: "Old" } }]);
+
     await rollbackMigrations(db);
     expect(await applyMigrations(db)).toContain("0024_background_jobs");
   });

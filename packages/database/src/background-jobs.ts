@@ -8,6 +8,10 @@ import { type SqlExecutor, withUserContext } from "./migrate.ts";
 /**
  * Refreshes the repository that has waited longest, as a manager of its project. Null when none is
  * due. A failure only affects this repository, which is due again after the interval.
+ *
+ * Unlike the other jobs this one has no lease. When a sync takes longer than the interval, another
+ * worker can read the same repository beside it. That costs requests and nothing else: both save the
+ * same items, and an older version never replaces a newer one.
  */
 export async function syncDueRepository(
   db: SqlExecutor,

@@ -30,10 +30,13 @@ describe("@kyron/config", () => {
       GITHUB_SYNC_INTERVAL_MINUTES: 15,
     });
     expect(() => parseWorkerConfig({})).toThrow(/DATABASE_URL: is required/);
+    expect(() => parseWorkerConfig({ DATABASE_URL: "" })).toThrow(/DATABASE_URL/);
     for (const wrong of [
       { GITHUB_SYNC_INTERVAL_MINUTES: "0" },
+      { GITHUB_SYNC_INTERVAL_MINUTES: "1441" },
       { WORKER_PORT: "70000" },
       { GITHUB_APP_ID: "12" },
+      { GITHUB_APP_PRIVATE_KEY_PATH: "key.pem" },
     ]) {
       expect(() => parseWorkerConfig({ DATABASE_URL, ...wrong })).toThrow(ConfigError);
     }

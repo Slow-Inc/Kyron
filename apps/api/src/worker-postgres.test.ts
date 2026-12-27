@@ -1,7 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import {
@@ -16,6 +15,7 @@ import {
   syncDueRepository,
 } from "@kyron/database";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { findFreePort } from "./find-free-port.ts";
 
 /** PGlite runs one query at a time, so only a PostgreSQL server can show that claims are safe. */
 function findPostgres(): string | undefined {
@@ -25,15 +25,6 @@ function findPostgres(): string | undefined {
   return [...installed, ...(process.env.PATH ?? "").split(delimiter)].find((folder) =>
     existsSync(join(folder, isWindows ? "initdb.exe" : "initdb")),
   );
-}
-
-async function findFreePort(): Promise<number> {
-  const server = createServer().listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const address = server.address();
-  server.close();
-  if (!address || typeof address === "string") throw new Error("No free port");
-  return address.port;
 }
 
 const bin = findPostgres();

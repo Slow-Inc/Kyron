@@ -92,7 +92,7 @@ describe("P1-04a (#29): Scoped features, tasks, 1-level subtasks, version confli
 
       const viewerDeleteFeatRes = await app.inject({
         method: "DELETE",
-        url: `/api/v1/projects/proj-alpha/features/${feature.id}`,
+        url: `/api/v1/projects/proj-alpha/features/${feature.id}?version=1&tasks=1`,
         headers: { authorization: `Bearer ${viewerToken}` },
       });
       expect(viewerDeleteFeatRes.statusCode).toBe(403);
@@ -190,7 +190,7 @@ describe("P1-04a (#29): Scoped features, tasks, 1-level subtasks, version confli
 
       const viewerDeleteTaskRes = await app.inject({
         method: "DELETE",
-        url: `/api/v1/projects/proj-alpha/tasks/${subTask.id}`,
+        url: `/api/v1/projects/proj-alpha/tasks/${subTask.id}?version=2&tasks=0`,
         headers: { authorization: `Bearer ${viewerToken}` },
       });
       expect(viewerDeleteTaskRes.statusCode).toBe(403);
@@ -206,14 +206,14 @@ describe("P1-04a (#29): Scoped features, tasks, 1-level subtasks, version confli
       // 9. Delete subtask, then delete feature (cascades remaining tasks cleanly).
       const delTask = await app.inject({
         method: "DELETE",
-        url: `/api/v1/projects/proj-alpha/tasks/${subTask.id}`,
+        url: `/api/v1/projects/proj-alpha/tasks/${subTask.id}?version=2&tasks=0`,
         headers: { authorization: `Bearer ${leadToken}` },
       });
       expect(delTask.statusCode).toBe(200);
 
       const delFeat = await app.inject({
         method: "DELETE",
-        url: `/api/v1/projects/proj-alpha/features/${feature.id}`,
+        url: `/api/v1/projects/proj-alpha/features/${feature.id}?version=2&tasks=1`,
         headers: { authorization: `Bearer ${leadToken}` },
       });
       expect(delFeat.statusCode).toBe(200);

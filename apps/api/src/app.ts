@@ -11,6 +11,8 @@ import {
   CreateMeetingSessionRequestSchema,
   CreateSchedulingRequestSchema,
   CreateTaskRequestSchema,
+  DeleteItemQuerySchema,
+  DeleteWorkItemQuerySchema,
   DeliverSchedulingCardsRequestSchema,
   DraftMeetingMinutesRequestSchema,
   FinalizeMeetingTracksRequestSchema,
@@ -517,11 +519,14 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     const { projectId, featureId } = request.params as { projectId?: string; featureId?: string };
     if (!projectId || !featureId)
       return reply.code(400).send({ error: "Missing route parameters" });
+    const seen = DeleteWorkItemQuerySchema.safeParse(request.query);
+    if (!seen.success) return reply.code(400).send({ error: "Invalid version or tasks" });
     try {
-      const deleted = await deleteFeature(db, actor.userId, projectId, featureId);
+      const deleted = await deleteFeature(db, actor.userId, projectId, featureId, seen.data);
       if (!deleted) return reply.code(404).send({ error: "Feature not found" });
       return { deleted: true };
     } catch (error) {
+      if (error instanceof ConflictError) return reply.code(409).send({ error: error.message });
       if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
       throw error;
     }
@@ -585,11 +590,14 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId, taskId } = request.params as { projectId?: string; taskId?: string };
     if (!projectId || !taskId) return reply.code(400).send({ error: "Missing route parameters" });
+    const seen = DeleteWorkItemQuerySchema.safeParse(request.query);
+    if (!seen.success) return reply.code(400).send({ error: "Invalid version or tasks" });
     try {
-      const deleted = await deleteTask(db, actor.userId, projectId, taskId);
+      const deleted = await deleteTask(db, actor.userId, projectId, taskId, seen.data);
       if (!deleted) return reply.code(404).send({ error: "Task not found" });
       return { deleted: true };
     } catch (error) {
+      if (error instanceof ConflictError) return reply.code(409).send({ error: error.message });
       if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
       throw error;
     }
@@ -670,11 +678,14 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
     if (!actor) return reply.code(401).send({ error: "Authentication required" });
     const { projectId, planId } = request.params as { projectId?: string; planId?: string };
     if (!projectId || !planId) return reply.code(400).send({ error: "Missing route parameters" });
+    const seen = DeleteItemQuerySchema.safeParse(request.query);
+    if (!seen.success) return reply.code(400).send({ error: "Invalid version" });
     try {
-      const deleted = await deleteApiPlan(db, actor.userId, projectId, planId);
+      const deleted = await deleteApiPlan(db, actor.userId, projectId, planId, seen.data);
       if (!deleted) return reply.code(404).send({ error: "API plan not found" });
       return { deleted: true };
     } catch (error) {
+      if (error instanceof ConflictError) return reply.code(409).send({ error: error.message });
       if (error instanceof AccessDeniedError) return reply.code(403).send({ error: error.message });
       throw error;
     }

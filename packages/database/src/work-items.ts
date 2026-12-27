@@ -2,8 +2,10 @@ import { randomUUID } from "node:crypto";
 import {
   type CreateFeatureRequest,
   type CreateTaskRequest,
+  type DeleteWorkItemQuery,
   type Feature,
   FeatureSchema,
+  STALE_ITEM,
   type Task,
   TaskSchema,
   type UpdateFeatureRequest,
@@ -14,6 +16,8 @@ import { recordAuditAndOutbox } from "./audit-outbox.ts";
 import { type SqlExecutor, withUserContext } from "./migrate.ts";
 import {
   assertActiveProjectOwner,
+  assertSeen,
+  lockProject,
   requireProjectEditor,
   requireProjectWorkspace,
 } from "./project-helpers.ts";
@@ -157,11 +161,12 @@ export async function updateFeature(
       const current = existing.rows[0];
       if (!current) throw new AccessDeniedError("Feature not found in project");
       if (current.version !== input.version) {
-        throw new ConflictError("Stale feature version");
+        throw new ConflictError(`${STALE_ITEM} feature version`);
       }
 
       const nextOwnerId = input.ownerId !== undefined ? input.ownerId : current.owner_id;
-      await assertActiveProjectOwner(tx, projectId, nextOwnerId);
+      // An owner who has left the project does not stop other changes.
+      await assertActiveProjectOwner(tx, projectId, input.ownerId);
 
       const updated = await tx.query<FeatureRow>(
         `UPDATE features
@@ -184,7 +189,7 @@ export async function updateFeature(
         ],
       );
       const row = updated.rows[0];
-      if (!row) throw new ConflictError("Stale feature version");
+      if (!row) throw new ConflictError(`${STALE_ITEM} feature version`);
       await recordAuditAndOutbox(tx, {
         eventId: `feature:${row.id}:v${row.version}:updated`,
         workspaceId,
@@ -212,16 +217,48 @@ export async function deleteFeature(
   userId: string,
   projectId: string,
   featureId: string,
+  seen: DeleteWorkItemQuery,
 ): Promise<boolean> {
   try {
     return await withUserContext(db, userId, async (tx) => {
-      await requireProjectWorkspace(tx, projectId);
+      const workspaceId = await requireProjectWorkspace(tx, projectId);
       await requireProjectEditor(tx, projectId);
-      const result = await tx.query<{ id: string }>(
-        `DELETE FROM features WHERE id = $1 AND project_id = $2 RETURNING id`,
+      await lockProject(tx, "work", projectId);
+      // First, because the database would delete them with the feature and leave no record.
+      const tasks = await tx.query<{ id: string; title: string }>(
+        `DELETE FROM tasks WHERE feature_id = $1 AND project_id = $2 RETURNING id, title`,
         [featureId, projectId],
       );
-      return result.rows.length > 0;
+      const result = await tx.query<{ title: string; version: number }>(
+        `DELETE FROM features WHERE id = $1 AND project_id = $2 RETURNING title, version`,
+        [featureId, projectId],
+      );
+      const row = result.rows[0];
+      if (!row) return false;
+      assertSeen(seen, row.version, tasks.rows.length);
+      await recordAuditAndOutbox(tx, {
+        eventId: `feature:${featureId}:deleted`,
+        workspaceId,
+        projectId,
+        actorUserId: userId,
+        entityType: "feature",
+        entityId: featureId,
+        action: "deleted",
+        payload: { title: row.title },
+      });
+      for (const task of tasks.rows) {
+        await recordAuditAndOutbox(tx, {
+          eventId: `task:${task.id}:deleted`,
+          workspaceId,
+          projectId,
+          actorUserId: userId,
+          entityType: "task",
+          entityId: task.id,
+          action: "deleted",
+          payload: { title: task.title, deletedWith: featureId },
+        });
+      }
+      return true;
     });
   } catch (error) {
     mapDbError(error);
@@ -256,6 +293,7 @@ export async function createTask(
     return await withUserContext(db, userId, async (tx) => {
       const workspaceId = await requireProjectWorkspace(tx, projectId);
       await requireProjectEditor(tx, projectId);
+      await lockProject(tx, "work", projectId);
       await assertActiveProjectOwner(tx, projectId, input.ownerId);
       const id = `task-${randomUUID()}`;
       const result = await tx.query<TaskRow>(
@@ -294,6 +332,8 @@ export async function updateTask(
     return await withUserContext(db, userId, async (tx) => {
       const workspaceId = await requireProjectWorkspace(tx, projectId);
       await requireProjectEditor(tx, projectId);
+      // Otherwise a subtask that is added meanwhile would stay behind in the old feature.
+      await lockProject(tx, "work", projectId);
       const existing = await tx.query<TaskRow>(
         `SELECT id, project_id, feature_id, parent_task_id, title, owner_id, status, weight, version
          FROM tasks
@@ -303,11 +343,12 @@ export async function updateTask(
       const current = existing.rows[0];
       if (!current) throw new AccessDeniedError("Task not found in project");
       if (current.version !== input.version) {
-        throw new ConflictError("Stale task version");
+        throw new ConflictError(`${STALE_ITEM} task version`);
       }
 
       const nextOwnerId = input.ownerId !== undefined ? input.ownerId : current.owner_id;
-      await assertActiveProjectOwner(tx, projectId, nextOwnerId);
+      // An owner who has left the project does not stop other changes.
+      await assertActiveProjectOwner(tx, projectId, input.ownerId);
 
       const updated = await tx.query<TaskRow>(
         `UPDATE tasks
@@ -315,37 +356,57 @@ export async function updateTask(
              owner_id = $2,
              status = $3,
              weight = $4,
+             feature_id = $5,
+             parent_task_id = $6,
              version = version + 1,
              updated_at = now()
-         WHERE id = $5 AND project_id = $6 AND version = $7
+         WHERE id = $7 AND project_id = $8 AND version = $9
          RETURNING id, project_id, feature_id, parent_task_id, title, owner_id, status, weight, version`,
         [
           input.title ?? current.title,
           nextOwnerId,
           input.status ?? current.status,
           input.weight ?? current.weight,
+          input.featureId ?? current.feature_id,
+          input.parentTaskId !== undefined ? input.parentTaskId : current.parent_task_id,
           taskId,
           projectId,
           input.version,
         ],
       );
       const row = updated.rows[0];
-      if (!row) throw new ConflictError("Stale task version");
-      await recordAuditAndOutbox(tx, {
-        eventId: `task:${row.id}:v${row.version}:updated`,
-        workspaceId,
-        projectId,
-        actorUserId: userId,
-        entityType: "task",
-        entityId: row.id,
-        action: "updated",
-        payload: {
-          previousOwnerId: current.owner_id,
-          ownerId: row.owner_id,
-          status: row.status,
-          version: row.version,
-        },
-      });
+      if (!row) throw new ConflictError(`${STALE_ITEM} task version`);
+      const changed = [{ ...row, previousOwnerId: current.owner_id }];
+      if (row.feature_id !== current.feature_id) {
+        // Subtasks stay in the feature of their main task.
+        const subtasks = await tx.query<TaskRow>(
+          `UPDATE tasks SET feature_id = $1, version = version + 1, updated_at = now()
+           WHERE parent_task_id = $2 AND project_id = $3
+           RETURNING id, project_id, feature_id, parent_task_id, title, owner_id, status, weight, version`,
+          [row.feature_id, taskId, projectId],
+        );
+        changed.push(...subtasks.rows.map((item) => ({ ...item, previousOwnerId: item.owner_id })));
+      }
+      for (const item of changed) {
+        await recordAuditAndOutbox(tx, {
+          eventId: `task:${item.id}:v${item.version}:updated`,
+          workspaceId,
+          projectId,
+          actorUserId: userId,
+          entityType: "task",
+          entityId: item.id,
+          action: "updated",
+          payload: {
+            previousOwnerId: item.previousOwnerId,
+            ownerId: item.owner_id,
+            status: item.status,
+            featureId: item.feature_id,
+            parentTaskId: item.parent_task_id,
+            version: item.version,
+            ...(item.id !== taskId && { movedWith: taskId }),
+          },
+        });
+      }
       return mapTask(row);
     });
   } catch (error) {
@@ -358,16 +419,34 @@ export async function deleteTask(
   userId: string,
   projectId: string,
   taskId: string,
+  seen: DeleteWorkItemQuery,
 ): Promise<boolean> {
   try {
     return await withUserContext(db, userId, async (tx) => {
-      await requireProjectWorkspace(tx, projectId);
+      const workspaceId = await requireProjectWorkspace(tx, projectId);
       await requireProjectEditor(tx, projectId);
-      const result = await tx.query<{ id: string }>(
-        `DELETE FROM tasks WHERE id = $1 AND project_id = $2 RETURNING id`,
+      await lockProject(tx, "work", projectId);
+      const result = await tx.query<{ id: string; title: string; version: number }>(
+        `DELETE FROM tasks WHERE (id = $1 OR parent_task_id = $1) AND project_id = $2
+         RETURNING id, title, version`,
         [taskId, projectId],
       );
-      return result.rows.length > 0;
+      const main = result.rows.find(({ id }) => id === taskId);
+      if (!main) return false;
+      assertSeen(seen, main.version, result.rows.length - 1);
+      for (const { id, title } of result.rows) {
+        await recordAuditAndOutbox(tx, {
+          eventId: `task:${id}:deleted`,
+          workspaceId,
+          projectId,
+          actorUserId: userId,
+          entityType: "task",
+          entityId: id,
+          action: "deleted",
+          payload: id === taskId ? { title } : { title, deletedWith: taskId },
+        });
+      }
+      return true;
     });
   } catch (error) {
     mapDbError(error);

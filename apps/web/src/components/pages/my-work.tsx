@@ -1,7 +1,9 @@
 import type { TaskStatus } from "@kyron/contracts";
 import { useRef, useState } from "react";
 import { isProjectEditor } from "../../lib/decision-approval";
+import { subtasksOf } from "../../lib/project-views";
 import { UNCERTAINTY_LABELS, WORK_STATUS } from "../statuses";
+import { TaskActions } from "../task-actions";
 import { Button, EmptyState, Panel, SectionTitle, StatusBadge, Tag } from "../ui";
 import { type ProjectPageProps, readError } from "../use-workspace";
 import { TaskForm } from "../work-forms";
@@ -25,9 +27,7 @@ export function MyWorkPage({ workspace, project, views }: ProjectPageProps) {
   const parentTask = taskDetail?.parentTaskId
     ? (views.tasks.find((item) => item.id === taskDetail.parentTaskId) ?? null)
     : null;
-  const subtasks = taskDetail
-    ? views.tasks.filter((item) => item.parentTaskId === taskDetail.id)
-    : [];
+  const subtasks = taskDetail ? subtasksOf(views.tasks, taskDetail.id) : [];
   const feature = taskDetail
     ? (views.progress.features.find((item) => item.featureId === taskDetail.featureId) ?? null)
     : null;
@@ -248,6 +248,11 @@ export function MyWorkPage({ workspace, project, views }: ProjectPageProps) {
                       </Button>
                     ))}
                   </div>
+                </div>
+              )}
+              {taskDetail && isProjectEditor(project.role) && (
+                <div className="flex flex-wrap gap-3 border-t border-line pt-4">
+                  <TaskActions workspace={workspace} views={views} task={taskDetail} />
                 </div>
               )}
             </Panel>

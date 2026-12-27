@@ -315,6 +315,25 @@ describe("adding people to a project by email (#139)", () => {
     expect((await openProject("user-dev")).json().project.role).toBe("member");
   });
 
+  it("adds somebody who is in another project, and changes nothing there", async () => {
+    await db.exec(`
+      INSERT INTO projects (id, workspace_id, slug, name) VALUES
+        ('proj-beta', 'ws-1', 'beta', 'Beacon');
+      INSERT INTO project_memberships (id, workspace_id, project_id, user_id, role) VALUES
+        ('mem-4', 'ws-1', 'proj-beta', 'user-new', 'maintainer');
+    `);
+    const res = await add("user-lead", { email: "new@example.com", role: "viewer" });
+    expect(res.statusCode).toBe(201);
+    expect(res.json().member).toMatchObject({ userId: "user-new", role: "viewer" });
+    const { rows } = await db.query(
+      "SELECT project_id, role FROM project_memberships WHERE user_id = 'user-new' ORDER BY project_id",
+    );
+    expect(rows).toEqual([
+      { project_id: "proj-alpha", role: "viewer" },
+      { project_id: "proj-beta", role: "maintainer" },
+    ]);
+  });
+
   it("adds somebody again after they were removed", async () => {
     await db.exec(`UPDATE project_memberships SET revoked_at = now() WHERE user_id = 'user-dev'`);
     const res = await add("user-lead", { email: "dev@example.com", role: "viewer" });

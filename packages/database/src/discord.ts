@@ -175,16 +175,17 @@ export async function findDiscordChannelProject(
   db: SqlExecutor,
   userId: string,
   channelId: string,
-): Promise<string | null> {
+): Promise<{ id: string; name: string } | null> {
   return withUserContext(db, userId, async (tx) => {
-    const result = await tx.query<{ project_id: string }>(
-      `SELECT b.project_id
+    const result = await tx.query<{ id: string; name: string }>(
+      `SELECT p.id, p.name
        FROM discord_channel_bindings b
+       JOIN projects p ON p.id = b.project_id
        JOIN integrations i ON i.project_id = b.project_id AND i.provider = 'discord'
        WHERE b.channel_id = $1 AND i.status = 'connected' AND 'chat_qa' = ANY(i.capabilities)`,
       [channelId],
     );
-    return result.rows[0]?.project_id ?? null;
+    return result.rows[0] ?? null;
   });
 }
 

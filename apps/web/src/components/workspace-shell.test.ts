@@ -706,6 +706,17 @@ describe("adding data", () => {
     }
   });
 
+  it("lets a member or a viewer add nobody", async () => {
+    api["GET /team/admin"] = () => Response.json({ error: "Forbidden" }, { status: 403 });
+    for (const role of ["member", "viewer"]) {
+      api["GET /projects/p1"] = { project: { ...PROJECT, role } };
+      await signIn("team");
+      expect(main().textContent, role).toContain("บัญชีนี้ไม่มีสิทธิ์จัดการทีม");
+      expect(main().querySelector("[data-add-button], form"), role).toBeNull();
+      await resetShell();
+    }
+  });
+
   it("offers the owner role to owners only", async () => {
     for (const role of ["owner", "maintainer"]) {
       const project = { ...PROJECT, role };
@@ -1540,6 +1551,25 @@ describe("changing the page", () => {
     await click(button("ภาพรวมและงาน"));
     await click(button(title));
   };
+
+  it("counts the parts of a found document from one", async () => {
+    const hit = {
+      passageId: "ps1",
+      title: "Webhook notes",
+      revisionNumber: 2,
+      passageIndex: 0,
+      snippet: "Signed",
+      hybridScore: 1,
+      embeddingVersion: "v1",
+      sourceLocator: "doc:notes",
+      passageLocator: "doc:notes#p=0",
+    };
+    api["GET /documents/search"] = { hits: [hit], searchMode: "lexical", embeddingVersion: "v1" };
+    await signIn("knowledge");
+    await fill("#document-search", "webhook");
+    await click(button("ค้นหาเอกสาร", main()));
+    expect(main().textContent).toContain("รุ่น 2 ส่วนที่ 1");
+  });
 
   it("keeps the search, its hits and the chosen evidence", async () => {
     api["GET /documents/search"] = { hits: [], searchMode: "lexical", embeddingVersion: "KEPT" };

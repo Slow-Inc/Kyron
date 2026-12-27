@@ -83,8 +83,14 @@ describe("P3-04 (#39): Output & citation validator, injection defense, quota & o
     let now = 1_000_000;
     const quota = new UsageQuotaTracker({ maxRuns: 2, windowMs: 60_000, now: () => now });
     expect(quota.consume("proj-alpha:user-lead")).toEqual({ ok: true, remaining: 1 });
+    now += 20_000;
     expect(quota.consume("proj-alpha:user-lead")).toEqual({ ok: true, remaining: 0 });
-    expect(quota.consume("proj-alpha:user-lead")).toEqual({ ok: false, code: "quota_exceeded" });
+    // The oldest question leaves the window first.
+    expect(quota.consume("proj-alpha:user-lead")).toEqual({
+      ok: false,
+      code: "quota_exceeded",
+      retryAfterMs: 40_000,
+    });
 
     now += 61_000;
     expect(quota.consume("proj-alpha:user-lead")).toEqual({ ok: true, remaining: 1 });

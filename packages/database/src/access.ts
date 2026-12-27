@@ -125,21 +125,22 @@ export async function findUserByEmail(
 }
 
 /**
- * Finds the account of an email in lower case, or makes one. Only for an email that its owner has
- * confirmed, or that a manager has typed: whoever confirms the email later gets this account.
+ * Finds the account of an email, or makes one with the email in lower case. Only for an email that
+ * its owner has confirmed, or that a manager has typed: whoever confirms the email later gets this
+ * account.
  */
 export async function findOrCreateUser(
   tx: SqlExecutor,
-  email: string,
-  displayName?: string,
+  typedEmail: string,
 ): Promise<{ id: string; email: string; displayName: string }> {
+  const email = typedEmail.toLowerCase();
   const existing = await findUserByEmail(tx, email);
   if (existing) return existing;
   // Another request may make the same account now. Then this one waits for it and uses it.
   await tx.query(
     `INSERT INTO users (id, email, display_name) VALUES ($1, $2, $3)
      ON CONFLICT (email) DO NOTHING`,
-    [`user-${randomUUID()}`, email, displayName || placeholderName(email)],
+    [`user-${randomUUID()}`, email, placeholderName(email)],
   );
   const user = await findUserByEmail(tx, email);
   if (!user) throw new Error("The new account was not found");
@@ -154,7 +155,7 @@ export async function openUserAccount(
   email: string,
   displayName: string,
 ): Promise<{ id: string; email: string; displayName: string }> {
-  const user = await findOrCreateUser(db, email, displayName);
+  const user = await findOrCreateUser(db, email);
   if (!displayName || user.displayName !== placeholderName(user.email)) return user;
   await db.query("UPDATE users SET display_name = $1 WHERE id = $2 AND display_name = $3", [
     displayName,

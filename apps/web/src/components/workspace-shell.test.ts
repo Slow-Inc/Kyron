@@ -2254,6 +2254,7 @@ describe("signing in through Supabase", () => {
   it("goes to the provider with a secret that stays in this tab", async () => {
     api["GET /auth/v1/settings"] = ALL_ON;
     await openShell("overview", null, SUPABASE);
+    window.history.replaceState(null, "", "/?tab=team");
     await click(button("Google", main()));
     await vi.waitFor(() => expect(assign).toHaveBeenCalledTimes(1));
     const url = new URL(String(assign.mock.calls[0]?.[0]));
@@ -2265,7 +2266,8 @@ describe("signing in through Supabase", () => {
       code_challenge_method: "s256",
       prompt: "select_account",
     });
-    const { verifier } = JSON.parse(sessionStorage.getItem("kyron.sign-in") ?? "{}");
+    const { verifier, returnTo } = JSON.parse(sessionStorage.getItem("kyron.sign-in") ?? "{}");
+    expect(returnTo).toBe("/?tab=team");
     expect(verifier).toMatch(/^[\w-]{43}$/);
     expect(url.href).not.toContain(verifier);
     expect(sent.code_challenge).toBe(createHash("sha256").update(verifier).digest("base64url"));
@@ -2276,6 +2278,30 @@ describe("signing in through Supabase", () => {
     expect(JSON.parse(sessionStorage.getItem("kyron.sign-in") ?? "{}").verifier).not.toBe(verifier);
     // In the Windows app the page stays, so it must say where to go on.
     expect(main().textContent).toContain("ทำต่อในเบราว์เซอร์");
+  });
+
+  it("starts one attempt when a provider is pressed twice", async () => {
+    let finishHash = (_: ArrayBuffer) => {};
+    const digest = vi.fn(
+      () =>
+        new Promise<ArrayBuffer>((resolve) => {
+          finishHash = resolve;
+        }),
+    );
+    vi.stubGlobal("crypto", {
+      getRandomValues: (bytes: Uint8Array) => bytes.fill(7),
+      randomUUID: () => "id",
+      subtle: { digest },
+    });
+    api["GET /auth/v1/settings"] = ALL_ON;
+    await openShell("overview", null, SUPABASE);
+    await click(button("Google", main()));
+    await click(button("GitHub", main()));
+    expect(digest).toHaveBeenCalledOnce();
+    await act(async () => finishHash(new ArrayBuffer(32)));
+    await vi.waitFor(() => expect(assign).toHaveBeenCalledOnce());
+    // Where the page stays, another attempt is possible.
+    expect(button("GitHub", main())?.disabled).toBe(false);
   });
 
   it("gives Supabase the secret itself where the browser cannot hash", async () => {

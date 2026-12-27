@@ -31,6 +31,7 @@ class FakeWindow extends EventEmitter {
   page = "";
   destroyed = false;
   focused = false;
+  minimized = false;
   openWindow: (details: { url: string }) => unknown = () => undefined;
   webContents = Object.assign(new EventEmitter(), {
     setWindowOpenHandler: (handler: FakeWindow["openWindow"]) => {
@@ -53,7 +54,10 @@ class FakeWindow extends EventEmitter {
   }
   removeMenu() {}
   isMinimized() {
-    return false;
+    return this.minimized;
+  }
+  restore() {
+    this.minimized = false;
   }
   focus() {
     this.focused = true;
@@ -273,12 +277,15 @@ describe("desktop app", () => {
       // Not a URL on its own, which must not stop the app.
       expect((await fetch(`${new URL(answerUrl).origin}//`)).status).toBe(404);
       expect((await fetch(answerUrl)).status).toBe(404);
+      expect((await fetch(`${answerUrl}?code=c1`, { method: "POST" })).status).toBe(404);
       expect(window.page).toBe(SERVER);
 
+      window.minimized = true;
       const reply = await fetch(`${answerUrl}?code=c%261&next=https://evil.test`);
       expect(await reply.text()).toContain("กลับไปที่แอป KYRON");
       expect(window.page).toBe(`${SERVER}/oauth/supabase/callback?code=c%261`);
       expect(window.focused).toBe(true);
+      expect(window.minimized).toBe(false);
       await expect(fetch(`${answerUrl}?code=again`)).rejects.toThrow();
     });
 

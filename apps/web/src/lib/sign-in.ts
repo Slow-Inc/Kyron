@@ -1,3 +1,4 @@
+import { SIGN_IN_PROVIDER_IDS, type SignInProviderId } from "@kyron/contracts";
 import { readSession, type Session, takeSignInAttempt, tryKeepSignInAttempt } from "./session";
 
 export interface SupabaseSettings {
@@ -5,12 +6,20 @@ export interface SupabaseSettings {
   publishableKey: string;
 }
 
-export const SIGN_IN_PROVIDERS = [
-  { id: "google", label: "Google" },
-  { id: "azure", label: "Microsoft" },
-  { id: "github", label: "GitHub" },
-] as const;
-export type SignInProvider = (typeof SIGN_IN_PROVIDERS)[number];
+export interface SignInProvider {
+  id: SignInProviderId;
+  label: string;
+}
+
+const LABELS: Record<SignInProviderId, string> = {
+  google: "Google",
+  azure: "Microsoft",
+  github: "GitHub",
+};
+export const SIGN_IN_PROVIDERS: SignInProvider[] = SIGN_IN_PROVIDER_IDS.map((id) => ({
+  id,
+  label: LABELS[id],
+}));
 
 /** What is turned on in the settings of Supabase Authentication. */
 export interface SignInOptions {
@@ -125,7 +134,7 @@ export async function signInToSample(apiBaseUrl: string, email: string): Promise
 /** Trades a Supabase token for a KYRON session. */
 async function openKyronSession(
   apiBaseUrl: string,
-  accessToken: string | undefined,
+  accessToken: string,
 ): Promise<Session | string> {
   try {
     const url = new URL("/api/v1/auth/supabase/session", apiBaseUrl);
@@ -149,7 +158,8 @@ async function openSession(
 ): Promise<Session | string> {
   const path = `/auth/v1/token?grant_type=${grantType}`;
   const { problem, accessToken } = await askSupabase(supabase, "POST", path, proof, { refused });
-  return problem ?? openKyronSession(apiBaseUrl, accessToken);
+  if (problem) return problem;
+  return accessToken ? openKyronSession(apiBaseUrl, accessToken) : FAILED;
 }
 
 /** Supabase checks the password. KYRON only receives the proof, and never the password. */

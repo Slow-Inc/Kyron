@@ -143,19 +143,17 @@ export function SignIn({
     formRef.current?.querySelector<HTMLInputElement>("#login-code")?.focus();
   };
 
-  const handleProvider = async (provider: SignInProvider) => {
-    setError(null);
-    setNotice(null);
-    const problem = await signInWith(provider);
-    setError(problem);
-    // In the Windows app this page stays, and the page of the provider opens in the browser.
-    if (!problem) {
+  const handleProvider = (provider: SignInProvider) =>
+    run(async () => {
+      const problem = await signInWith(provider);
+      if (problem) return problem;
+      // In the Windows app this page stays, and the page of the provider opens in the browser.
       setNotice({
         title: `กำลังเปิดหน้าของ ${provider.label}`,
         text: "ถ้าใช้แอป Windows ให้ทำต่อในเบราว์เซอร์ที่เปิดขึ้นภายใน 5 นาที เสร็จแล้วแอปจะเข้าสู่ระบบให้เอง ถ้าไม่มีหน้าใดเปิดให้กดอีกครั้ง",
       });
-    }
-  };
+      return null;
+    });
 
   const labels = STEPS[step];
   const hasForm = options.hasPassword || !supabase;

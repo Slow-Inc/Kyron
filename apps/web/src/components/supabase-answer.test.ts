@@ -72,6 +72,7 @@ describe("coming back from a provider", () => {
       userLabel: "Lead (l@example.com)",
     });
     expect(replace).toHaveBeenCalledExactlyOnceWith("/?tab=team");
+    expect(document.querySelector("[role=alert]")).toBeNull();
     expect(window.location.search).toBe("");
     expect(JSON.stringify({ ...sessionStorage })).not.toMatch(/secret|supabase-token/);
   });
@@ -117,6 +118,14 @@ describe("coming back from a provider", () => {
     expect(fetch).not.toHaveBeenCalled();
     expect(readSession()).toEqual(session);
     expect(replace).toHaveBeenCalledExactlyOnceWith("/");
+  });
+
+  it("asks KYRON for nothing when Supabase gives no token", async () => {
+    start();
+    supabaseReply = () => Response.json({});
+    await openAnswer("/oauth/supabase/callback?code=c1");
+    expect(document.querySelector("[role=alert]")?.textContent).toContain("เข้าสู่ระบบไม่สำเร็จ");
+    expect(fetch).toHaveBeenCalledOnce();
   });
 
   it("explains an email that KYRON refuses", async () => {

@@ -43,9 +43,13 @@ function fixture(options = {}) {
     if (url.endsWith('/freeBusy')) {
       return Response.json({ calendars: { primary: options.primary ?? { busy: [] } } })
     }
-    if (url.endsWith('/calendars')) return Response.json({ id: 'sandbox@group.calendar.google.com' })
+    if (url.endsWith('/calendars')) {
+      return Response.json({ id: options.calendarId ?? 'sandbox@group.calendar.google.com' })
+    }
     if (options.timeout && url.includes('/events?')) throw Error('Timeout')
-    if (url.includes('/events?')) return Response.json({ ...body, status: 'confirmed' })
+    if (url.includes('/events?')) {
+      return Response.json({ ...body, ...(options.event ?? { status: 'confirmed' }) })
+    }
     throw Error('Unexpected write')
   }
   return { calls, trial: createTrial('fixture-token', slot, send, options.receipt) }
@@ -80,4 +84,18 @@ test('a free/busy lookup reads only primary availability and creates nothing', a
     url: 'https://www.googleapis.com/calendar/v3/freeBusy',
     body: { timeMin: slot.start, timeMax: slot.end, items: [{ id: 'primary' }] },
   }])
+})
+
+test('rejects an invalid calendar id or an unconfirmed event', async () => {
+  for (const calendarId of ['', 'primary']) {
+    await assert.rejects(fixture({ calendarId }).trial.book(true), /Invalid calendar/)
+  }
+  await assert.rejects(
+    fixture({ event: { status: 'tentative' } }).trial.book(true),
+    /Unconfirmed/,
+  )
+  await assert.rejects(
+    fixture({ event: { id: 'wrong-id', status: 'confirmed' } }).trial.book(true),
+    /Unconfirmed/,
+  )
 })

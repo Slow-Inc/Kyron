@@ -49,7 +49,8 @@ test('Discord buttons gate a muted connection and withdrawal destroys it', async
   await wait(120)
   assert.deepEqual(users, [])
   connection.voicePrivacyCode = 'fixture'
-  await wait(150)
+  const deadline = Date.now() + 2000
+  while (users.length < 2 && Date.now() < deadline) await wait(20)
   assert.deepEqual(users, ['a','b'])
   await click('a', buttons[1])
   assert.ok(destroyed)

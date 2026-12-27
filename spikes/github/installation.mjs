@@ -28,6 +28,8 @@ export function createProbe(config, send = fetch) {
   }
 
   return async request => {
+    // Rebuilt per request so createProbe's `deliveries` set stays the sole replay guard
+    // and can delete `id` on reconcile failure to allow GitHub webhook retries.
     const sandbox = createSandbox(config)
     const { status } = await sandbox.receive(request)
     if (status !== 200) return { status }

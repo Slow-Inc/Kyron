@@ -54,7 +54,7 @@ export function TeamPage({ workspace, project, views }: ProjectPageProps) {
             workspace={workspace}
             name="member"
             label="เพิ่มสมาชิก"
-            hint="ระบบไม่ส่งอีเมลเชิญ กรุณาแจ้งให้เข้าสู่ระบบด้วยอีเมลนี้ เพิ่มไว้ก่อนที่จะมีบัญชีก็ได้"
+            hint="ระบบไม่ส่งอีเมลเชิญ กรุณาแจ้งให้เข้าสู่ระบบด้วยอีเมลนี้ เพิ่มไว้ก่อนได้ แต่คนที่ยังไม่มีบัญชีเข้าสู่ระบบต้องให้ผู้ดูแลระบบสร้างให้"
             start={{ role: "member" }}
             fields={({ text, choose }) => (
               <>

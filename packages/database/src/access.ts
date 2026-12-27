@@ -134,7 +134,7 @@ export async function findOrCreateUser(
   tx: SqlExecutor,
   typedEmail: string,
 ): Promise<{ id: string; email: string; displayName: string }> {
-  const email = typedEmail.toLowerCase();
+  const email = typedEmail.trim().toLowerCase();
   const existing = await findUserByEmail(tx, email);
   if (existing) return existing;
   // Another request may make the same account now. Then this one waits for it and uses it.

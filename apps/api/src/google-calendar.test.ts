@@ -176,7 +176,7 @@ describe("using a connected calendar", () => {
         accountEmail: `${userId}@example.com`,
         scopes: [FREE, EVENTS],
         accessToken: `old-${userId}`,
-        refreshToken: "refresh-1",
+        refreshToken: "refresh-old",
         expiresAt,
       },
       SECRET,
@@ -297,6 +297,23 @@ describe("using a connected calendar", () => {
     expect([whileAsking, await status()]).toEqual(["connected", "revoked"]);
   });
 
+  it("closes no connection that Google was not asked about", async () => {
+    const account = { accountEmail: "lead@example.com", scopes: [FREE, EVENTS] };
+    const status = async () =>
+      (await call("GET", "/calendar/google/status", "user-lead")).body.connection.status;
+    // Neither can be renewed, and nobody knows whether the permission has ended.
+    for (const expiresAt of [undefined, "2026-12-20T11:00:00.000Z"]) {
+      const tokens = { accessToken: "old", ...(expiresAt && { expiresAt }) };
+      await connectGoogleCalendar(db, "user-lead", { ...account, ...tokens }, SECRET);
+      expect((await call("GET", "/calendar/google/read-check", "user-lead")).status).toBe(502);
+      expect(await status()).toBe("connected");
+    }
+    await connectGoogleCalendar(db, "user-lead", { ...account, accessToken: "old" }, SECRET);
+    expect((await findTimes()).body.participants[0].status).toBe("provider_error");
+    expect(await status()).toBe("connected");
+    expect(calls).toHaveLength(0);
+  });
+
   it("books nothing while the access cannot be renewed, and keeps the request", async () => {
     await connect("user-dev");
     await connect("user-lead", "2026-12-20T09:00:00.000Z");
@@ -388,7 +405,7 @@ describe("using a connected calendar", () => {
     replies["POST /revoke"] = {};
     const first = await call("POST", "/calendar/google/revoke", "user-dev");
     expect(first.body).toEqual({ revoked: true, revokedAtGoogle: true });
-    expect(calls.at(-1)?.body).toBe("token=refresh-1");
+    expect(calls.at(-1)?.body).toBe("token=refresh-old");
     await connect("user-dev");
     replies["POST /revoke"] = { status: 503 };
     const second = await call("POST", "/calendar/google/revoke", "user-dev");
@@ -412,8 +429,8 @@ describe("using a connected calendar", () => {
         accountEmail: "mina@example.com",
         status: "connected",
       });
-      expect(done.text).not.toContain("refresh-1");
-      expect(withdrawn().map(({ body }) => body)).toEqual(["token=refresh-1"]);
+      expect(done.text).not.toMatch(/refresh-(1|old)/);
+      expect(withdrawn().map(({ body }) => body)).toEqual(["token=refresh-old"]);
     }
 
     // Google withdraws every permission of the account, which would end the new one too.
@@ -451,7 +468,7 @@ describe("using a connected calendar", () => {
     calls = [];
     const done = await connectAtGoogle().finally(() => spy.mockRestore());
     expect(done.body.connection.accountEmail).toBe("mina@example.com");
-    expect(withdrawn().map(({ body }) => body)).toEqual(["token=refresh-1"]);
+    expect(withdrawn().map(({ body }) => body)).toEqual(["token=refresh-old"]);
   });
 
   it("connects over tokens that were stored with another secret", async () => {

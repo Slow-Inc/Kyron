@@ -1510,7 +1510,8 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
         consent,
         calendarEncryptionSecret,
       );
-      // The new connection is saved, so a failure at Google changes nothing about it.
+      // The new connection is saved, so a failure at Google changes nothing about it. Somebody who
+      // connects the old account again in this very moment loses that access and connects once more.
       if (replaced) await googleCalendar.revoke(replaced);
       return reply.code(201).send({ connection });
     } catch (error) {
@@ -1570,8 +1571,8 @@ export function buildApp(config: ApiConfig, options: BuildAppOptions = {}): Fast
         calendarEncryptionSecret,
         "google_calendar",
         googleCalendar?.refresh,
-        // As if the token had ended, because only Google knows whether the permission is still there.
-        () => new Date(8.64e15),
+        clock,
+        true,
       );
       return {
         canReadFreeBusy: true,

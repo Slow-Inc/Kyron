@@ -179,7 +179,7 @@ export async function connectGoogleCalendar(
     const row = result.rows[0];
     if (!row) throw new AccessDeniedError("Unable to store Google Calendar connection");
     const old = previous.rows[0];
-    const isReplaced = old && old.encrypted_tokens !== "" && old.account_email !== accountEmail;
+    const isReplaced = old && old.account_email !== accountEmail;
     return {
       connection: mapSummary(row),
       replaced: isReplaced
@@ -213,6 +213,8 @@ export async function assertActiveCalendarCredentials(
   provider: "google_calendar" | "outlook_calendar" = "google_calendar",
   refresh?: CalendarTokenRefresher,
   now: () => Date = () => new Date(),
+  /** Asks the calendar service also while the token still works, to learn about the permission. */
+  mustAsk = false,
 ): Promise<{ connection: CalendarConnectionSummary; tokens: StoredCalendarTokens }> {
   const active = await withUserContext(db, userId, async (tx) => {
     const result = await tx.query<CalendarConnectionRow>(
@@ -233,8 +235,13 @@ export async function assertActiveCalendarCredentials(
   // Without an end time nobody knows whether the token still works.
   const isFresh =
     expiresAt !== undefined && Date.parse(expiresAt) - REFRESH_MARGIN_MS > now().getTime();
-  if (!refresh || isFresh) {
+  if (!refresh || (isFresh && !mustAsk)) {
     return { connection, tokens };
+  }
+  const hasEnded = expiresAt !== undefined && Date.parse(expiresAt) <= now().getTime();
+  if (!tokens.refreshToken && !hasEnded) {
+    // Google cannot be asked, so nobody knows. Connecting again repairs it.
+    throw new CalendarUnavailableError("Calendar access cannot be renewed");
   }
 
   const renewed = await refresh(tokens).catch((cause: unknown) => {

@@ -23,7 +23,7 @@
 - `connectGoogleCalendar` ให้การเชื่อมของคนเดียวกันทำทีละครั้งด้วย advisory lock อ่านแถวเดิมใน transaction เดียวกับการบันทึก แล้วคืน token เดิมเมื่อเป็นคนละบัญชี การเชื่อมสองบัญชีพร้อมกันจึงเห็นสิทธิ์ที่ตัวเองแทนที่เสมอ route ถอนสิทธิ์หลังบันทึกเสร็จ ถ้า Google ตอบว่าไม่สำเร็จ การเชื่อมใหม่ยังอยู่
 - ถ้าเป็นบัญชีเดียวกัน KYRON ไม่ถอนสิทธิ์ เพราะ Google ถอนสิทธิ์ทั้งหมดของบัญชีพร้อมกัน การเชื่อมใหม่จะใช้ไม่ได้ไปด้วย
 - `disconnectDiscordChannel` คืน `wasLastChannel` และคำสั่งเพิ่มประโยคเรื่องการ์ดเมื่อไม่เหลือห้อง
-- รีวิวรอบสุดท้ายของ #137 พบอีกข้อ: `assertActiveCalendarCredentials` ถือว่า token ที่ไม่มีเวลาหมดอายุยังใช้ได้เสมอ การตรวจสิทธิ์จึงตอบว่าใช้ได้โดยไม่ได้ถาม Google เกิดได้เฉพาะกับการเชื่อมที่บันทึกไว้ก่อนตั้งค่า Google ตอนนี้ KYRON ต่ออายุ token แบบนี้ก่อนใช้ จึงรู้ผลจริงจาก Google
+- รีวิวรอบสุดท้ายของ #137 พบอีกข้อ: `assertActiveCalendarCredentials` ถือว่า token ที่ไม่มีเวลาหมดอายุยังใช้ได้เสมอ การตรวจสิทธิ์จึงตอบว่าใช้ได้โดยไม่ได้ถาม Google เกิดได้เฉพาะกับการเชื่อมที่บันทึกไว้ก่อนตั้งค่า Google ตอนนี้ KYRON ต่ออายุ token แบบนี้ก่อนใช้ จึงรู้ผลจริงจาก Google ถ้าไม่มี refresh token ให้ถาม KYRON ตอบว่าตรวจไม่ได้และไม่ปิดการเชื่อม เพราะไม่มีใครรู้ว่าสิทธิ์หมดแล้วหรือยัง
 
 ## วิธีที่พบ
 
@@ -38,6 +38,7 @@ test เดิมตรวจการเลิกเชื่อม แต่�
 - `gives back the permission that a new connection replaces, but only of another account` ใน `apps/api/src/google-calendar.test.ts` ตรวจกรณีคนละบัญชี Google ตอบว่าไม่สำเร็จ บัญชีเดียวกัน และเชื่อมใหม่หลังเลิกเชื่อม
 - `gives back the permission of another account that was connected a moment before` ในไฟล์เดียวกันจำลองการเชื่อมสองบัญชีซ้อนกัน และ `connects over tokens that were stored with another secret` ตรวจว่า token เดิมที่อ่านไม่ได้ไม่ขวางการเชื่อมใหม่
 - `also asks Google about a connection that was saved without an end time` ในไฟล์เดียวกันตรวจว่า KYRON ถาม Google ก่อนปิดการเชื่อม
+- `closes no connection that Google was not asked about` ในไฟล์เดียวกันตรวจการเชื่อมที่ไม่มี refresh token
 - test สองข้อใน `apps/api/src/discord-commands.test.ts` ตรวจข้อความเมื่อยังเหลือห้องและเมื่อไม่เหลือ
 - test ของการจองอีกสองข้อคุมพฤติกรรมที่ถูกอยู่แล้วแต่ไม่มี test ไม่ใช่การแก้ข้อบกพร่อง: `books nothing while the access cannot be renewed, and keeps the request` ใน `apps/api/src/google-calendar.test.ts` และกรณีเสนอเวลาใหม่เมื่อ Google ไม่มีนัดใน `apps/api/src/scheduling-reschedule.test.ts`
 - test ใช้คำตอบจำลองของ Google ยังไม่ได้ลองกับบัญชีจริง
@@ -45,4 +46,5 @@ test เดิมตรวจการเลิกเชื่อม แต่�
 ## งานต่อเนื่อง
 
 - KYRON เทียบบัญชีด้วยอีเมล ถ้าบัญชีเดิมเปลี่ยนอีเมลหลักที่ Google ก่อนเชื่อมใหม่ KYRON จะมองเป็นคนละบัญชีและถอนสิทธิ์ การเชื่อมใหม่จึงหยุดด้วยและต้องเชื่อมอีกครั้ง
+- KYRON ถอนสิทธิ์หลังบันทึกและปล่อย lock แล้ว ถ้าคนเดียวกันเชื่อมบัญชีเดิมกลับในช่วงนั้นพอดี การเชื่อมนั้นหยุดด้วยและต้องเชื่อมอีกครั้ง
 - ถ้าถอนสิทธิ์ไม่สำเร็จ หน้าเว็บไม่ได้แจ้ง เจ้าของบัญชีถอนเองได้ที่หน้าความปลอดภัยของบัญชี Google

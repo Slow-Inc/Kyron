@@ -39,7 +39,6 @@ const NOT_STARTED_HERE =
   "การเข้าสู่ระบบนี้ไม่ได้เริ่มจากแท็บนี้ หรือถูกใช้ไปแล้ว กรุณากลับไปเริ่มใหม่ที่หน้าเข้าสู่ระบบ (หากเพิ่งกดลิงก์ยืนยันอีเมล สามารถเข้าสู่ระบบด้วยอีเมลและรหัสผ่านได้)";
 const STORAGE_BLOCKED = "เบราว์เซอร์นี้ไม่ให้เว็บเก็บข้อมูลชั่วคราว กรุณาอนุญาต หรือใช้อีเมลและรหัสผ่าน";
 const TOO_LATE = "การเข้าสู่ระบบนี้หมดเวลาแล้ว กรุณาเริ่มใหม่";
-const PROOF_ENDED = "หมดเวลาตั้งรหัสผ่านแล้ว กรุณาขอรหัสใหม่";
 const FAILED = "เข้าสู่ระบบไม่สำเร็จ กรุณาลองใหม่";
 
 /** By Supabase's own names of its errors. */
@@ -49,10 +48,7 @@ const PROBLEMS: Record<string, string> = {
   email_exists: "มีบัญชีที่ใช้อีเมลนี้อยู่แล้ว กรุณาเข้าสู่ระบบด้วยวิธีที่เคยใช้",
   user_already_exists: "มีบัญชีที่ใช้อีเมลนี้อยู่แล้ว กรุณาเข้าสู่ระบบด้วยวิธีที่เคยใช้",
   signup_disabled: "ระบบนี้ปิดรับสมัคร กรุณาติดต่อผู้ดูแลโครงการ",
-  otp_expired: "รหัสไม่ถูกต้องหรือหมดอายุแล้ว กรุณาใช้รหัสจากอีเมลล่าสุด หรือขอรหัสใหม่",
-  session_expired: PROOF_ENDED,
-  session_not_found: PROOF_ENDED,
-  bad_jwt: PROOF_ENDED,
+  otp_expired: "ลิงก์ยืนยันไม่ถูกต้องหรือหมดอายุแล้ว กรุณาใช้ลิงก์จากอีเมลล่าสุด หรือขอส่งใหม่",
   weak_password: "รหัสผ่านนี้เดาง่ายหรือสั้นเกินไป กรุณาตั้งใหม่ให้ยาวขึ้น",
   email_address_invalid: "ใช้อีเมลนี้สมัครไม่ได้ กรุณาตรวจตัวสะกดหรือใช้อีเมลอื่น",
   email_address_not_authorized: "ระบบส่งอีเมลไปที่อยู่นี้ไม่ได้ กรุณาติดต่อผู้ดูแล",
@@ -322,13 +318,16 @@ export async function registerWithEmailLink(
 
 /**
  * Asks Supabase to resend the signup confirmation link with a fresh PKCE challenge bound to this tab.
+ * Restores any previous attempt if resend fails so an earlier confirmation email still works.
  */
 export async function resendConfirmationEmail(
   supabase: SupabaseSettings,
   email: string,
 ): Promise<string | null> {
   const { verifier, challenge } = await createProof();
+  const previous = takeSignInAttempt();
   if (!tryKeepSignInAttempt({ verifier, returnTo: `/${window.location.search}` })) {
+    if (previous) tryKeepSignInAttempt(previous);
     return STORAGE_BLOCKED;
   }
   const body = { type: "signup", email, ...challenge };
@@ -336,7 +335,10 @@ export async function resendConfirmationEmail(
   const answer = await askSupabase(supabase, "POST", withRedirect("/auth/v1/resend"), body, {
     refused,
   });
-  if (answer.problem) takeSignInAttempt();
+  if (answer.problem) {
+    takeSignInAttempt();
+    if (previous) tryKeepSignInAttempt(previous);
+  }
   return answer.problem ?? null;
 }
 

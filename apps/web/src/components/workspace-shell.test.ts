@@ -2376,7 +2376,19 @@ describe("signing in through Supabase", () => {
     expect(signup?.body.code_challenge).toMatch(/^[\w-]{43}$/);
     expect(main().textContent).toContain("ส่งลิงก์ยืนยันไปที่ new@example.com แล้ว");
     expect(JSON.stringify({ ...sessionStorage })).not.toContain("a long password");
-    expect(sessionStorage.getItem("kyron.sign-in")).not.toBeNull();
+    const stored = JSON.parse(sessionStorage.getItem("kyron.sign-in") ?? "{}") as {
+      verifier?: string;
+    };
+    expect(signup?.body.code_challenge).toBe(
+      createHash("sha256")
+        .update(stored.verifier ?? "")
+        .digest("base64url"),
+    );
+
+    await submit();
+    expect(document.activeElement?.id).toBe("login-email");
+    expect(calls("POST /auth/v1/signup")).toBe(1);
+    expect(calls("POST /auth/v1/resend")).toBe(0);
   });
 
   it("resends the confirmation email with fresh PKCE and returns to sign-in on request", async () => {
@@ -2401,16 +2413,34 @@ describe("signing in through Supabase", () => {
       email: "new@example.com",
       code_challenge_method: "s256",
     });
-    expect(resend?.body.code_challenge).toMatch(/^[\w-]{43}$/);
     const secondAttempt = sessionStorage.getItem("kyron.sign-in");
     expect(secondAttempt).not.toBeNull();
     expect(secondAttempt).not.toBe(firstAttempt);
+    const secondVerifier = (JSON.parse(secondAttempt ?? "{}") as { verifier?: string }).verifier;
+    expect(resend?.body.code_challenge).toBe(
+      createHash("sha256")
+        .update(secondVerifier ?? "")
+        .digest("base64url"),
+    );
     expect(main().textContent).toContain("ส่งอีเมลยืนยันใหม่แล้ว");
 
     api["POST /auth/v1/resend"] = () => problem("over_email_send_rate_limit", 429);
     await click(button("ส่งอีเมลยืนยันอีกครั้ง", main()));
     expect(main().querySelector("#login-error")?.textContent).toContain("ส่งอีเมลบ่อยเกินไป");
-    expect(sessionStorage.getItem("kyron.sign-in")).toBeNull();
+    expect(sessionStorage.getItem("kyron.sign-in")).toBe(secondAttempt);
+
+    const storage = window.sessionStorage;
+    vi.stubGlobal("sessionStorage", {
+      getItem: () => null,
+      removeItem: () => {},
+      setItem: () => {
+        throw new DOMException("denied", "SecurityError");
+      },
+    });
+    await click(button("ส่งอีเมลยืนยันอีกครั้ง", main()));
+    expect(main().querySelector("#login-error")?.textContent).toContain("เก็บข้อมูลชั่วคราว");
+    expect(calls("POST /auth/v1/resend")).toBe(2);
+    vi.stubGlobal("sessionStorage", storage);
 
     await click(button("เปลี่ยนอีเมล", main()));
     expect(document.activeElement?.id).toBe("login-name");

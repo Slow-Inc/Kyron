@@ -16,6 +16,7 @@ const LABELS: Record<SignInProviderId, string> = {
   google: "Google",
   azure: "Microsoft",
   github: "GitHub",
+  discord: "Discord",
 };
 export const SIGN_IN_PROVIDERS: SignInProvider[] = SIGN_IN_PROVIDER_IDS.map((id) => ({
   id,
@@ -34,7 +35,8 @@ const SIGN_IN_OPTIONS_TIMEOUT_MS = 5_000;
 const SAMPLE_ACCOUNT_FAILED = "ไม่พบบัญชีผู้ใช้ตัวอย่างนี้ (ลอง lead@example.com หรือ dev@example.com)";
 const API_UNREACHABLE = "เชื่อมต่อ KYRON API ไม่สำเร็จ กรุณาลองใหม่";
 const SUPABASE_UNREACHABLE = "เชื่อมต่อระบบเข้าสู่ระบบไม่สำเร็จ กรุณาลองใหม่";
-const NOT_STARTED_HERE = "การเข้าสู่ระบบนี้ไม่ได้เริ่มจากแท็บนี้ หรือถูกใช้ไปแล้ว กรุณากลับไปเริ่มใหม่ที่หน้าเข้าสู่ระบบ";
+const NOT_STARTED_HERE =
+  "การเข้าสู่ระบบนี้ไม่ได้เริ่มจากแท็บนี้ หรือถูกใช้ไปแล้ว — หากคุณเพิ่งกดลิงก์ยืนยันอีเมล อีเมลได้รับการยืนยันแล้ว กรุณากลับไปเข้าสู่ระบบด้วยอีเมลและรหัสผ่าน";
 const TOO_LATE = "การเข้าสู่ระบบนี้หมดเวลาแล้ว กรุณาเริ่มใหม่";
 const PROOF_ENDED = "หมดเวลาตั้งรหัสผ่านแล้ว กรุณาขอรหัสใหม่";
 const FAILED = "เข้าสู่ระบบไม่สำเร็จ กรุณาลองใหม่";
@@ -42,8 +44,9 @@ const FAILED = "เข้าสู่ระบบไม่สำเร็จ ก
 /** By Supabase's own names of its errors. */
 const PROBLEMS: Record<string, string> = {
   invalid_credentials: "อีเมลหรือรหัสผ่านไม่ถูกต้อง",
-  email_not_confirmed: "ยังไม่ได้ยืนยันอีเมลนี้ กรุณาสมัครอีกครั้งด้วยอีเมลเดิม เพื่อรับรหัสยืนยัน",
+  email_not_confirmed: "ยังไม่ได้ยืนยันอีเมลนี้ กรุณาเปิดอีเมลและกดลิงก์ยืนยัน หรือสมัครอีกครั้งเพื่อส่งอีเมลยืนยันใหม่",
   email_exists: "มีบัญชีที่ใช้อีเมลนี้อยู่แล้ว กรุณาเข้าสู่ระบบด้วยวิธีที่เคยใช้",
+  user_already_exists: "มีบัญชีที่ใช้อีเมลนี้อยู่แล้ว กรุณาเข้าสู่ระบบด้วยวิธีที่เคยใช้",
   signup_disabled: "ระบบนี้ปิดรับสมัคร กรุณาติดต่อผู้ดูแลโครงการ",
   otp_expired: "รหัสไม่ถูกต้องหรือหมดอายุแล้ว กรุณาใช้รหัสจากอีเมลล่าสุด หรือขอรหัสใหม่",
   session_expired: PROOF_ENDED,
@@ -288,6 +291,43 @@ export async function finishProviderSignIn(
     NOT_STARTED_HERE,
   );
   return typeof session === "string" ? session : { session, returnTo: attempt.returnTo };
+}
+
+/**
+ * Registers an account with email + password and asks Supabase to send a confirmation link.
+ * Uses PKCE when sessionStorage is available so clicking the link in the same tab signs in
+ * automatically; clicking in another tab still confirms the email for password sign-in.
+ */
+export async function registerWithEmailLink(
+  supabase: SupabaseSettings,
+  { email, name, password }: { email: string; name: string; password: string },
+): Promise<string | null> {
+  const { verifier, challenge } = await createProof();
+  const kept = tryKeepSignInAttempt({ verifier, returnTo: `/${window.location.search}` });
+  const redirectTo = new URL(SUPABASE_CALLBACK_PATH, window.location.origin).href;
+  const path = `/auth/v1/signup?redirect_to=${encodeURIComponent(redirectTo)}`;
+  const body = {
+    email,
+    password,
+    data: { full_name: name },
+    ...(kept ? challenge : {}),
+  };
+  const refused = "สมัครบัญชีไม่สำเร็จ กรุณาตรวจข้อมูลแล้วลองใหม่";
+  const answer = await askSupabase(supabase, "POST", path, body, { refused });
+  if (answer.problem && kept) takeSignInAttempt();
+  return answer.problem ?? null;
+}
+
+/** Asks Supabase to resend the signup confirmation link to an unconfirmed email. */
+export async function resendConfirmationEmail(
+  supabase: SupabaseSettings,
+  email: string,
+): Promise<string | null> {
+  const redirectTo = new URL(SUPABASE_CALLBACK_PATH, window.location.origin).href;
+  const path = `/auth/v1/resend?redirect_to=${encodeURIComponent(redirectTo)}`;
+  const body = { type: "signup", email };
+  const refused = "ส่งอีเมลยืนยันไม่สำเร็จ กรุณาลองใหม่";
+  return (await askSupabase(supabase, "POST", path, body, { refused })).problem ?? null;
 }
 
 /**

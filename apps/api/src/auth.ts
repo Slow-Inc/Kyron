@@ -75,7 +75,7 @@ function findEmailDoubt(user: ConfirmedUser, identities: unknown): string | null
   if (!doubtful) return null;
   return doubtful.provider === "email"
     ? "Nobody confirmed the email that belongs to the password."
-    : "The email is not the confirmed main email of the person at Google, Microsoft or GitHub.";
+    : "The email is not the confirmed main email of the person at Google, Microsoft, GitHub or Discord.";
 }
 
 /** While Confirm email is on, only an administrator adds a password user as confirmed at once. */

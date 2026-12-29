@@ -7,6 +7,7 @@ export { CheckCircleIcon } from "@phosphor-icons/react/dist/csr/CheckCircle";
 export { CircleNotchIcon } from "@phosphor-icons/react/dist/csr/CircleNotch";
 export { ClockIcon } from "@phosphor-icons/react/dist/csr/Clock";
 export { CodeIcon } from "@phosphor-icons/react/dist/csr/Code";
+export { DiscordLogoIcon } from "@phosphor-icons/react/dist/csr/DiscordLogo";
 export { DownloadSimpleIcon } from "@phosphor-icons/react/dist/csr/DownloadSimple";
 export { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
 export { GithubLogoIcon } from "@phosphor-icons/react/dist/csr/GithubLogo";

@@ -496,4 +496,22 @@ describe("apps/api auth token & provider signature verification", () => {
     expect(log).toHaveBeenCalledTimes(13);
     expect(log).toHaveBeenCalledWith(expect.stringContaining("supa-u1"));
   });
+
+  it("accepts a verified Discord identity and rejects an unverified one", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    log.mockClear();
+    expect(
+      await verifyWith([
+        { provider: "discord", identity_data: { email: "u1@example.com", email_verified: true } },
+      ]),
+    ).toBe(true);
+    expect(log).not.toHaveBeenCalled();
+
+    expect(
+      await verifyWith([
+        { provider: "discord", identity_data: { email: "u1@example.com", email_verified: false } },
+      ]),
+    ).toBe(false);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("Discord"));
+  });
 });

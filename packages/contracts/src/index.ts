@@ -207,7 +207,7 @@ export const UpdateTaskRequestSchema = z.object({
 export const STALE_ITEM = "Stale";
 
 /** The other services that people can sign in with, by the names that Supabase uses. */
-export const SIGN_IN_PROVIDER_IDS = ["google", "azure", "github"] as const;
+export const SIGN_IN_PROVIDER_IDS = ["google", "azure", "github", "discord"] as const;
 export type SignInProviderId = (typeof SIGN_IN_PROVIDER_IDS)[number];
 
 /** The longest name that a person can give when they register. */

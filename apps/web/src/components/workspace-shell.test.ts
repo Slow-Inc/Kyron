@@ -2162,7 +2162,7 @@ describe("staying signed in", () => {
 describe("signing in through Supabase", () => {
   const SUPABASE = { url: "https://auth.test", publishableKey: "public-key" };
   const ALL_ON = {
-    external: { google: true, azure: true, github: true, email: true, discord: true },
+    external: { google: true, azure: true, github: true, discord: true, email: true, slack: true },
     disable_signup: false,
     mailer_autoconfirm: false,
   };
@@ -2236,7 +2236,7 @@ describe("signing in through Supabase", () => {
       [...main().querySelectorAll("button")].map((item) => item.textContent?.trim());
     api["GET /auth/v1/settings"] = ALL_ON;
     await openShell("overview", null, SUPABASE);
-    expect(labels()).toEqual(["เข้าสู่ระบบ", "Google", "Microsoft", "GitHub", "สมัครบัญชี"]);
+    expect(labels()).toEqual(["เข้าสู่ระบบ", "Google", "Microsoft", "GitHub", "Discord", "สมัครบัญชี"]);
     for (const [settings, expected] of [
       [{ ...ALL_ON, external: { github: true, email: true } }, ["เข้าสู่ระบบ", "GitHub", "สมัครบัญชี"]],
       [{ ...ALL_ON, external: { google: true } }, ["Google"]],
@@ -2340,142 +2340,161 @@ describe("signing in through Supabase", () => {
     expect(assign).not.toHaveBeenCalled();
   });
 
-  /** Goes through a registration up to the form for the name and the password. */
-  const proveEmail = async (email = "new@example.com") => {
-    api["GET /auth/v1/settings"] = ALL_ON;
-    api["POST /auth/v1/otp"] = {};
-    api["POST /auth/v1/verify"] = { access_token: "proof" };
-    await openShell("overview", null, SUPABASE);
-    await click(button("สมัครบัญชี", main()));
-    await fill("#login-email", email);
-    await submit();
-    await fill("#login-code", " 123 456 ");
-    await submit();
-  };
   const sent = (path: string) =>
     vi
       .mocked(fetch)
       .mock.calls.filter(([url]) => new URL(String(url)).pathname === path)
-      .map(([, init]) => ({
+      .map(([url, init]) => ({
+        url: new URL(String(url)),
         headers: init?.headers as Record<string, string>,
         body: JSON.parse(String(init?.body)),
       }));
 
-  it("sets a password only after the person has read a code in the mailbox", async () => {
-    await proveEmail();
-    // Before that, nobody has proven anything, so Supabase gets the email alone.
-    expect(sent("/auth/v1/otp").map(({ body }) => body)).toEqual([
-      { email: "new@example.com", create_user: true },
-    ]);
-    expect(sent("/auth/v1/verify")[0]?.body).toEqual({
-      type: "email",
-      email: "new@example.com",
-      token: "123456",
-    });
-    expect(calls("PUT /auth/v1/user")).toBe(0);
+  it("registers with name, email, and password and sends a PKCE confirmation link", async () => {
+    api["GET /auth/v1/settings"] = ALL_ON;
+    api["POST /auth/v1/signup"] = { id: "u-new", email: "new@example.com" };
+    await openShell("overview", null, SUPABASE);
+    await click(button("สมัครบัญชี", main()));
     expect(document.activeElement?.id).toBe("login-name");
 
-    api["PUT /auth/v1/user"] = { id: "x" };
-    api["POST /auth/supabase/session"] = api["POST /auth/session"];
     await fill("#login-name", " Somchai ");
+    await fill("#login-email", "new@example.com");
     await fill("#login-password", "a long password");
     await submit();
-    expect(sent("/auth/v1/user")).toEqual([
-      {
-        headers: expect.objectContaining({ authorization: "Bearer proof", apikey: "public-key" }),
-        body: { password: "a long password", data: { full_name: "Somchai" } },
-      },
-    ]);
-    expect(sent("/api/v1/auth/supabase/session")[0]?.headers.authorization).toBe("Bearer proof");
-    expect(document.querySelector("nav")).not.toBeNull();
-    expect(JSON.stringify({ ...sessionStorage })).not.toMatch(/proof|a long password/);
+
+    const [signup] = sent("/auth/v1/signup");
+    expect(signup?.url.searchParams.get("redirect_to")).toBe(
+      `${window.location.origin}/oauth/supabase/callback`,
+    );
+    expect(signup?.headers).toMatchObject({ apikey: "public-key" });
+    expect(signup?.body).toMatchObject({
+      email: "new@example.com",
+      password: "a long password",
+      data: { full_name: "Somchai" },
+      code_challenge_method: "s256",
+    });
+    expect(signup?.body.code_challenge).toMatch(/^[\w-]{43}$/);
+    expect(main().textContent).toContain("ส่งลิงก์ยืนยันไปที่ new@example.com แล้ว");
+    expect(JSON.stringify({ ...sessionStorage })).not.toContain("a long password");
+    const stored = JSON.parse(sessionStorage.getItem("kyron.sign-in") ?? "{}") as {
+      verifier?: string;
+    };
+    expect(signup?.body.code_challenge).toBe(
+      createHash("sha256")
+        .update(stored.verifier ?? "")
+        .digest("base64url"),
+    );
+
+    await submit();
+    expect(document.activeElement?.id).toBe("login-email");
+    expect(calls("POST /auth/v1/signup")).toBe(1);
+    expect(calls("POST /auth/v1/resend")).toBe(0);
   });
 
-  it("asks for the code again after a wrong one, and sends another on request", async () => {
-    await proveEmail();
-    await click(button("เข้าสู่ระบบ", main()));
+  it("resends the confirmation email with fresh PKCE and returns to sign-in on request", async () => {
+    api["GET /auth/v1/settings"] = ALL_ON;
+    api["POST /auth/v1/signup"] = { id: "u-new", email: "new@example.com" };
+    api["POST /auth/v1/resend"] = {};
+    await openShell("overview", null, SUPABASE);
     await click(button("สมัครบัญชี", main()));
+    await fill("#login-name", "Somchai");
+    await fill("#login-email", "new@example.com");
+    await fill("#login-password", "a long password");
     await submit();
-    expect(document.activeElement?.id).toBe("login-code");
-    expect(main().textContent).toContain("new@example.com");
-    api["POST /auth/v1/verify"] = () => problem("otp_expired", 403);
-    await fill("#login-code", "000000");
-    await submit();
-    expect(main().querySelector("#login-error")?.textContent).toContain("รหัสไม่ถูกต้อง");
-    expect(main().querySelector<HTMLInputElement>("#login-code")?.value).toBe("000000");
 
-    await click(button("ส่งรหัสใหม่", main()));
-    expect(calls("POST /auth/v1/otp")).toBe(3);
-    expect(main().querySelector("#login-error")).toBeNull();
-    expect(main().querySelector<HTMLInputElement>("#login-code")?.value).toBe("");
-    expect(document.activeElement?.id).toBe("login-code");
-    // The code that was sent before still works when no new one is sent.
-    await fill("#login-code", "123456");
-    api["POST /auth/v1/otp"] = () => problem("over_email_send_rate_limit", 429);
-    await click(button("ส่งรหัสใหม่", main()));
+    const firstAttempt = sessionStorage.getItem("kyron.sign-in");
+    await click(button("ส่งอีเมลยืนยันอีกครั้ง", main()));
+    const [resend] = sent("/auth/v1/resend");
+    expect(resend?.url.searchParams.get("redirect_to")).toBe(
+      `${window.location.origin}/oauth/supabase/callback`,
+    );
+    expect(resend?.body).toMatchObject({
+      type: "signup",
+      email: "new@example.com",
+      code_challenge_method: "s256",
+    });
+    const secondAttempt = sessionStorage.getItem("kyron.sign-in");
+    expect(secondAttempt).not.toBeNull();
+    expect(secondAttempt).not.toBe(firstAttempt);
+    const secondVerifier = (JSON.parse(secondAttempt ?? "{}") as { verifier?: string }).verifier;
+    expect(resend?.body.code_challenge).toBe(
+      createHash("sha256")
+        .update(secondVerifier ?? "")
+        .digest("base64url"),
+    );
+    expect(main().textContent).toContain("ส่งอีเมลยืนยันใหม่แล้ว");
+
+    api["POST /auth/v1/resend"] = () => problem("over_email_send_rate_limit", 429);
+    await click(button("ส่งอีเมลยืนยันอีกครั้ง", main()));
     expect(main().querySelector("#login-error")?.textContent).toContain("ส่งอีเมลบ่อยเกินไป");
-    expect(main().querySelector<HTMLInputElement>("#login-code")?.value).toBe("123456");
-    expect(document.activeElement?.id).toBe("login-code");
+    expect(sessionStorage.getItem("kyron.sign-in")).toBe(secondAttempt);
+
+    const storage = window.sessionStorage;
+    vi.stubGlobal("sessionStorage", {
+      getItem: () => null,
+      removeItem: () => {},
+      setItem: () => {
+        throw new DOMException("denied", "SecurityError");
+      },
+    });
+    await click(button("ส่งอีเมลยืนยันอีกครั้ง", main()));
+    expect(main().querySelector("#login-error")?.textContent).toContain("เก็บข้อมูลชั่วคราว");
+    expect(calls("POST /auth/v1/resend")).toBe(2);
+    vi.stubGlobal("sessionStorage", storage);
 
     await click(button("เปลี่ยนอีเมล", main()));
+    expect(document.activeElement?.id).toBe("login-name");
+    expect(main().querySelector<HTMLInputElement>("#login-email")?.value).toBe("new@example.com");
+    expect(main().querySelector<HTMLInputElement>("#login-password")?.value).toBe("");
+
+    await click(button("เข้าสู่ระบบ", main()));
     expect(document.activeElement?.id).toBe("login-email");
-    expect(main().querySelector("#login-code")).toBeNull();
+    expect(main().querySelector("#login-name")).toBeNull();
   });
 
-  it("stays at the email when Supabase sends no code", async () => {
+  it("refuses registration when browser storage is blocked so no non-PKCE link is issued", async () => {
     api["GET /auth/v1/settings"] = ALL_ON;
     await openShell("overview", null, SUPABASE);
     await click(button("สมัครบัญชี", main()));
+    await fill("#login-name", "Somchai");
+    await fill("#login-email", "new@example.com");
+    await fill("#login-password", "a long password");
+    const storage = window.sessionStorage;
+    vi.stubGlobal("sessionStorage", {
+      getItem: () => null,
+      removeItem: () => {},
+      setItem: () => {
+        throw new DOMException("denied", "SecurityError");
+      },
+    });
+    await submit();
+    expect(main().querySelector("#login-error")?.textContent).toContain("เก็บข้อมูลชั่วคราว");
+    expect(calls("POST /auth/v1/signup")).toBe(0);
+    vi.stubGlobal("sessionStorage", storage);
+  });
+
+  it("stays on the registration form and clears PKCE attempt when signup fails", async () => {
+    api["GET /auth/v1/settings"] = ALL_ON;
+    await openShell("overview", null, SUPABASE);
+    await click(button("สมัครบัญชี", main()));
+    await fill("#login-name", "Somchai");
+    await fill("#login-email", "new@example.com");
+    await fill("#login-password", "a long password");
     for (const [code, text] of [
       ["signup_disabled", "ปิดรับสมัคร"],
       ["email_address_invalid", "ตรวจตัวสะกด"],
+      ["user_already_exists", "มีบัญชีที่ใช้อีเมลนี้อยู่แล้ว"],
+      ["weak_password", "เดาง่าย"],
       ["over_email_send_rate_limit", "ส่งอีเมลบ่อยเกินไป"],
-      ["something_new", "ส่งรหัสไม่สำเร็จ"],
-      ["constructor", "ส่งรหัสไม่สำเร็จ"],
+      ["something_new", "สมัครบัญชีไม่สำเร็จ"],
+      ["constructor", "สมัครบัญชีไม่สำเร็จ"],
     ] as const) {
-      api["POST /auth/v1/otp"] = () => problem(code, 422);
+      api["POST /auth/v1/signup"] = () => problem(code, 422);
       await submit();
       expect(main().querySelector("#login-error")?.textContent).toContain(text);
-      expect(main().querySelector("#login-code")).toBeNull();
+      expect(main().querySelector("#login-name")).not.toBeNull();
+      expect(sessionStorage.getItem("kyron.sign-in")).toBeNull();
     }
-  });
-
-  it("lets the person choose another password without another code", async () => {
-    await proveEmail();
-    await fill("#login-name", "Somchai");
-    await fill("#login-password", "password1");
-    for (const [code, status, text] of [
-      ["weak_password", 422, "เดาง่าย"],
-      ["session_expired", 403, "ขอรหัสใหม่"],
-      ["something_new", 400, "ตั้งรหัสผ่านไม่สำเร็จ"],
-    ] as const) {
-      api["PUT /auth/v1/user"] = () => problem(code, status);
-      await submit();
-      expect(main().querySelector("#login-error")?.textContent).toContain(text);
-      expect(main().querySelector<HTMLInputElement>("#login-name")?.value).toBe("Somchai");
-    }
-    expect(calls("POST /auth/supabase/session")).toBe(0);
-    // KYRON may fail after the password was saved. Supabase then calls the next one the same.
-    let userPutCount = 0;
-    api["PUT /auth/v1/user"] = () => {
-      userPutCount += 1;
-      return userPutCount === 1 ? problem("same_password", 422) : Response.json({ id: "u1" });
-    };
-    api["POST /auth/supabase/session"] = api["POST /auth/session"];
-    await submit();
-    expect(document.querySelector("nav")).not.toBeNull();
-    expect(calls("POST /auth/v1/verify")).toBe(1);
-  });
-
-  it("goes back to the email for another code, and forgets the first proof", async () => {
-    await proveEmail();
-    expect(main().querySelector("#login-name")).not.toBeNull();
-    await click(button("ขอรหัสใหม่", main()));
-    expect(document.activeElement?.id).toBe("login-email");
-    expect(main().querySelector("#login-name")).toBeNull();
-    await submit();
-    expect(document.activeElement?.id).toBe("login-code");
-    expect(calls("POST /auth/v1/otp")).toBe(2);
   });
 
   it("says so when the other ways to sign in are unknown, and asks again", async () => {

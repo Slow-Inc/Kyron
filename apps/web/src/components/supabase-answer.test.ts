@@ -3,6 +3,7 @@ import { act, createElement, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { keepSession, readSession, tryKeepSignInAttempt } from "../lib/session";
+import { resendConfirmationEmail } from "../lib/sign-in";
 import { ProviderAnswer } from "./supabase-answer";
 
 let root: Root;
@@ -134,5 +135,29 @@ describe("coming back from a provider", () => {
     await openAnswer("/oauth/supabase/callback?code=c1");
     expect(document.body.textContent).toContain("อีเมลอาจยังไม่ได้ยืนยัน");
     expect(readSession()).toBeNull();
+  });
+
+  it("exchanges a resent confirmation link using the fresh PKCE verifier stored by resend", async () => {
+    const supabase = { url: "https://auth.test", publishableKey: "public-key" };
+    const problem = await resendConfirmationEmail(supabase, "new@example.com");
+    expect(problem).toBeNull();
+    const stored = JSON.parse(sessionStorage.getItem("kyron.sign-in") ?? "{}") as {
+      verifier?: string;
+    };
+    expect(stored.verifier).toMatch(/^[\w-]{43}$/);
+
+    await openAnswer("/oauth/supabase/callback?code=resent-code");
+    const tokenCall = vi
+      .mocked(fetch)
+      .mock.calls.find(([url]) => String(url).includes("/auth/v1/token?grant_type=pkce"));
+    expect(JSON.parse(String(tokenCall?.[1]?.body))).toEqual({
+      auth_code: "resent-code",
+      code_verifier: stored.verifier,
+    });
+    expect(readSession()).toEqual({
+      token: "t",
+      userId: "u1",
+      userLabel: "Lead (l@example.com)",
+    });
   });
 });

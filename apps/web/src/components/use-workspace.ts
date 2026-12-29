@@ -39,8 +39,6 @@ import {
   takeSignInAttempt,
 } from "../lib/session";
 import {
-  type EmailProof,
-  finishRegistration,
   type SignInProvider,
   type SupabaseSettings,
   signInToSample,
@@ -533,11 +531,6 @@ export function useWorkspace({
     );
   };
 
-  /** The last step of a registration, after the person has proven the email. */
-  const signUp = async (proof: EmailProof, name: string, password: string) =>
-    supabase &&
-    enter(finishRegistration(apiBaseUrl, supabase, proof, { name: name.trim(), password }));
-
   /** Leaves this page. Returns the problem to show when that did not work. */
   const signInWith = async (provider: SignInProvider): Promise<string | null> => {
     if (!supabase) return null;
@@ -685,7 +678,6 @@ export function useWorkspace({
     supabase,
     signIn,
     signInWith,
-    signUp,
     signOut,
     projects,
     projectList,

@@ -2379,7 +2379,7 @@ describe("signing in through Supabase", () => {
     expect(sessionStorage.getItem("kyron.sign-in")).not.toBeNull();
   });
 
-  it("resends the confirmation email and returns to sign-in on request", async () => {
+  it("resends the confirmation email with fresh PKCE and returns to sign-in on request", async () => {
     api["GET /auth/v1/settings"] = ALL_ON;
     api["POST /auth/v1/signup"] = { id: "u-new", email: "new@example.com" };
     api["POST /auth/v1/resend"] = {};
@@ -2390,25 +2390,57 @@ describe("signing in through Supabase", () => {
     await fill("#login-password", "a long password");
     await submit();
 
+    const firstAttempt = sessionStorage.getItem("kyron.sign-in");
     await click(button("ส่งอีเมลยืนยันอีกครั้ง", main()));
     const [resend] = sent("/auth/v1/resend");
     expect(resend?.url.searchParams.get("redirect_to")).toBe(
       `${window.location.origin}/oauth/supabase/callback`,
     );
-    expect(resend?.body).toEqual({ type: "signup", email: "new@example.com" });
+    expect(resend?.body).toMatchObject({
+      type: "signup",
+      email: "new@example.com",
+      code_challenge_method: "s256",
+    });
+    expect(resend?.body.code_challenge).toMatch(/^[\w-]{43}$/);
+    const secondAttempt = sessionStorage.getItem("kyron.sign-in");
+    expect(secondAttempt).not.toBeNull();
+    expect(secondAttempt).not.toBe(firstAttempt);
     expect(main().textContent).toContain("ส่งอีเมลยืนยันใหม่แล้ว");
 
     api["POST /auth/v1/resend"] = () => problem("over_email_send_rate_limit", 429);
     await click(button("ส่งอีเมลยืนยันอีกครั้ง", main()));
     expect(main().querySelector("#login-error")?.textContent).toContain("ส่งอีเมลบ่อยเกินไป");
+    expect(sessionStorage.getItem("kyron.sign-in")).toBeNull();
 
     await click(button("เปลี่ยนอีเมล", main()));
     expect(document.activeElement?.id).toBe("login-name");
     expect(main().querySelector<HTMLInputElement>("#login-email")?.value).toBe("new@example.com");
+    expect(main().querySelector<HTMLInputElement>("#login-password")?.value).toBe("");
 
     await click(button("เข้าสู่ระบบ", main()));
     expect(document.activeElement?.id).toBe("login-email");
     expect(main().querySelector("#login-name")).toBeNull();
+  });
+
+  it("refuses registration when browser storage is blocked so no non-PKCE link is issued", async () => {
+    api["GET /auth/v1/settings"] = ALL_ON;
+    await openShell("overview", null, SUPABASE);
+    await click(button("สมัครบัญชี", main()));
+    await fill("#login-name", "Somchai");
+    await fill("#login-email", "new@example.com");
+    await fill("#login-password", "a long password");
+    const storage = window.sessionStorage;
+    vi.stubGlobal("sessionStorage", {
+      getItem: () => null,
+      removeItem: () => {},
+      setItem: () => {
+        throw new DOMException("denied", "SecurityError");
+      },
+    });
+    await submit();
+    expect(main().querySelector("#login-error")?.textContent).toContain("เก็บข้อมูลชั่วคราว");
+    expect(calls("POST /auth/v1/signup")).toBe(0);
+    vi.stubGlobal("sessionStorage", storage);
   });
 
   it("stays on the registration form and clears PKCE attempt when signup fails", async () => {

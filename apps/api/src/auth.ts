@@ -4,6 +4,7 @@ import {
   type ProviderId,
   ProviderIdSchema,
   SIGN_IN_PROVIDER_IDS,
+  type SignInProviderId,
 } from "@kyron/contracts";
 import { findUserByEmail, resolveUserByIdentity, type SqlExecutor } from "@kyron/database";
 import type { FastifyRequest } from "fastify";
@@ -34,6 +35,16 @@ function readDisplayName(metadata: unknown): string {
 }
 
 const SIGN_IN_SERVICES: unknown[] = ["email", ...SIGN_IN_PROVIDER_IDS];
+const SIGN_IN_PROVIDER_LABELS: Record<SignInProviderId, string> = {
+  google: "Google",
+  azure: "Microsoft",
+  github: "GitHub",
+  discord: "Discord",
+};
+const SIGN_IN_PROVIDER_LIST = (() => {
+  const names = SIGN_IN_PROVIDER_IDS.map((id) => SIGN_IN_PROVIDER_LABELS[id]);
+  return names.length > 1 ? `${names.slice(0, -1).join(", ")} or ${names.at(-1)}` : names.join("");
+})();
 
 interface ConfirmedUser {
   email: string;
@@ -75,7 +86,7 @@ function findEmailDoubt(user: ConfirmedUser, identities: unknown): string | null
   if (!doubtful) return null;
   return doubtful.provider === "email"
     ? "Nobody confirmed the email that belongs to the password."
-    : "The email is not the confirmed main email of the person at Google, Microsoft, GitHub or Discord.";
+    : `The email is not the confirmed main email of the person at ${SIGN_IN_PROVIDER_LIST}.`;
 }
 
 /** While Confirm email is on, only an administrator adds a password user as confirmed at once. */

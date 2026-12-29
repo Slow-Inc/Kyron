@@ -435,7 +435,7 @@ describe("apps/api auth token & provider signature verification", () => {
     expect(JSON.stringify(log.mock.calls)).not.toContain("u1@example.com");
   });
 
-  it.each(["google", "azure", "github"])(
+  it.each(["google", "azure", "github", "discord"])(
     "trusts an email only when %s says that it is the one of the person",
     async (provider) => {
       const log = vi.spyOn(console, "error").mockImplementation(() => {});

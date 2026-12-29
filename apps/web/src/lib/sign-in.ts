@@ -36,7 +36,8 @@ const SAMPLE_ACCOUNT_FAILED = "ไม่พบบัญชีผู้ใช้�
 const API_UNREACHABLE = "เชื่อมต่อ KYRON API ไม่สำเร็จ กรุณาลองใหม่";
 const SUPABASE_UNREACHABLE = "เชื่อมต่อระบบเข้าสู่ระบบไม่สำเร็จ กรุณาลองใหม่";
 const NOT_STARTED_HERE =
-  "การเข้าสู่ระบบนี้ไม่ได้เริ่มจากแท็บนี้ หรือถูกใช้ไปแล้ว — หากคุณเพิ่งกดลิงก์ยืนยันอีเมล อีเมลได้รับการยืนยันแล้ว กรุณากลับไปเข้าสู่ระบบด้วยอีเมลและรหัสผ่าน";
+  "การเข้าสู่ระบบนี้ไม่ได้เริ่มจากแท็บนี้ หรือถูกใช้ไปแล้ว กรุณากลับไปเริ่มใหม่ที่หน้าเข้าสู่ระบบ (หากเพิ่งกดลิงก์ยืนยันอีเมล สามารถเข้าสู่ระบบด้วยอีเมลและรหัสผ่านได้)";
+const STORAGE_BLOCKED = "เบราว์เซอร์นี้ไม่ให้เว็บเก็บข้อมูลชั่วคราว กรุณาอนุญาต หรือใช้อีเมลและรหัสผ่าน";
 const TOO_LATE = "การเข้าสู่ระบบนี้หมดเวลาแล้ว กรุณาเริ่มใหม่";
 const PROOF_ENDED = "หมดเวลาตั้งรหัสผ่านแล้ว กรุณาขอรหัสใหม่";
 const FAILED = "เข้าสู่ระบบไม่สำเร็จ กรุณาลองใหม่";
@@ -230,6 +231,11 @@ async function createProof(): Promise<{ verifier: string; challenge: Record<stri
   };
 }
 
+const callbackUrl = () => new URL(SUPABASE_CALLBACK_PATH, window.location.origin).href;
+
+const withRedirect = (path: string) =>
+  `${path}?${new URLSearchParams({ redirect_to: callbackUrl() })}`;
+
 /** Leaves for the page of the provider. Returns the problem when that is not possible. */
 export async function startProviderSignIn(
   supabase: SupabaseSettings,
@@ -237,12 +243,12 @@ export async function startProviderSignIn(
 ): Promise<string | null> {
   const { verifier, challenge } = await createProof();
   if (!tryKeepSignInAttempt({ verifier, returnTo: `/${window.location.search}` })) {
-    return "เบราว์เซอร์นี้ไม่ให้เว็บเก็บข้อมูลชั่วคราว กรุณาอนุญาต หรือใช้อีเมลและรหัสผ่าน";
+    return STORAGE_BLOCKED;
   }
   const url = new URL("/auth/v1/authorize", supabase.url);
   url.search = new URLSearchParams({
     provider: provider.id,
-    redirect_to: new URL(SUPABASE_CALLBACK_PATH, window.location.origin).href,
+    redirect_to: callbackUrl(),
     ...challenge,
     // Microsoft leaves the email out unless it is asked for.
     ...(provider.id === "azure" && { scopes: "email" }),
@@ -294,103 +300,44 @@ export async function finishProviderSignIn(
 }
 
 /**
- * Registers an account with email + password and asks Supabase to send a confirmation link.
- * Uses PKCE when sessionStorage is available so clicking the link in the same tab signs in
- * automatically; clicking in another tab still confirms the email for password sign-in.
+ * Registers an account with email + password and asks Supabase to send a PKCE confirmation link.
+ * Refuses when sessionStorage is blocked so no confirmation link is ever issued without PKCE.
  */
 export async function registerWithEmailLink(
   supabase: SupabaseSettings,
   { email, name, password }: { email: string; name: string; password: string },
 ): Promise<string | null> {
   const { verifier, challenge } = await createProof();
-  const kept = tryKeepSignInAttempt({ verifier, returnTo: `/${window.location.search}` });
-  const redirectTo = new URL(SUPABASE_CALLBACK_PATH, window.location.origin).href;
-  const path = `/auth/v1/signup?redirect_to=${encodeURIComponent(redirectTo)}`;
-  const body = {
-    email,
-    password,
-    data: { full_name: name },
-    ...(kept ? challenge : {}),
-  };
+  if (!tryKeepSignInAttempt({ verifier, returnTo: `/${window.location.search}` })) {
+    return STORAGE_BLOCKED;
+  }
+  const body = { email, password, data: { full_name: name }, ...challenge };
   const refused = "สมัครบัญชีไม่สำเร็จ กรุณาตรวจข้อมูลแล้วลองใหม่";
-  const answer = await askSupabase(supabase, "POST", path, body, { refused });
-  if (answer.problem && kept) takeSignInAttempt();
+  const answer = await askSupabase(supabase, "POST", withRedirect("/auth/v1/signup"), body, {
+    refused,
+  });
+  if (answer.problem) takeSignInAttempt();
   return answer.problem ?? null;
 }
 
-/** Asks Supabase to resend the signup confirmation link to an unconfirmed email. */
+/**
+ * Asks Supabase to resend the signup confirmation link with a fresh PKCE challenge bound to this tab.
+ */
 export async function resendConfirmationEmail(
   supabase: SupabaseSettings,
   email: string,
 ): Promise<string | null> {
-  const redirectTo = new URL(SUPABASE_CALLBACK_PATH, window.location.origin).href;
-  const path = `/auth/v1/resend?redirect_to=${encodeURIComponent(redirectTo)}`;
-  const body = { type: "signup", email };
-  const refused = "ส่งอีเมลยืนยันไม่สำเร็จ กรุณาลองใหม่";
-  return (await askSupabase(supabase, "POST", path, body, { refused })).problem ?? null;
-}
-
-/**
- * Sends a code to an email, for a new account or for one that exists. Returns the problem, or null.
- * Supabase does not say whether the email had an account. It gets nothing but the email, because
- * anybody can type that: a password has to wait until the person has read the code.
- */
-export async function sendEmailCode(
-  supabase: SupabaseSettings,
-  email: string,
-): Promise<string | null> {
-  const body = { email, create_user: true };
-  const refused = "ส่งรหัสไม่สำเร็จ กรุณาตรวจอีเมลแล้วลองใหม่";
-  return (await askSupabase(supabase, "POST", "/auth/v1/otp", body, { refused })).problem ?? null;
-}
-
-/** A Supabase token of the person who read the code. It stays in the memory of the page. */
-export interface EmailProof {
-  accessToken: string;
-}
-
-export async function checkEmailCode(
-  supabase: SupabaseSettings,
-  email: string,
-  code: string,
-): Promise<EmailProof | string> {
-  const body = { type: "email", email, token: code.replace(/\s/g, "") };
-  const refused = "ตรวจรหัสไม่สำเร็จ กรุณาลองใหม่";
-  const answer = await askSupabase(supabase, "POST", "/auth/v1/verify", body, { refused });
-  return answer.accessToken ? { accessToken: answer.accessToken } : (answer.problem ?? refused);
-}
-
-/** Sets the name and the password of the account whose email was proven, and signs in to it. */
-export async function finishRegistration(
-  apiBaseUrl: string,
-  supabase: SupabaseSettings,
-  { accessToken }: EmailProof,
-  { name, password }: { name: string; password: string },
-): Promise<Session | string> {
-  const { problem, errorCode } = await askSupabase(
-    supabase,
-    "PUT",
-    "/auth/v1/user",
-    { password, data: { full_name: name } },
-    { refused: "ตั้งรหัสผ่านไม่สำเร็จ กรุณาลองใหม่", accessToken },
-  );
-  // The account has this password already, for example when KYRON did not answer the first time.
-  // Supabase refuses the whole PUT on same_password, so save the display name on its own.
-  if (problem && errorCode === "same_password") {
-    if (name.trim()) {
-      const nameUpdate = await askSupabase(
-        supabase,
-        "PUT",
-        "/auth/v1/user",
-        { data: { full_name: name } },
-        { refused: "บันทึกชื่อไม่สำเร็จ กรุณาลองใหม่", accessToken },
-      );
-      if (nameUpdate.problem) return nameUpdate.problem;
-    }
-  } else if (problem) {
-    return problem;
+  const { verifier, challenge } = await createProof();
+  if (!tryKeepSignInAttempt({ verifier, returnTo: `/${window.location.search}` })) {
+    return STORAGE_BLOCKED;
   }
-  return openKyronSession(apiBaseUrl, accessToken);
+  const body = { type: "signup", email, ...challenge };
+  const refused = "ส่งอีเมลยืนยันไม่สำเร็จ กรุณาลองใหม่";
+  const answer = await askSupabase(supabase, "POST", withRedirect("/auth/v1/resend"), body, {
+    refused,
+  });
+  if (answer.problem) takeSignInAttempt();
+  return answer.problem ?? null;
 }
 
 /**

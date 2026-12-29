@@ -4,7 +4,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { keepSession } from "../lib/session";
-import { finishRegistration, loadSignInOptions } from "../lib/sign-in";
+import { loadSignInOptions } from "../lib/sign-in";
 import { AddForm } from "./add-form";
 import { DeleteButton } from "./delete-button";
 import { SignIn } from "./pages/sign-in";
@@ -78,7 +78,6 @@ function makeWorkspace(overrides: Partial<PageProps["workspace"]> = {}): PagePro
     setDraft: vi.fn(),
     signIn: vi.fn(async () => null),
     signInWith: vi.fn(async () => null),
-    signUp: vi.fn(async () => null),
     isExpired: false,
     ...overrides,
   } as unknown as PageProps["workspace"];
@@ -279,32 +278,5 @@ describe("#148 web review follow-ups", () => {
     } finally {
       observer.disconnect();
     }
-  });
-
-  it("still saves the new display name when Supabase refuses same_password (item 22)", async () => {
-    const fetchMock = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(Response.json({ error_code: "same_password" }, { status: 422 }))
-      .mockResolvedValueOnce(Response.json({ id: "supa-1" }, { status: 200 }))
-      .mockResolvedValueOnce(
-        Response.json({
-          token: "kyron-tok",
-          user: { id: "u1", email: "a@example.com", displayName: "New Name" },
-        }),
-      );
-    const result = await finishRegistration(
-      "http://api.test",
-      SUPABASE,
-      { accessToken: "supa-tok" },
-      { name: "New Name", password: "same-password-123" },
-    );
-    expect(result).toEqual({
-      token: "kyron-tok",
-      userId: "u1",
-      userLabel: "New Name (a@example.com)",
-    });
-    expect(fetchMock).toHaveBeenCalledTimes(3);
-    const secondBody = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body));
-    expect(secondBody).toEqual({ data: { full_name: "New Name" } });
   });
 });
